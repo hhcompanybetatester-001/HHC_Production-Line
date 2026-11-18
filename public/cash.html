@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>เบิกเงินสดย่อย · Hamhang UAT</title>
+  <link rel="stylesheet" href="/uat.css">
+  <script defer src="/api.js"></script>
+  <script defer src="/cash.js"></script>
+</head>
+<body>
+  <header><a href="/">Hamhang</a><span class="environment">UAT</span><span class="spacer"></span><span id="account"></span></header>
+  <main>
+    <div class="page-heading">
+      <h1>เบิกเงินสดย่อย</h1>
+      <div class="row"><button id="refresh">โหลดล่าสุด</button><button id="new" class="primary" hidden>สร้างใบเบิก</button></div>
+    </div>
+    <p id="page-message" class="message" role="status"></p>
+    <div class="surface">
+      <section class="panel">
+        <h2>รายการใบเบิก</h2>
+        <p id="empty" class="muted">กำลังโหลดรายการ…</p>
+        <ul id="requests" class="request-list"></ul>
+      </section>
+      <section id="detail" class="panel" aria-label="รายละเอียดใบเบิก">
+        <p class="muted">เลือกรายการเพื่อดูรายละเอียด</p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-prod-text="Hamhang">Hamhang UAT</title>
+  <link rel="stylesheet" href="/uat.css">
+  <link rel="stylesheet" href="/planner-shell.css">
+  <script src="/planner-shell.js"></script>
+  <script defer src="/api.js"></script>
+  <script defer src="/auto-refresh.js"></script>
+  <script defer src="/my-tasks.js"></script>
+  <script defer src="/calendar.js"></script>
+  <script defer src="/google-calendar-sync.js"></script>
+  <script defer src="/home.js"></script>
+</head>
+<body class="planner-shell">
+  <header class="workspace-top">
+    <a href="/" class="workspace-brand">Hamhang</a><span class="environment" data-uat-only>UAT</span>
+    <div class="session-actions" id="session-actions" hidden>
+      <strong id="session-username"></strong>
+      <button type="button" id="logout">ออกจากระบบ</button>
+    </div>
+  </header>
+  <main class="workspace-main">
+    <section id="sign-in" hidden>
+      <h1 data-prod-text="เข้าสู่ระบบ">เข้าสู่ระบบทดสอบ</h1>
+      <form id="login" class="panel edit" method="post">
+        <label>Username หรืออีเมล<input name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
+        <label>รหัสผ่าน<input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit" class="primary">เข้าสู่ระบบ</button>
+        <button type="button" id="open-login-activation">ใช้รหัสเริ่มต้น</button>
+        <p class="message" id="login-message" role="status"></p>
+      </form>
+      <form id="login-activation" class="panel edit" method="post" aria-labelledby="login-activation-heading" hidden>
+        <h2 id="login-activation-heading">ใช้รหัสเริ่มต้น</h2>
+        <label>Username หรืออีเมล<input name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
+        <label>รหัสเริ่มต้น<input name="activation_code" type="password" autocomplete="off" maxlength="64" required></label>
+        <button type="submit" class="primary">ตรวจสอบรหัสเริ่มต้น</button>
+        <button type="button" id="cancel-login-activation">กลับไปหน้าเข้าสู่ระบบ</button>
+        <p class="message" id="login-activation-message" role="status"></p>
+      </form>
+      <form id="login-setup" class="panel edit" method="post" aria-labelledby="login-setup-heading" hidden>
+        <h2 id="login-setup-heading">ตั้งรหัสผ่านใหม่</h2>
+        <label>รหัสผ่านใหม่
+          <input name="new_password" type="password" autocomplete="new-password" aria-describedby="login-setup-rules" required>
+        </label>
+        <ul class="password-checklist" id="login-setup-rules" aria-label="เงื่อนไขรหัสผ่าน" aria-live="polite">
+          <li data-password-rule="length"><span>อย่างน้อย 8 ตัวอักษร</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
+          <li data-password-rule="size"><span>ไม่เกิน 72 ไบต์</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
+          <li data-password-rule="uppercase"><span>ตัวพิมพ์ใหญ่ภาษาอังกฤษ (A–Z)</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
+          <li data-password-rule="lowercase"><span>ตัวพิมพ์เล็กภาษาอังกฤษ (a–z)</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
+          <li data-password-rule="digit"><span>ตัวเลข (0–9)</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
+          <li data-password-rule="symbol"><span>อักขระพิเศษ เช่น ! หรือ @</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
+        </ul>
+        <label>ยืนยันรหัสผ่านใหม่
+          <input name="confirm_password" type="password" autocomplete="new-password" aria-describedby="login-setup-match" required>
+        </label>
+        <p id="login-setup-match" class="password-match" role="status">กรอกรหัสผ่านยืนยันให้ตรงกัน</p>
+        <button type="submit" class="primary" disabled>บันทึกรหัสผ่านและเข้าสู่ระบบ</button>
+        <button type="button" id="cancel-login-setup">กลับไปหน้าเข้าสู่ระบบ</button>
+        <p class="message" id="login-setup-message" role="status"></p>
+      </form>
+    </section>
+    <section id="workspace" hidden>
+      <nav class="workspace-nav" aria-label="ระบบงาน">
+        <a href="/" aria-current="page">ระบบงาน</a>
+        <a href="/planner.html" id="planner-module" hidden>แพลนลงคลิป</a>
+        <a href="/admin.html" id="admin-module" hidden>ควบคุมผู้ใช้</a>
+        <a href="/cash.html" id="cash-module" hidden>เบิกเงินสดย่อย</a>
+      </nav>
+      <p class="muted workspace-identity" id="identity"></p>
+      <p class="message" id="session-message" role="status"></p>
+      <div class="task-board">
+      <section id="my-tasks" class="workspace-panel" aria-labelledby="my-tasks-heading">
+        <div class="page-heading">
+          <div><h1 id="my-tasks-heading">My Task</h1><time class="muted task-day" id="my-task-date"></time><p id="task-sync-status" class="message" role="status">อัปเดตข้อมูลอัตโนมัติ</p></div>
+          <div class="row task-actions">
+            <button type="button" id="open-personal-task-form" class="primary" aria-expanded="false" aria-controls="personal-task-form">+ เพิ่มงานส่วนตัว</button>
+            <button type="button" id="open-task-form" aria-expanded="false" aria-controls="task-form" hidden>มอบหมายงานทั่วไป</button>
+          </div>
+        </div>
+        <form id="personal-task-form" class="panel edit spaced-panel" aria-labelledby="personal-task-heading" hidden>
+          <h2 id="personal-task-heading">งานส่วนตัว</h2>
+          <p class="muted task-form-hint">มีเพียงคุณที่เห็นงานนี้</p>
+          <label>ชื่องาน<input name="title" maxlength="180" required></label>
+          <label>รายละเอียด<textarea name="description" rows="3" maxlength="3000"></textarea></label>
+          <label class="task-form-date">วันที่ตั้งใจทำ<input name="planned_on" type="date" aria-describedby="personal-task-date-hint"></label>
+          <p id="personal-task-date-hint" class="muted task-form-hint">เว้นว่างเพื่อเก็บไว้ในงานถัดไป</p>
+          <div class="row">
+            <button type="submit" class="primary">เพิ่มงานส่วนตัว</button>
+            <button type="button" id="close-personal-task-form">ยกเลิก</button>
+          </div>
+        </form>
+        <form id="task-form" class="panel edit spaced-panel" hidden>
+          <label>ชื่องาน<input name="title" maxlength="180" required></label>
+          <label>รายละเอียด<textarea name="description" rows="3" maxlength="3000"></textarea></label>
+          <div class="field-grid">
+            <label>ผู้รับมอบหมาย<select name="assignee_id" required></select></label>
+            <label>กำหนดส่ง (เวลาไทย)<input name="due_at" type="datetime-local" required></label>
+          </div>
+          <div class="row">
+            <button type="submit" class="primary">มอบหมายงาน</button>
+            <button type="button" id="close-task-form">ยกเลิก</button>
+          </div>
+        </form>
+        <p class="feedback" id="task-message" role="status"></p>
+        <section id="calendar-subscription" class="panel calendar-panel" aria-labelledby="calendar-heading" hidden>
+          <div class="calendar-heading">
+            <h2 id="calendar-heading">สมัครรับปฏิทินงาน</h2>
+          </div>
+          <p class="muted">ดูกำหนดส่งของงานที่คุณได้รับมอบหมายในแพลนลงคลิป เลือกลิงก์ให้ตรงกับแอปที่ใช้</p>
+          <p id="calendar-privacy" class="calendar-privacy">เก็บลิงก์เป็นความลับ ผู้ที่มีลิงก์จะเห็นชื่องานและกำหนดส่งของเจ้าของลิงก์ได้</p>
+          <section id="google-sync" data-uat-only class="calendar-provider" aria-labelledby="google-sync-heading" hidden>
+            <div class="calendar-heading">
+              <h3 id="google-sync-heading">ซิงก์ Google Calendar</h3>
+              <p id="google-sync-status" class="calendar-status" role="status"></p>
+            </div>
+            <p class="muted">ดูงานที่ได้รับมอบหมายในปฏิทิน Hamhang แยกในบัญชี Google ของคุณ</p>
+            <p id="google-sync-last" class="muted" hidden></p>
+            <div class="row calendar-actions">
+              <button type="button" id="google-sync-connect" class="primary" hidden>เชื่อม Google Calendar</button>
+              <button type="button" id="google-sync-retry" hidden>ลองซิงก์อีกครั้ง</button>
+              <button type="button" id="google-sync-disconnect" hidden>ยกเลิกการเชื่อมต่อ</button>
+            </div>
+            <p id="google-sync-feedback" class="feedback" role="status"></p>
+          </section>
+          <section class="calendar-provider" aria-labelledby="calendar-google-heading">
+            <div class="calendar-heading">
+              <h3 id="calendar-google-heading" data-prod-text="Google Calendar">ลิงก์สมัคร Google Calendar</h3>
+              <p id="calendar-google-status" class="calendar-status" role="status">กำลังตรวจสอบสถานะ…</p>
+            </div>
+            <div id="calendar-google-once" class="calendar-once" hidden>
+              <label for="calendar-google-url">ลิงก์สมัครรับใน Google Calendar</label>
+              <div class="calendar-link">
+                <input id="calendar-google-url" type="text" readonly autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="calendar-privacy calendar-google-copy-hint">
+                <button type="button" id="calendar-google-copy">คัดลอกลิงก์</button>
+              </div>
+              <p id="calendar-google-copy-hint" class="muted">คัดลอกไว้ก่อนออกจากหน้านี้ ระบบแสดงลิงก์เฉพาะหลังสร้าง</p>
+            </div>
+            <p id="calendar-google-active-notice" class="muted" hidden>หากไม่ได้เก็บลิงก์เดิมไว้ ให้สร้างลิงก์ใหม่แล้วสมัครรับอีกครั้ง</p>
+            <div id="calendar-google-actions" class="row calendar-actions">
+              <button type="button" id="calendar-google-issue" class="primary" hidden>สร้างลิงก์</button>
+              <button type="button" id="calendar-google-revoke" hidden>ยกเลิกลิงก์</button>
+              <button type="button" id="calendar-google-refresh" hidden>ตรวจสอบสถานะอีกครั้ง</button>
+            </div>
+            <div id="calendar-google-confirmation" class="calendar-confirmation" hidden>
+              <p id="calendar-google-confirm-hint"></p>
+              <div class="row calendar-actions">
+                <button type="button" id="calendar-google-confirm" class="danger" aria-describedby="calendar-google-confirm-hint">ยืนยัน</button>
+                <button type="button" id="calendar-google-cancel" aria-describedby="calendar-google-confirm-hint">กลับ</button>
+              </div>
+            </div>
+            <p class="feedback" id="calendar-google-message" role="status"></p>
+            <details id="calendar-google-help">
+              <summary>วิธีสมัครรับใน Google Calendar</summary>
+              <p>เปิด Google Calendar บนคอมพิวเตอร์ เลือก <b>เพิ่มปฏิทินอื่น → จาก URL</b> วางลิงก์แล้วกดเพิ่มปฏิทิน เว้นช่องเปิดให้เข้าถึงแบบสาธารณะไว้ <a href="https://support.google.com/calendar/answer/37100?hl=th" target="_blank" rel="noopener noreferrer">คู่มือ Google</a></p>
+              <p class="muted">Google จะดึงกำหนดส่งใหม่ตามรอบของ Google</p>
+            </details>
+          </section>
+          <section class="calendar-provider" aria-labelledby="calendar-apple-heading">
+            <div class="calendar-heading">
+              <h3 id="calendar-apple-heading">Apple Calendar</h3>
+              <p id="calendar-status" class="calendar-status" role="status">กำลังตรวจสอบสถานะ…</p>
+            </div>
+            <div id="calendar-once" class="calendar-once" hidden>
+              <label for="calendar-url">ลิงก์สมัครรับใน Apple Calendar</label>
+              <div class="calendar-link">
+                <input id="calendar-url" type="text" readonly autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="calendar-privacy calendar-copy-hint">
+                <button type="button" id="calendar-copy">คัดลอกลิงก์</button>
+              </div>
+              <p id="calendar-copy-hint" class="muted">คัดลอกไว้ก่อนออกจากหน้านี้ ระบบแสดงลิงก์เฉพาะหลังสร้าง</p>
+            </div>
+            <p id="calendar-active-notice" class="muted" hidden>หากไม่ได้เก็บลิงก์เดิมไว้ ให้สร้างลิงก์ใหม่แล้วสมัครรับอีกครั้ง</p>
+            <div id="calendar-actions" class="row calendar-actions">
+              <button type="button" id="calendar-issue" class="primary" hidden>สร้างลิงก์</button>
+              <button type="button" id="calendar-revoke" hidden>ยกเลิกลิงก์</button>
+              <button type="button" id="calendar-refresh" hidden>ตรวจสอบสถานะอีกครั้ง</button>
+            </div>
+            <div id="calendar-confirmation" class="calendar-confirmation" hidden>
+              <p id="calendar-confirm-hint"></p>
+              <div class="row calendar-actions">
+                <button type="button" id="calendar-confirm" class="danger" aria-describedby="calendar-confirm-hint">ยืนยัน</button>
+                <button type="button" id="calendar-cancel" aria-describedby="calendar-confirm-hint">กลับ</button>
+              </div>
+            </div>
+            <p class="feedback" id="calendar-message" role="status"></p>
+            <details id="calendar-help">
+              <summary>วิธีสมัครรับใน Apple Calendar</summary>
+              <p>บน iPhone หรือ iPad เลือก <b>ปฏิทิน → เพิ่มปฏิทิน → เพิ่มปฏิทินสมัครรับ</b> บน Mac เลือก <b>ไฟล์ → สมัครรับปฏิทินใหม่</b> แล้ววางลิงก์ <a href="https://support.apple.com/th-th/102301" target="_blank" rel="noopener noreferrer">คู่มือ Apple</a></p>
+              <p>หากมีปฏิทิน <b data-calendar-name>Hamhang – แพลนลงคลิป (UAT)</b> ที่สมัครรับอยู่แล้ว ใช้ลิงก์เดิมต่อได้</p>
+            </details>
+          </section>
+        </section>
+        <section id="task-groups" class="task-lane" aria-labelledby="task-active-heading">
+          <h2 id="task-active-heading">ดำเนินการ</h2>
+          <div id="task-active"></div>
+        </section>
+      </section>
+      <aside class="workspace-panel tomorrow-panel" aria-labelledby="tomorrow-heading">
+        <div class="page-heading">
+          <div><h2 id="tomorrow-heading">Tomorrow Task</h2><time class="muted task-day" id="tomorrow-task-date"></time></div>
+        </div>
+        <div id="tomorrow-tasks"></div>
+      </aside>
+      <section class="workspace-panel task-history" aria-labelledby="task-finished-heading">
+        <div class="page-heading">
+          <h2 id="task-finished-heading">เสร็จแล้ว</h2>
+          <div class="task-pagination" id="task-pagination" hidden>
+            <span id="task-page-info" class="muted" aria-live="polite"></span>
+            <nav id="task-page-controls" aria-label="หน้ารายการงานที่เสร็จแล้ว" hidden>
+              <button type="button" id="task-page-previous" aria-controls="task-finished">ก่อนหน้า</button>
+              <button type="button" id="task-page-next" aria-controls="task-finished">ถัดไป</button>
+            </nav>
+          </div>
+        </div>
+        <p class="feedback" id="task-finished-message" role="status"></p>
+        <div id="task-finished"></div>
+      </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
