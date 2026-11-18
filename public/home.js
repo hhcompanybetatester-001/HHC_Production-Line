@@ -132,9 +132,10 @@
       rule.querySelector('.password-rule-status').textContent = passed ? 'ผ่าน' : 'ยังไม่ผ่าน';
     }
     const state = !confirmation ? 'pending' : confirmation === password ? 'match' : 'mismatch';
-    if (passwordMatch.dataset.state !== state) {
+    const matchMessage = settingPin() ? matchMessages[state].replace('รหัสผ่าน', 'PIN') : matchMessages[state];
+    if (passwordMatch.dataset.state !== state || passwordMatch.textContent !== matchMessage) {
       passwordMatch.dataset.state = state;
-      passwordMatch.textContent = settingPin() ? matchMessages[state].replace('รหัสผ่าน', 'PIN') : matchMessages[state];
+      passwordMatch.textContent = matchMessage;
       confirmationInput.setAttribute('aria-invalid', String(state === 'mismatch'));
     }
     const meetsRequirements = (settingPin() ? /^[0-9]{6}$/.test(password) : Object.values(checks).every(Boolean))
