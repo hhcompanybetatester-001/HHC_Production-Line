@@ -10,11 +10,15 @@
   const setupForm = document.getElementById('login-setup');
   const setupMessage = document.getElementById('login-setup-message');
   const setupButton = setupForm.querySelector('[type="submit"]');
-  const setupButtonLabel = setupButton.textContent;
   const cancelSetup = document.getElementById('cancel-login-setup');
   const passwordInput = setupForm.elements.new_password;
   const confirmationInput = setupForm.elements.confirm_password;
   const passwordRules = setupForm.querySelectorAll('[data-password-rule]');
+  const passwordChecklist = document.getElementById('login-setup-rules');
+  const pinRules = document.getElementById('login-pin-rules');
+  const setupHeading = document.getElementById('login-setup-heading');
+  const setupLabel = document.getElementById('login-setup-label');
+  const setupConfirmLabel = document.getElementById('login-setup-confirm-label');
   const passwordMatch = document.getElementById('login-setup-match');
   const matchMessages = {
     pending: 'กรอกรหัสผ่านยืนยันให้ตรงกัน',
@@ -26,12 +30,37 @@
   const logout = document.getElementById('logout');
   let setupCredentials = null;
   let setupSubmitting = false;
+  const settingPin = () => setupCredentials?.mode === 'pin';
+  const credentialName = () => settingPin() ? 'PIN' : 'รหัสผ่าน';
+  const setupButtonLabel = () => 'บันทึก' + credentialName() + 'และเข้าสู่ระบบ';
+
+  function configureSetup() {
+    const pin = settingPin();
+    const name = credentialName();
+    setupHeading.textContent = pin ? 'ตั้ง PIN 6 หลัก' : 'ตั้งรหัสผ่านใหม่';
+    setupLabel.textContent = name + 'ใหม่';
+    setupConfirmLabel.textContent = 'ยืนยัน' + name + 'ใหม่';
+    passwordChecklist.hidden = pin;
+    pinRules.hidden = !pin;
+    setupButton.textContent = setupButtonLabel();
+    passwordInput.setAttribute('aria-describedby', pin ? 'login-pin-rules' : 'login-setup-rules');
+    for (const input of [passwordInput, confirmationInput]) {
+      if (pin) {
+        input.setAttribute('inputmode', 'numeric');
+        input.setAttribute('maxlength', '6');
+        input.setAttribute('pattern', '[0-9]{6}');
+      } else {
+        for (const attribute of ['inputmode', 'maxlength', 'pattern']) input.removeAttribute(attribute);
+      }
+    }
+  }
 
   function clearSetup() {
     setupCredentials = null;
     setupForm.reset();
     setupForm.hidden = true;
     setupMessage.textContent = '';
+    configureSetup();
     updatePasswordChecks();
   }
 
@@ -53,6 +82,18 @@
     activationForm.elements.activation_code.value = '';
     activationMessage.textContent = feedback;
     activationForm.elements[identifier ? 'activation_code' : 'identifier'].focus();
+  }
+
+  function showCredentialSetup(credentials) {
+    setupCredentials = credentials;
+    form.elements.identifier.value = credentials.identifier;
+    form.hidden = true;
+    activationForm.hidden = true;
+    setupForm.hidden = false;
+    setupMessage.textContent = '';
+    configureSetup();
+    updatePasswordChecks();
+    passwordInput.focus();
   }
 
   function showProfile(profile) {
@@ -93,10 +134,11 @@
     const state = !confirmation ? 'pending' : confirmation === password ? 'match' : 'mismatch';
     if (passwordMatch.dataset.state !== state) {
       passwordMatch.dataset.state = state;
-      passwordMatch.textContent = matchMessages[state];
+      passwordMatch.textContent = settingPin() ? matchMessages[state].replace('รหัสผ่าน', 'PIN') : matchMessages[state];
       confirmationInput.setAttribute('aria-invalid', String(state === 'mismatch'));
     }
-    const meetsRequirements = Object.values(checks).every(Boolean) && state === 'match';
+    const meetsRequirements = (settingPin() ? /^[0-9]{6}$/.test(password) : Object.values(checks).every(Boolean))
+      && state === 'match';
     setupButton.disabled = !setupCredentials || setupSubmitting || !meetsRequirements;
     return meetsRequirements;
   }
@@ -113,8 +155,12 @@
     loginButton.disabled = openActivation.disabled = true;
     message.textContent = '';
     try {
-      const profile = await uatRequest('/login', 'POST', { identifier, password });
-      showProfile(profile);
+      const result = await uatRequest('/login', 'POST', { identifier, password });
+      if (['pin', 'password'].includes(result.credential_setup_required)) {
+        showCredentialSetup({ identifier: result.username, mode: result.credential_setup_required, transition: true });
+      } else {
+        showProfile(result);
+      }
     } catch (error) {
       message.textContent = error.message;
     } finally {
@@ -145,12 +191,8 @@
         activationMessage.textContent = 'ตรวจสอบรหัสเริ่มต้นไม่สำเร็จ กรุณาลองใหม่';
         return;
       }
-      setupCredentials = { identifier, activationCode: activation_code };
-      form.elements.identifier.value = identifier;
-      activationForm.hidden = true;
-      setupForm.hidden = false;
-      updatePasswordChecks();
-      passwordInput.focus();
+      showCredentialSetup({ identifier: result.username || identifier, mode: result.credential,
+        activationCode: activation_code });
     } catch (error) {
       activationMessage.textContent = error.message;
     } finally {
@@ -172,13 +214,14 @@
     setupForm.setAttribute('aria-busy', 'true');
     setupButton.disabled = cancelSetup.disabled = true;
     passwordInput.readOnly = confirmationInput.readOnly = true;
-    const { identifier } = setupCredentials;
+    const { identifier, transition, activationCode } = setupCredentials;
+    const name = credentialName();
     try {
-      const result = await uatRequest('/login/setup', 'POST', {
-        identifier, activation_code: setupCredentials.activationCode, new_password: newPassword
-      });
+      const result = transition
+        ? await uatRequest('/login/credential', 'POST', { new_password: newPassword })
+        : await uatRequest('/login/setup', 'POST', { identifier, activation_code: activationCode, new_password: newPassword });
       if (result.ok !== true) {
-        setupMessage.textContent = 'ตั้งรหัสผ่านไม่สำเร็จ กรุณาลองใหม่';
+        setupMessage.textContent = 'ตั้ง' + name + 'ไม่สำเร็จ กรุณาลองใหม่';
         return;
       }
       setupCredentials = null;
@@ -186,15 +229,24 @@
       updatePasswordChecks();
       setupButton.textContent = 'กำลังเข้าสู่ระบบ…';
       try {
-        const profile = await uatRequest('/login', 'POST', { identifier, password: newPassword });
-        showProfile(profile);
+        const profile = await uatRequest('/login', 'POST', { identifier: result.username || identifier, password: newPassword });
+        if (profile.credential_setup_required) {
+          showCredentialSetup({ identifier: profile.username, mode: profile.credential_setup_required, transition: true });
+        } else {
+          showProfile(profile);
+        }
         return;
       } catch {
-        showLogin('กรุณาเข้าสู่ระบบอีกครั้งด้วยรหัสผ่านใหม่');
+        showLogin('กรุณาเข้าสู่ระบบอีกครั้งด้วย' + name + 'ใหม่');
       }
       form.elements.password.focus();
     } catch (error) {
       if (error.code === 'account_invalid_activation') {
+        showActivation(identifier, error.message);
+      } else if (transition && ['sign_in_required', 'account_credential_changed'].includes(error.code)) {
+        showLogin(error.message);
+        form.elements.password.focus();
+      } else if (error.code === 'account_credential_changed') {
         showActivation(identifier, error.message);
       } else {
         setupMessage.textContent = error.message;
@@ -204,7 +256,7 @@
       setupForm.removeAttribute('aria-busy');
       cancelSetup.disabled = false;
       passwordInput.readOnly = confirmationInput.readOnly = false;
-      setupButton.textContent = setupButtonLabel;
+      setupButton.textContent = setupButtonLabel();
       updatePasswordChecks();
     }
   });

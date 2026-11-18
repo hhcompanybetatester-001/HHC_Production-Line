@@ -241,6 +241,7 @@ async function employeePinRpc(env, operation, input, token) {
     return result;
   }
   const code = result?.message;
+  if (token && response.status === 401) throw new Failure(401, 'sign_in_required');
   if (code === 'account_invalid_activation' || code === 'sign_in_required') throw new Failure(401, code);
   if (['account_pin_policy', 'account_password_policy'].includes(code)) throw new Failure(400, code);
   if (code === 'account_credential_changed') throw new Failure(409, code);

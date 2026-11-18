@@ -1,5 +1,7 @@
 const uatErrors = {
-  invalid_credentials: 'Username อีเมล รหัสผ่าน หรือรหัสเริ่มต้นไม่ถูกต้อง',
+  invalid_credentials: document.documentElement.dataset.appEnv === 'PROD'
+    ? 'Username อีเมล รหัสผ่าน หรือรหัสเริ่มต้นไม่ถูกต้อง'
+    : 'ชื่อผู้ใช้หรือข้อมูลเข้าสู่ระบบไม่ถูกต้อง หากตั้ง PIN แล้วให้ใช้ Username',
   sign_in_required: 'หมดเวลาเข้าสู่ระบบ กรุณาเข้าสู่ระบบใหม่',
   forbidden: 'บัญชีนี้ไม่มีสิทธิ์ทำรายการ',
   planner_conflict: 'ผู้ใช้อีกคนบันทึกก่อนแล้ว กรุณาโหลดแพลนล่าสุดและแก้ไขอีกครั้ง',
@@ -14,6 +16,8 @@ const uatErrors = {
   invalid_account: 'ข้อมูลบัญชีหรือสิทธิ์ผู้ใช้ไม่ถูกต้อง',
   invalid_password: 'รหัสผ่านต้องมีความยาว 12–256 ตัวอักษร',
   account_password_policy: 'รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร มีพิมพ์ใหญ่ พิมพ์เล็ก ตัวเลข และอักขระพิเศษอย่างละ 1 ตัว (ไม่เกิน 72 ไบต์)',
+  account_pin_policy: 'ตั้ง PIN เป็นตัวเลข 6 หลักที่เดายาก',
+  account_credential_changed: 'รูปแบบการเข้าสู่ระบบของบัญชีเปลี่ยนแล้ว กรุณาเริ่มอีกครั้ง',
   account_invalid_activation: 'รหัสเริ่มต้นไม่ถูกต้อง หมดอายุ หรือถูกใช้แล้ว กรุณาตรวจรหัสหรือติดต่อผู้ดูแล',
   account_conflict: 'Username หรือผู้รับผิดชอบนี้ถูกใช้แล้ว',
   account_username_taken: 'Username นี้มีผู้ใช้แล้ว',

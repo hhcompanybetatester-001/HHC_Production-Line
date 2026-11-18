@@ -27,7 +27,7 @@
       <h1 data-prod-text="เข้าสู่ระบบ">เข้าสู่ระบบทดสอบ</h1>
       <form id="login" class="panel edit" method="post">
         <label>Username หรืออีเมล<input name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
-        <label>รหัสผ่าน<input name="password" type="password" autocomplete="current-password" required></label>
+        <label><span data-prod-text="รหัสผ่าน">รหัสผ่านหรือ PIN 6 หลัก</span><input name="password" type="password" autocomplete="current-password" required></label>
         <button type="submit" class="primary">เข้าสู่ระบบ</button>
         <button type="button" id="open-login-activation">ใช้รหัสเริ่มต้น</button>
         <p class="message" id="login-message" role="status"></p>
@@ -42,7 +42,7 @@
       </form>
       <form id="login-setup" class="panel edit" method="post" aria-labelledby="login-setup-heading" hidden>
         <h2 id="login-setup-heading">ตั้งรหัสผ่านใหม่</h2>
-        <label>รหัสผ่านใหม่
+        <label><span id="login-setup-label">รหัสผ่านใหม่</span>
           <input name="new_password" type="password" autocomplete="new-password" aria-describedby="login-setup-rules" required>
         </label>
         <ul class="password-checklist" id="login-setup-rules" aria-label="เงื่อนไขรหัสผ่าน" aria-live="polite">
@@ -53,7 +53,8 @@
           <li data-password-rule="digit"><span>ตัวเลข (0–9)</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
           <li data-password-rule="symbol"><span>อักขระพิเศษ เช่น ! หรือ @</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
         </ul>
-        <label>ยืนยันรหัสผ่านใหม่
+        <p id="login-pin-rules" class="muted" hidden>ใช้ตัวเลข 6 หลัก เลือกเลขที่เดายากและไม่ใช้เลขซ้ำทั้งหกหลัก</p>
+        <label><span id="login-setup-confirm-label">ยืนยันรหัสผ่านใหม่</span>
           <input name="confirm_password" type="password" autocomplete="new-password" aria-describedby="login-setup-match" required>
         </label>
         <p id="login-setup-match" class="password-match" role="status">กรอกรหัสผ่านยืนยันให้ตรงกัน</p>

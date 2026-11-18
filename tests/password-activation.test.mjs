@@ -329,7 +329,7 @@ test('employee PIN rollout gates legacy sessions and handles enrollment, reset a
   await rpc('transition_finish', { credential: pinSecret }, legacy, id(51));
   assert.equal(await acceptsPassword(legacy, pinSecret), true);
   assert.equal(await acceptsPassword(legacy, oldPassword), false);
-  addSession: {
+  {
     await db.query('insert into auth.sessions values ($1,$2)', [id(52), legacy]);
     await assert.rejects(profile(legacy, id(52)), signInRequired);
     assert.equal((await rpc('verified', { user_id: legacy, mode: 'pin' }, legacy, id(52))).required, null);
@@ -342,13 +342,13 @@ test('employee PIN rollout gates legacy sessions and handles enrollment, reset a
   const activation = { identifier: 'newcomer', activation_code: code, source_hash };
   assert.equal((await rpc('activation_mode', activation)).required, 'pin');
   await assert.rejects(finish('newcomer', code, newPassword), { code: '22023', message: 'account_pin_policy' });
-  await rpc('activation_finish', { ...activation, credential: pinSecret });
+  await rpc('activation_finish', { ...activation, mode: 'pin', credential: pinSecret });
   assert.equal(await acceptsPassword(newUser, pinSecret), true);
   await assert.rejects(rpc('activation_finish', { ...activation, credential: pinSecret }), { code: '42501' });
   const resetCode = (await reset(coAdmin, legacy)).activation_code;
   await assert.rejects(profile(legacy, id(52)), signInRequired);
   assert.equal(await acceptsPassword(legacy, pinSecret), false);
-  await rpc('activation_finish', { identifier: 'legacy', activation_code: resetCode, source_hash, credential: newPinSecret });
+  await rpc('activation_finish', { identifier: 'legacy', activation_code: resetCode, source_hash, mode: 'pin', credential: newPinSecret });
   assert.equal(await acceptsPassword(legacy, newPinSecret), true);
   assert.equal(await acceptsPassword(legacy, pinSecret), false);
 });
