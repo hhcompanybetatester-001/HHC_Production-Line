@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+
+const execute = promisify(execFile);
+
+test('the deployment bundle renders production and UAT pages and omits cash assets', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hamhang-planner-bundle-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const bundler = fileURLToPath(new URL('../tools/bundle-planner-deployment.mjs', import.meta.url));
+  await execute(process.execPath, [bundler, directory]);
+
+  const runtime = new Miniflare(convertV4MiniflareOptions({ workers: ['PROD', 'UAT'].map(environment => ({
+    name: environment,
+    modulesRoot: directory,
+    modules: ['worker.mjs', 'calendar-feed.mjs', 'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs'].map(file => ({ type: 'ESModule', path: join(directory, file) })),
+    durableObjects: { PLANNER_SYNC: { className: 'PlannerSyncHub', useSQLite: true } },
+    compatibilityDate: '2026-11-15',
+    bindings: { APP_ENV: environment, APP_MODULES: 'planner' }
+  })) }));
+  try {
+    const production = await runtime.getWorker('PROD');
+    const uat = await runtime.getWorker('UAT');
+    const fetchPage = (worker, path, init) => worker.fetch('https://planner.example.test' + path, init);
+
+    const prodHome = await (await fetchPage(production, '/')).text();
+    assert.match(prodHome, /<title[^>]*>Hamhang<\/title>/);
+    assert.match(prodHome, /<h1>เข้าสู่ระบบ<\/h1>/);
+    assert.match(prodHome, /<b[^>]*>Hamhang – แพลนลงคลิป<\/b>/);
+    assert.doesNotMatch(prodHome, />UAT<|\(UAT\)/);
+    const uatHome = await (await fetchPage(uat, '/')).text();
+    assert.match(uatHome, /<title[^>]*>Hamhang UAT<\/title>/);
+    assert.match(uatHome, /<h1[^>]*>เข้าสู่ระบบทดสอบ<\/h1>/);
+    assert.match(uatHome, />UAT<\/span>/);
+    assert.match(uatHome, /Hamhang – แพลนลงคลิป \(UAT\)<\/b>/);
+
+    for (const path of ['/planner', '/planner.html']) {
+      const prodPlanner = await fetchPage(production, path);
+      assert.equal(prodPlanner.status, 200);
+      assert.doesNotMatch(await prodPlanner.text(), />UAT<\/span>/);
+      assert.match(await (await fetchPage(uat, path)).text(), />UAT<\/span>/);
+    }
+
+    for (const path of ['/cash', '/cash.html', '/cash.js', '/api/cash', '/api/cash/123/receipt']) {
+      assert.equal((await fetchPage(production, path)).status, 404, path);
+    }
+    assert.equal((await fetchPage(production, '/api/planner')).status, 401);
+    assert.equal((await fetchPage(production, '/admin.html', { redirect: 'manual' })).status, 303);
+  } finally {
+    await runtime.dispose();
+  }
+});
+

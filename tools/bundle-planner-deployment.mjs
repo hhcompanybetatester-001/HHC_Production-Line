@@ -1,0 +1,67 @@
+import { copyFile, readFile, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+
+// Package the planner assets for either environment alongside the Worker handler.
+const assetTypes = {
+  'index.html': 'text/html; charset=utf-8',
+  'planner.html': 'text/html; charset=utf-8',
+  'admin.html': 'text/html; charset=utf-8',
+  'api.js': 'application/javascript; charset=utf-8',
+  'auto-refresh.js': 'application/javascript; charset=utf-8',
+  'home.js': 'application/javascript; charset=utf-8',
+  'my-tasks.js': 'application/javascript; charset=utf-8',
+  'calendar.js': 'application/javascript; charset=utf-8',
+  'google-calendar-sync.js': 'application/javascript; charset=utf-8',
+  'admin.js': 'application/javascript; charset=utf-8',
+  'planner-connection.js': 'application/javascript; charset=utf-8',
+  'planner-export.js': 'application/javascript; charset=utf-8',
+  'planner-shell.js': 'application/javascript; charset=utf-8',
+  'planner-shell.css': 'text/css; charset=utf-8',
+  'uat.css': 'text/css; charset=utf-8'
+};
+const assets = Object.fromEntries(await Promise.all(Object.entries(assetTypes).map(async ([file, type]) => {
+  const source = await readFile(new URL('../public/' + file, import.meta.url), 'utf8');
+  return ['/' + file, { type, source }];
+})));
+const input = await readFile(new URL('../worker.mjs', import.meta.url), 'utf8');
+if (!input.includes('export default {')) throw new Error('Worker entrypoint was not found.');
+const handler = input.replace('export default {', 'const plannerWorker = {');
+const archive = gzipSync(JSON.stringify(assets)).toString('base64');
+const adapter = [
+  'const assetArchive = ' + JSON.stringify(archive) + ';',
+  'let assetFiles;',
+  'async function serveBundledAsset(request) {',
+  '  if (!assetFiles) {',
+  '    const bytes = Uint8Array.from(atob(assetArchive), character => character.charCodeAt(0));',
+  '    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));',
+  '    assetFiles = await new Response(stream).json();',
+  '  }',
+  '  const path = new URL(request.url).pathname;',
+  '  const name = path === "/" ? "/index.html" : path === "/planner" ? "/planner.html" : path;',
+  '  const asset = Object.hasOwn(assetFiles, name) ? assetFiles[name] : null;',
+  '  if (!asset) return new Response("Not found", { status: 404 });',
+  '  if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });',
+  '  return new Response(request.method === "HEAD" ? null : asset.source, {',
+  '    headers: { "content-type": asset.type, "cache-control": "no-cache" }',
+  '  });',
+  '}',
+  'export { PlannerSyncHub } from "./sync-hub.mjs";',
+  'export default {',
+  '  scheduled(controller, env, ctx) {',
+  '    return plannerWorker.scheduled(controller, env, ctx);',
+  '  },',
+  '  fetch(request, env, ctx) {',
+  '    return plannerWorker.fetch(request, { ...env, ASSETS: { fetch: serveBundledAsset } }, ctx);',
+  '  }',
+  '};'
+].join('\n');
+const output = process.argv[2] ?? fileURLToPath(new URL('../.wrangler/connector-deploy/', import.meta.url));
+await mkdir(output, { recursive: true });
+await writeFile(join(output, 'worker.mjs'), handler + '\n' + adapter + '\n', 'utf8');
+await copyFile(new URL('../calendar-feed.mjs', import.meta.url), join(output, 'calendar-feed.mjs'));
+for (const file of ['sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs']) {
+  await copyFile(new URL('../' + file, import.meta.url), join(output, file));
+}
+

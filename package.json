@@ -1,0 +1,16 @@
+{
+  "name": "hamhang-uat",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --ip 127.0.0.1 --port 8787",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs",
+    "deploy:uat": "wrangler deploy --config wrangler.planner-uat.jsonc"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.16",
+    "miniflare": "5.20261113.0-beta",
+    "wrangler": "4.162.0"
+  }
+}
+

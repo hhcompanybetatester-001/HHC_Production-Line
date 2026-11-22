@@ -1,0 +1,4 @@
+SUPABASE_URL=http://127.0.0.1:55321
+SUPABASE_PUBLISHABLE_KEY=copy-local-publishable-key-from-supabase-status
+SETUP_WORKER_KEY=use-a-random-64-character-hex-secret-for-local-activation
+

@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hhc-production-line",
+  "main": "worker-entry.mjs",
+  "compatibility_date": "2026-11-15",
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["* * * * *"] },
+  "durable_objects": { "bindings": [{ "name": "PLANNER_SYNC", "class_name": "PlannerSyncHub" }] },
+  "migrations": [{ "tag": "planner-sync-v1", "new_sqlite_classes": ["PlannerSyncHub"] }],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "ratelimits": [
+    { "name": "SETUP_RATE_LIMIT", "namespace_id": "16700501", "simple": { "limit": 30, "period": 60 } },
+    { "name": "LOGIN_RATE_LIMIT", "namespace_id": "16700503", "simple": { "limit": 30, "period": 60 } }
+  ],
+  "vars": {
+    "APP_ENV": "UAT",
+    "APP_MODULES": "planner",
+    "GOOGLE_CALENDAR_ORIGIN": "https://hhc-production-line.hhcompanybetatester.workers.dev"
+  }
+}
+
