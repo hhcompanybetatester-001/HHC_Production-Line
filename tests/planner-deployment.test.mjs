@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -39,6 +39,20 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
     assert.match(uatHome, /<h1[^>]*>เข้าสู่ระบบทดสอบ<\/h1>/);
     assert.match(uatHome, />UAT<\/span>/);
     assert.match(uatHome, /Hamhang – แพลนลงคลิป \(UAT\)<\/b>/);
+
+    for (const worker of [uat, production]) {
+      const home = await (await fetchPage(worker, '/')).text();
+      assert.ok(/rel="icon"[^>]*href="\/favicon-48\.png\?v=20261123"/.test(home), 'homepage favicon link');
+      for (const file of ['favicon.ico', 'favicon-48.png', 'favicon-192.png', 'apple-touch-icon.png']) {
+        const response = await fetchPage(worker, '/' + file);
+        assert.equal(response.status, 200, file);
+        assert.match(response.headers.get('content-type'), /^image\//);
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(new URL('../public/' + file, import.meta.url)), file + ' bytes');
+        const head = await fetchPage(worker, '/' + file, { method: 'HEAD' });
+        assert.equal(head.status, 200);
+        assert.equal((await head.arrayBuffer()).byteLength, 0);
+      }
+    }
 
     for (const path of ['/planner', '/planner.html']) {
       const prodPlanner = await fetchPage(production, path);
