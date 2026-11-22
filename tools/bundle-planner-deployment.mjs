@@ -5,6 +5,10 @@ import { gzipSync } from 'node:zlib';
 
 // Package the planner assets for either environment alongside the Worker handler.
 const assetTypes = {
+  'favicon.ico': 'image/x-icon',
+  'favicon-48.png': 'image/png',
+  'favicon-192.png': 'image/png',
+  'apple-touch-icon.png': 'image/png',
   'index.html': 'text/html; charset=utf-8',
   'planner.html': 'text/html; charset=utf-8',
   'admin.html': 'text/html; charset=utf-8',
@@ -25,8 +29,9 @@ const assetTypes = {
   'uat.css': 'text/css; charset=utf-8'
 };
 const assets = Object.fromEntries(await Promise.all(Object.entries(assetTypes).map(async ([file, type]) => {
-  const source = await readFile(new URL('../public/' + file, import.meta.url), 'utf8');
-  return ['/' + file, { type, source }];
+  const bytes = await readFile(new URL('../public/' + file, import.meta.url));
+  const binary = type.startsWith('image/');
+  return ['/' + file, { type, source: bytes.toString(binary ? 'base64' : 'utf8'), ...(binary ? { base64: true } : {}) }];
 })));
 const input = await readFile(new URL('../worker.mjs', import.meta.url), 'utf8');
 if (!input.includes('export default {')) throw new Error('Worker entrypoint was not found.');
@@ -46,7 +51,8 @@ const adapter = [
   '  const asset = Object.hasOwn(assetFiles, name) ? assetFiles[name] : null;',
   '  if (!asset) return new Response("Not found", { status: 404 });',
   '  if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });',
-  '  return new Response(request.method === "HEAD" ? null : asset.source, {',
+  '  const body = asset.base64 ? Uint8Array.from(atob(asset.source), character => character.charCodeAt(0)) : asset.source;',
+  '  return new Response(request.method === "HEAD" ? null : body, {',
   '    headers: { "content-type": asset.type, "cache-control": "no-cache" }',
   '  });',
   '}',
