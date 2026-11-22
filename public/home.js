@@ -26,6 +26,7 @@
     mismatch: 'รหัสผ่านยังไม่ตรงกัน'
   };
   const workspace = document.getElementById('workspace');
+  const navigation = document.getElementById('workspace-navigation');
   const signIn = document.getElementById('sign-in');
   const logout = document.getElementById('logout');
   let setupCredentials = null;
@@ -65,6 +66,7 @@
   }
 
   function showLogin(feedback = '') {
+    navigation.hidden = true;
     clearSetup();
     activationForm.hidden = true;
     activationForm.elements.activation_code.value = '';
@@ -103,6 +105,7 @@
     activationForm.hidden = true;
     signIn.hidden = true;
     workspace.hidden = false;
+    navigation.hidden = false;
     document.getElementById('session-username').textContent = profile.username || profile.full_name;
     document.getElementById('session-actions').hidden = false;
     document.getElementById('identity').textContent = [profile.full_name, profile.department].filter(Boolean).join(' · ');
@@ -276,6 +279,7 @@
   window.addEventListener('uat:sign-in-required', () => {
     if (workspace.hidden) return;
     workspace.hidden = true;
+    navigation.hidden = true;
     location.replace('/');
   });
 
@@ -287,3 +291,4 @@
     if (event.persisted) location.reload();
   });
 })();
+

@@ -19,7 +19,7 @@ try {
   await page.locator('#login button[type=submit]').click();
   await page.locator('#workspace').waitFor({ state: 'visible' });
   await page.waitForFunction(() => document.querySelector('#task-filters button')?.textContent.includes('('));
-  for (const name of ['index.html', 'task-home.js', 'task-home.css', 'tokens.css', 'my-tasks.js']) {
+  for (const name of ['index.html', 'task-home.js', 'task-home.css', 'tokens.css', 'my-tasks.js', 'home.js']) {
     const response = await context.request.get(origin + '/' + name);
     assert.equal(response.status(), 200, name);
     const deployed = await response.text();
@@ -27,6 +27,11 @@ try {
     assert.equal(deployed.replace(/\r\n/g, '\n'), local.replace(/\r\n/g, '\n'), `deployed ${name}`);
     assert.equal(deployed.includes('drive.google.com/drive/folders/'), false, `public URL disclosure in ${name}`);
   }
+  assert.equal(await page.locator('.workspace-top .workspace-nav').isVisible(), true);
+  assert.equal(await page.locator('.task-detail-main').count(), 1);
+  assert.equal(await page.locator('.task-detail-side').count(), 1);
+  const columns = await Promise.all(['#my-tasks', '.task-detail-main', '.task-detail-side'].map(selector => page.locator(selector).boundingBox()));
+  assert(columns.every(Boolean) && columns[0].x + columns[0].width <= columns[1].x && columns[1].x + columns[1].width <= columns[2].x, 'three desktop columns on UAT');
   const brief = await context.request.get(origin + '/api/resources/briefs', { maxRedirects: 0 });
   assert.equal(brief.status(), 303);
   assert.equal(brief.headers()['cache-control'], 'no-store');
@@ -38,6 +43,10 @@ try {
   const denied = await anonymous.request.get(origin + '/api/resources/briefs', { maxRedirects: 0 });
   assert.equal(denied.status(), 401);
   assert.equal(denied.headers().location, undefined);
+  const anonymousPage = await anonymous.newPage();
+  await anonymousPage.goto(origin);
+  await anonymousPage.locator('#login').waitFor({ state: 'visible' });
+  assert.equal(await anonymousPage.locator('.workspace-nav').isVisible(), false, 'navigation hidden before login');
   await anonymous.close();
   await page.getByRole('button', { name: '+ เพิ่มงานส่วนตัว', exact: true }).click();
   assert.equal(await page.locator('#personal-task-form').isVisible(), true);
@@ -58,5 +67,5 @@ try {
   const prodHash = createHash('sha256').update(await production.text(), 'utf8').digest('hex').toUpperCase();
   assert.equal(prodHash, before.sha256, 'Production public homepage remains unchanged');
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ login: 'passed', deployedAssets: '5/5 exact match', briefAuthenticated: 303, briefAnonymous: 401, filters: 'passed', forms: 'opened without creating data', mobileOverflow: false, productionHomepageUnchanged: true, pageErrors: errors.length }));
+  console.log(JSON.stringify({ login: 'passed', deployedAssets: '6/6 exact match', desktopColumns: 3, briefAuthenticated: 303, briefAnonymous: 401, filters: 'passed', forms: 'opened without creating data', mobileOverflow: false, productionHomepageUnchanged: true, pageErrors: errors.length }));
 } finally { await browser.close(); }

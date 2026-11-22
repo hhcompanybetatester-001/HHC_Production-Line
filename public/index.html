@@ -20,6 +20,13 @@
 <body class="planner-shell task-home-page">
   <header class="workspace-top">
     <a href="/" class="workspace-brand">Hamhang</a><span class="environment" data-uat-only>UAT</span>
+    <nav id="workspace-navigation" class="workspace-nav" aria-label="ระบบงาน" hidden>
+      <a href="/" aria-current="page">งานของฉัน</a>
+      <a href="/planner.html" id="planner-module" hidden>แพลนลงคลิป</a>
+      <a href="/api/resources/briefs" target="_blank" rel="noopener noreferrer">บรีฟบน Drive ↗</a>
+      <a href="/admin.html" id="admin-module" hidden>ควบคุมผู้ใช้</a>
+      <a href="/cash.html" id="cash-module" hidden>เบิกเงินสดย่อย</a>
+    </nav>
     <div class="session-actions" id="session-actions" hidden>
       <strong id="session-username"></strong>
       <button type="button" id="logout">ออกจากระบบ</button>
@@ -67,19 +74,12 @@
       </form>
     </section>
     <section id="workspace" hidden>
-      <nav class="workspace-nav" aria-label="ระบบงาน">
-        <a href="/" aria-current="page">งานของฉัน</a>
-        <a href="/planner.html" id="planner-module" hidden>แพลนลงคลิป</a>
-        <a href="/api/resources/briefs" target="_blank" rel="noopener noreferrer">บรีฟบน Drive ↗</a>
-        <a href="/admin.html" id="admin-module" hidden>ควบคุมผู้ใช้</a>
-        <a href="/cash.html" id="cash-module" hidden>เบิกเงินสดย่อย</a>
-      </nav>
       <p class="muted workspace-identity" id="identity"></p>
       <p class="message" id="session-message" role="status"></p>
       <div class="task-board" id="task-workbench">
       <section id="my-tasks" class="workspace-panel" aria-labelledby="my-tasks-heading">
         <div class="page-heading">
-          <div><p class="task-section-label">MY WORKSPACE</p><h1 id="my-tasks-heading">งานของฉัน</h1><time class="muted task-day" id="my-task-date"></time><p id="task-sync-status" class="message" role="status">อัปเดตข้อมูลอัตโนมัติ</p></div>
+          <div><h1 id="my-tasks-heading">งานของฉัน</h1><time class="muted task-day" id="my-task-date"></time><p id="task-sync-status" class="message" role="status">อัปเดตข้อมูลอัตโนมัติ</p></div>
           <div class="row task-actions">
             <button type="button" id="open-personal-task-form" class="primary" aria-expanded="false" aria-controls="personal-task-form">+ เพิ่มงานส่วนตัว</button>
             <button type="button" id="open-task-form" aria-expanded="false" aria-controls="task-form" hidden>มอบหมายงานทั่วไป</button>
@@ -232,9 +232,12 @@
       </section>
       </section>
       <section id="task-detail" class="task-detail" aria-label="รายละเอียดงาน" aria-live="polite">
-        <div class="task-empty-art"></div>
-        <h2>เลือกงานเพื่อดูรายละเอียด</h2>
-        <p class="muted">รายการงานของคุณจะแสดงหลังจากโหลดข้อมูล</p>
+        <div class="task-detail-main task-detail-empty">
+          <div class="task-empty-art"></div>
+          <h2>เลือกงานเพื่อดูรายละเอียด</h2>
+          <p class="muted">รายการงานของคุณจะแสดงหลังจากโหลดข้อมูล</p>
+        </div>
+        <aside class="task-detail-side"><section class="task-context"><h3>สถานะงาน</h3><p class="muted">เลือกงานจากรายการเพื่อดูสถานะ</p></section></aside>
       </section>
       </div>
     </section>
