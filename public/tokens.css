@@ -1,0 +1,17 @@
+.task-home-page {
+  color-scheme: dark;
+  --paper: #101119;
+  --surface: #191b28;
+  --soft: #202332;
+  --ink: #f1f0f7;
+  --muted: #b0b1c6;
+  --line: #343649;
+  --accent: #b69aff;
+  --accent-soft: #32264c;
+  --danger: #ffb2b3;
+  --danger-soft: #422735;
+  --success: #a0e0ba;
+  --success-soft: #243b32;
+  --task-selected: #282139;
+  --task-radius: 16px;
+}

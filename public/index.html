@@ -6,15 +6,18 @@
   <title data-prod-text="Hamhang">Hamhang UAT</title>
   <link rel="stylesheet" href="/uat.css">
   <link rel="stylesheet" href="/planner-shell.css">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/task-home.css">
   <script src="/planner-shell.js"></script>
   <script defer src="/api.js"></script>
   <script defer src="/auto-refresh.js"></script>
+  <script defer src="/task-home.js"></script>
   <script defer src="/my-tasks.js"></script>
   <script defer src="/calendar.js"></script>
   <script defer src="/google-calendar-sync.js"></script>
   <script defer src="/home.js"></script>
 </head>
-<body class="planner-shell">
+<body class="planner-shell task-home-page">
   <header class="workspace-top">
     <a href="/" class="workspace-brand">Hamhang</a><span class="environment" data-uat-only>UAT</span>
     <div class="session-actions" id="session-actions" hidden>
@@ -65,17 +68,17 @@
     </section>
     <section id="workspace" hidden>
       <nav class="workspace-nav" aria-label="ระบบงาน">
-        <a href="/" aria-current="page">ระบบงาน</a>
+        <a href="/" aria-current="page">งานของฉัน</a>
         <a href="/planner.html" id="planner-module" hidden>แพลนลงคลิป</a>
         <a href="/admin.html" id="admin-module" hidden>ควบคุมผู้ใช้</a>
         <a href="/cash.html" id="cash-module" hidden>เบิกเงินสดย่อย</a>
       </nav>
       <p class="muted workspace-identity" id="identity"></p>
       <p class="message" id="session-message" role="status"></p>
-      <div class="task-board">
+      <div class="task-board" id="task-workbench">
       <section id="my-tasks" class="workspace-panel" aria-labelledby="my-tasks-heading">
         <div class="page-heading">
-          <div><h1 id="my-tasks-heading">My Task</h1><time class="muted task-day" id="my-task-date"></time><p id="task-sync-status" class="message" role="status">อัปเดตข้อมูลอัตโนมัติ</p></div>
+          <div><p class="task-section-label">MY WORKSPACE</p><h1 id="my-tasks-heading">งานของฉัน</h1><time class="muted task-day" id="my-task-date"></time><p id="task-sync-status" class="message" role="status">อัปเดตข้อมูลอัตโนมัติ</p></div>
           <div class="row task-actions">
             <button type="button" id="open-personal-task-form" class="primary" aria-expanded="false" aria-controls="personal-task-form">+ เพิ่มงานส่วนตัว</button>
             <button type="button" id="open-task-form" aria-expanded="false" aria-controls="task-form" hidden>มอบหมายงานทั่วไป</button>
@@ -106,6 +109,7 @@
           </div>
         </form>
         <p class="feedback" id="task-message" role="status"></p>
+        <details class="task-calendar-settings"><summary>ตั้งค่าปฏิทินงาน</summary>
         <section id="calendar-subscription" class="panel calendar-panel" aria-labelledby="calendar-heading" hidden>
           <div class="calendar-heading">
             <h2 id="calendar-heading">สมัครรับปฏิทินงาน</h2>
@@ -193,18 +197,25 @@
             </details>
           </section>
         </section>
+        </details>
+        <div id="task-filters" class="task-filters" role="group" aria-label="กรองรายการงาน">
+          <button type="button" data-filter="today" aria-pressed="true">วันนี้</button>
+          <button type="button" data-filter="tomorrow" aria-pressed="false">พรุ่งนี้</button>
+          <button type="button" data-filter="all" aria-pressed="false">ทั้งหมด</button>
+          <button type="button" data-filter="completed" aria-pressed="false">เสร็จแล้ว</button>
+        </div>
+        <p id="task-list-summary" class="task-list-summary" role="status"></p>
         <section id="task-groups" class="task-lane" aria-labelledby="task-active-heading">
-          <h2 id="task-active-heading">ดำเนินการ</h2>
+          <h2 id="task-active-heading" class="visually-hidden">รายการงาน</h2>
           <div id="task-active"></div>
         </section>
-      </section>
-      <aside class="workspace-panel tomorrow-panel" aria-labelledby="tomorrow-heading">
+      <aside class="tomorrow-panel" aria-labelledby="tomorrow-heading" hidden>
         <div class="page-heading">
           <div><h2 id="tomorrow-heading">Tomorrow Task</h2><time class="muted task-day" id="tomorrow-task-date"></time></div>
         </div>
         <div id="tomorrow-tasks"></div>
       </aside>
-      <section class="workspace-panel task-history" aria-labelledby="task-finished-heading">
+      <section id="task-history" class="task-history" aria-labelledby="task-finished-heading" hidden>
         <div class="page-heading">
           <h2 id="task-finished-heading">เสร็จแล้ว</h2>
           <div class="task-pagination" id="task-pagination" hidden>
@@ -217,6 +228,12 @@
         </div>
         <p class="feedback" id="task-finished-message" role="status"></p>
         <div id="task-finished"></div>
+      </section>
+      </section>
+      <section id="task-detail" class="task-detail" aria-label="รายละเอียดงาน" aria-live="polite">
+        <div class="task-empty-art"></div>
+        <h2>เลือกงานเพื่อดูรายละเอียด</h2>
+        <p class="muted">รายการงานของคุณจะแสดงหลังจากโหลดข้อมูล</p>
       </section>
       </div>
     </section>

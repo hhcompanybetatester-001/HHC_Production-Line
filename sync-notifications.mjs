@@ -2,7 +2,7 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const mutationRoutes = new Set([
   'PUT /api/planner', 'POST /api/planner/restore',
   'POST /api/tasks', 'POST /api/tasks/personal', 'PUT /api/tasks/plan',
-  'POST /api/tasks/complete', 'POST /api/tasks/check',
+  'POST /api/tasks/complete', 'POST /api/tasks/check', 'PUT /api/tasks/status',
   'POST /api/admin/users', 'PUT /api/admin/users', 'PUT /api/admin/users/bulk',
   'POST /api/admin/users/password-reset', 'POST /api/admin/team-groups',
   'PUT /api/admin/team-groups', 'DELETE /api/admin/team-groups',
@@ -46,7 +46,7 @@ export async function notifyCommittedMutation({ path, method, data }, env, ctx, 
   await bestEffortSync(env, ctx, async hub => {
     const identity = verifiedSyncIdentity(token);
     if (!identity) return;
-    if (path.startsWith('/api/planner')) return hub.invalidate({ areas: ['planner', 'tasks'] });
+    if (path.startsWith('/api/planner') || path === '/api/tasks/status') return hub.invalidate({ areas: ['planner', 'tasks'] });
     if (path.startsWith('/api/tasks')) {
       const userId = path === '/api/tasks' ? data.assignee_id : identity.userId;
       if (uuid.test(userId || '')) return hub.invalidate({ areas: ['tasks'], userIds: [userId] });

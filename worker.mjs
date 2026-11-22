@@ -390,6 +390,45 @@ async function downloadReceipt(env, token, id) {
   });
 }
 
+// Authorize against the existing personal task projection before reading source context.
+async function taskContext(env, token, id) {
+  if (typeof id !== 'string' || id.length > 300 || !id) throw new Failure(400, 'invalid_task');
+  const data = await rpc(env, token, 'tasks');
+  const task = data.tasks?.find(item => item.id === id);
+  if (!task) throw new Failure(404, 'task_not_found');
+  const detail = { task, statuses: [], assignees: [], channels: [] };
+  if (task.source !== 'clip') return { detail };
+  const match = /^clip:(.+):(\d{4}-\d{2}-\d{2}):([1-9]\d{0,3})$/.exec(id);
+  if (!match) return { detail };
+  const profile = await rpc(env, token, 'profile');
+  if (!profile || profile.planner_role === 'none') return { detail };
+  const tab = ['tm', 'c', 'l', 'e', 'ec', 's', 'k'].find(value => profile.planner_tabs?.includes(value));
+  if (!tab) return { detail };
+  const [, tid, day, sequence] = match;
+  const slice = await rpc(env, token, 'planner_slice', { active_tab: tab, starts_on: day, ends_on: day });
+  const state = slice.state;
+  const template = state.t?.find(item => item.id === tid);
+  if (!template) return { detail };
+  const row = state.o?.find(item => item.tid === tid && item.k === day && (item.n || 1) === Number(sequence)) ||
+    { tid, k: day, n: Number(sequence) };
+  const status = row.st || template.st || '';
+  const people = row.edx || row.ed?.length ? (row.ed || []) : (template.ded || []);
+  const channels = row.ch?.length ? row.ch : (template.chs || []);
+  const administrator = profile.planner_role === 'admin';
+  const editable = administrator || profile.planner_role === 'team' && people.includes(profile.planner_person_id);
+  const locked = state.st?.some(item => item.n === status && item.adm);
+  Object.assign(detail, {
+    status, posting_on: day, edit_start: row.et || day, edit_end: row.ete || null,
+    hours: row.oeh ?? template.eh ?? null,
+    assignees: people.map(person => slice.directory?.people?.find(item => item.id === person)?.n || person),
+    channels: channels.map(channel => state.ch?.find(item => item.id === channel)).filter(item => item?.on).map(item => item.s || item.n),
+    statuses: editable && (administrator || !locked) && tab !== 'k'
+      ? (state.st || []).filter(item => administrator || !item.adm).map(item => item.n) : [],
+    version: slice.version, tab
+  });
+  return { detail, row };
+}
+
 async function api(request, env, url, ctx) {
   const { pathname } = url;
   const { method } = request;
@@ -437,6 +476,34 @@ async function api(request, env, url, ctx) {
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie(request, '', 0) });
   }
   const token = session(request);
+  if (pathname === '/api/resources/briefs' && method === 'GET') {
+    const profile = await rpc(env, token, 'profile');
+    if (!profile?.user_id) throw new Failure(403, 'account_unavailable');
+    let destination;
+    try { destination = new URL(env.BRIEF_DRIVE_FOLDER_URL); } catch {}
+    if (!destination || destination.protocol !== 'https:' || destination.hostname !== 'drive.google.com' ||
+        destination.port || destination.username || destination.password ||
+        !/^\/drive\/folders\/[A-Za-z0-9_-]+\/?$/.test(destination.pathname)) {
+      throw new Failure(503, 'brief_folder_unavailable');
+    }
+    return new Response(null, { status: 303, headers: {
+      location: destination.href, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff'
+    } });
+  }
+  if (pathname === '/api/tasks/detail' && method === 'GET') {
+    const context = await taskContext(env, token, url.searchParams.get('id'));
+    return json(context.detail);
+  }
+  if (pathname === '/api/tasks/status' && method === 'PUT') {
+    const { id, status, version } = await readJson(request, 4096);
+    if (!Number.isInteger(version) || version < 0 || typeof status !== 'string') throw new Failure(400, 'invalid_planner');
+    const { detail, row } = await taskContext(env, token, id);
+    if (!row || !detail.statuses.includes(status)) throw new Failure(403, 'planner_forbidden');
+    if (detail.version !== version) throw new Failure(409, 'planner_conflict');
+    return json(await rpc(env, token, 'planner_patch', { expected_version: version, active_tab: detail.tab,
+      changes: { o: { upsert: [{ ...row, st: status }], remove: [] } } }));
+  }
   if (pathname === '/api/calendar/subscription') return calendarSubscription(request, env, url, token, 'apple');
   if (pathname === '/api/calendar/subscription/google') return calendarSubscription(request, env, url, token, 'google');
   if (/^\/api\/calendar\/google-sync(?:\/(?:complete|retry))?$/.test(pathname)) {
