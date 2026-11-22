@@ -58,6 +58,13 @@ try {
   assert.equal(await page.locator('.task-choice').count(), 3);
   await page.locator('.task-choice', { hasText: clip.title }).click();
   await page.locator('.task-status-current').waitFor();
+  assert.equal(await page.locator('.task-detail-main').count(), 1, 'centre detail panel');
+  assert.equal(await page.locator('.task-detail-side .task-status-current').count(), 1, 'source status in right column');
+  assert.equal(await page.locator('.task-detail-side .task-check input').count(), 1, 'personal completion in right column');
+  const columns = await Promise.all(['#my-tasks', '.task-detail-main', '.task-detail-side'].map(selector => page.locator(selector).boundingBox()));
+  assert(columns.every(Boolean) && columns[0].x + columns[0].width <= columns[1].x && columns[1].x + columns[1].width <= columns[2].x, 'three distinct desktop columns');
+  assert.equal(await page.locator('.workspace-top .workspace-nav').count(), 1, 'single main navigation in header');
+  assert.equal(await page.locator('#task-workbench [role=progressbar]').count(), 0, 'no percentage progress');
   if (process.argv.includes('--draft-guards')) {
     const failures = [];
     await page.locator('.task-status-form select').selectOption('ตัดเสร็จแล้ว');

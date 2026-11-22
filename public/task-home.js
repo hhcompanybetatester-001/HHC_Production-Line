@@ -28,6 +28,7 @@
     let filter = 'today', selectedId = null, detailGeneration = 0, saving = false;
     let selectedSnapshot = null, scrollPosition = 0;
     let contextSnapshot = null, contextTarget = null, selectedTask = null;
+    let sourceFactsTarget = null, channelsTarget = null;
     let detailBusy = false, heldControls = [];
 
     function hasDateDraft() {
@@ -83,6 +84,9 @@
       const dueText = task.due_at ? new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' }).format(new Date(task.due_at)) : 'ยังไม่มีกำหนดส่ง';
       meta.append(element('span', overdue ? 'เลยกำหนด' : filter === 'completed' ? 'ทำเสร็จแล้ว' : task.planned_on ? 'วางแผนแล้ว' : 'รอดำเนินการ', overdue ? 'task-badge overdue' : 'task-badge'), element('span', 'ส่ง ' + dueText));
       control.append(meta);
+      const thumbnail = element('span', task.source === 'clip' ? '▶' : task.source === 'personal' ? '✎' : '▤', 'task-choice-thumbnail');
+      thumbnail.setAttribute('aria-hidden', 'true');
+      control.append(thumbnail);
       control.addEventListener('click', () => {
         if (saving || isChanging()) return;
         if (!canRefresh()) {
@@ -132,9 +136,9 @@
       if (selected) {
         if (JSON.stringify(selected) !== selectedSnapshot || selected.id !== selectedId) select(selected, false);
       } else {
-        selectedId = selectedSnapshot = null;
+        selectedId = selectedSnapshot = selectedTask = contextTarget = sourceFactsTarget = channelsTarget = null;
         detailGeneration++;
-        detail.replaceChildren(element('div', undefined, 'task-empty-art'), element('h2', 'เลือกงานเพื่อดูรายละเอียด'), element('p', 'งานที่คุณได้รับมอบหมายและงานส่วนตัวจะแสดงในรายการด้านซ้าย', 'muted'));
+        renderEmpty('งานที่คุณได้รับมอบหมายและงานส่วนตัวจะแสดงในรายการด้านซ้าย');
         root.classList.remove('task-detail-open');
       }
       updateSelection();
@@ -155,12 +159,31 @@
           return;
         }
         target.append(element('h3', 'สถานะคลิป'), element('p', context.status, 'task-status-current'));
+        const statuses = [...new Set([...(context.statuses || []), context.status])];
+        if (statuses.length > 1) {
+          const track = element('ul', undefined, 'task-status-track');
+          track.setAttribute('aria-label', 'สถานะปัจจุบันและสถานะที่เปลี่ยนได้');
+          for (const name of statuses) {
+            const step = element('li');
+            if (name === context.status) step.setAttribute('aria-current', 'step');
+            const dot = element('span', name === context.status ? '▶' : '○', 'task-status-dot');
+            dot.setAttribute('aria-hidden', 'true');
+            step.append(dot, element('span', name));
+            track.append(step);
+          }
+          target.append(track);
+        }
+        channelsTarget.replaceChildren(element('span', 'ช่องทางลงงาน', 'muted'));
+        for (const name of context.channels || []) channelsTarget.append(element('span', name, 'task-channel'));
+        channelsTarget.hidden = !context.channels?.length;
+        const assignee = detail.querySelector('.task-details dd');
+        if (assignee && context.assignees?.length) assignee.textContent = context.assignees.join(', ');
         const facts = element('dl', undefined, 'task-context-facts');
         const dateText = value => value ? new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium' }).format(new Date(value + 'T12:00:00+07:00')) : 'ไม่ระบุ';
-        for (const [label, value] of [['ช่องทางลงงาน', context.channels?.join(' · ') || 'ไม่ระบุ'], ['ผู้รับผิดชอบ', context.assignees?.join(', ') || 'ไม่ระบุ'], ['เวลาตัดโดยประมาณ', context.hours === null ? 'ไม่ระบุ' : context.hours + ' ชั่วโมง'], ['วันลงคลิป', dateText(context.posting_on)], ['ช่วงตัดคลิป', dateText(context.edit_start) + (context.edit_end ? ' – ' + dateText(context.edit_end) : '')]]) {
+        for (const [label, value] of [['เวลาตัดโดยประมาณ', context.hours == null ? 'ไม่ระบุ' : context.hours + ' ชั่วโมง'], ['วันลงคลิป', dateText(context.posting_on)], ['ช่วงตัดคลิป', dateText(context.edit_start) + (context.edit_end ? ' – ' + dateText(context.edit_end) : '')]]) {
           facts.append(element('dt', label), element('dd', value));
         }
-        target.append(facts);
+        sourceFactsTarget.replaceChildren(facts);
         if (!context.statuses?.length) {
           target.append(element('p', 'สถานะนี้แก้ไขได้ตามสิทธิ์ในแพลนลงคลิป', 'muted'));
           return;
@@ -176,7 +199,7 @@
         label.append(select);
         const save = element('button', 'บันทึกสถานะ', 'primary'); save.type = 'submit';
         const reset = element('button', 'คืนค่า'); reset.type = 'button';
-        reset.addEventListener('click', () => { select.value = context.status; select.dataset.dirty = 'false'; });
+        reset.addEventListener('click', () => { select.value = context.status; select.dataset.dirty = 'false'; notify(''); });
         const feedback = element('p', '', 'feedback'); feedback.setAttribute('role', 'status');
         form.append(label, save, reset, feedback);
         form.addEventListener('submit', async event => {
@@ -188,6 +211,7 @@
           try {
             await uatRequest('/tasks/status', 'PUT', { id: task.id, status: select.value, version: context.version });
             committed = true;
+            notify('');
             select.dataset.dirty = 'false';
             // Allow the committed response to replace this detail, with fresh version data.
             selectedSnapshot = null;
@@ -202,7 +226,7 @@
             }
           } finally { saving = false; setBusy(false); }
         });
-        target.append(form, element('p', 'สถานะคลิปใช้ร่วมกับทีม ส่วนช่อง “ฉันทำงานนี้เสร็จแล้ว” ใช้กับรายการส่วนตัวของคุณ', 'task-form-hint muted'));
+        target.append(form);
       } catch (error) {
         if (generation !== detailGeneration || signal?.aborted) return;
         if (quiet && contextSnapshot) return;
@@ -211,6 +235,15 @@
         retry.addEventListener('click', () => void loadContext(task, target, generation));
         target.append(retry);
       }
+    }
+    function renderEmpty(message) {
+      const main = element('div', undefined, 'task-detail-main task-detail-empty');
+      main.append(element('div', undefined, 'task-empty-art'), element('h2', 'เลือกงานเพื่อดูรายละเอียด'), element('p', message, 'muted'));
+      const side = element('aside', undefined, 'task-detail-side');
+      const status = element('section', undefined, 'task-context');
+      status.append(element('h3', 'สถานะงาน'), element('p', 'เลือกงานจากรายการเพื่อดูสถานะและการทำเสร็จของคุณ', 'muted'));
+      side.append(status);
+      detail.replaceChildren(main, side);
     }
     function select(task, userInitiated) {
       selectedId = task.id; selectedSnapshot = JSON.stringify(task);
@@ -223,11 +256,32 @@
         root.querySelector(`.task-choice[data-task-id="${CSS.escape(task.id)}"]`)?.focus({ preventScroll: true });
       });
       const eyebrow = element('p', sourceLabels[task.source] + ' / รายละเอียดงาน', 'task-detail-eyebrow');
+      const reference = element('span', '#' + task.id, 'task-reference'); reference.title = task.id;
+      const heading = element('div', undefined, 'task-detail-heading'); heading.append(eyebrow, reference);
       const content = card(task, { completed: filter === 'completed' });
+      content.querySelector('details summary')?.remove();
+      const description = content.querySelector('.preserve-text');
+      if (description) {
+        const block = element('section', undefined, 'task-description-block');
+        description.replaceWith(block);
+        block.append(element('h3', 'รายละเอียดงาน'), description);
+      }
+      channelsTarget = element('div', undefined, 'task-channels'); channelsTarget.hidden = true;
+      content.querySelector('.task-card-head')?.after(channelsTarget);
+      const information = element('section', undefined, 'task-information');
+      information.append(element('h3', 'ข้อมูลการทำงาน'));
+      const facts = content.querySelector('.task-details');
+      if (facts) information.append(facts);
+      sourceFactsTarget = element('div', undefined, 'task-source-facts');
+      information.append(sourceFactsTarget);
+      const plan = content.querySelector('.task-plan');
+      if (plan) information.append(plan);
+      if (facts || plan || task.source === 'clip') content.append(information);
       const context = element('section', undefined, 'task-context');
+      context.hidden = task.source !== 'clip' || filter === 'completed';
       contextTarget = context;
       const resources = element('section', undefined, 'task-resources');
-      resources.append(element('h3', 'บรีฟ / สคริปต์ / ไฟล์อ้างอิง'), element('p', 'เปิดโฟลเดอร์กลางของทีมบน Google Drive', 'muted'));
+      resources.append(element('h3', 'บรีฟ / สคริปต์ / ไฟล์อ้างอิง'), element('p', 'โฟลเดอร์กลางของทีม · Google Drive', 'muted'));
       const drive = element('a', 'เปิดโฟลเดอร์บรีฟ ↗', 'task-drive-link');
       drive.href = '/api/resources/briefs'; drive.target = '_blank'; drive.rel = 'noopener noreferrer';
       resources.append(drive);
@@ -235,9 +289,20 @@
       const resetDates = element('button', 'คืนค่าวันที่ยังไม่บันทึก'); resetDates.type = 'button'; resetDates.className = 'task-reset-dates';
       resetDates.addEventListener('click', () => {
         detail.querySelectorAll('input[type="date"]').forEach(input => { input.value = input.defaultValue; });
-        feedback.textContent = '';
+        notify('');
       });
-      detail.replaceChildren(back, eyebrow, content, resetDates, context, resources, feedback);
+      const main = element('div', undefined, 'task-detail-main');
+      const side = element('aside', undefined, 'task-detail-side');
+      side.setAttribute('aria-label', 'สถานะและการทำเสร็จ');
+      const personal = element('section', undefined, 'task-personal-status');
+      personal.append(element('h3', 'งานของฉัน'));
+      const check = content.querySelector('.task-check');
+      if (check) personal.append(check);
+      personal.append(element('p', task.source === 'clip' ? 'บันทึกการทำเสร็จของคุณ แยกจากสถานะคลิปที่ใช้ร่วมกับทีม' : 'ติ๊กเมื่อคุณทำงานนี้เสร็จแล้ว', 'muted'));
+      information.append(resetDates);
+      main.append(back, heading, content, resources, feedback);
+      side.append(context, personal);
+      detail.replaceChildren(main, side);
       resetDates.hidden = !content.querySelector('input[type="date"]');
       content.querySelectorAll('details').forEach(node => { node.open = true; });
       if (userInitiated) {
@@ -265,11 +330,11 @@
       refreshContext(options) { if (selectedTask && contextTarget && canRefresh()) return loadContext(selectedTask, contextTarget, detailGeneration, { quiet: true, ...options }); },
       reset() {
         active = { today: '', tasks: [] }; completed = { tasks: [], total: 0 };
-        selectedId = selectedSnapshot = selectedTask = contextTarget = contextSnapshot = null;
+        selectedId = selectedSnapshot = selectedTask = contextTarget = contextSnapshot = sourceFactsTarget = channelsTarget = null;
         setBusy(false); saving = false;
         detailGeneration++; filter = 'today';
         list.replaceChildren(); completedList.replaceChildren();
-        detail.replaceChildren(element('p', 'กำลังโหลดงานของคุณ…', 'muted'));
+        renderEmpty('กำลังโหลดงานของคุณ…');
         root.classList.remove('task-detail-open');
       }
     };

@@ -14,4 +14,21 @@
   --success-soft: #243b32;
   --task-selected: #282139;
   --task-radius: 16px;
+  --task-header: #171824;
+  --task-inset: #151620;
+  --task-brand-start: #7652de;
+  --task-brand-end: #bf59b1;
+  --task-primary: #8050d9;
+  --task-primary-hover: #9268e2;
+  --task-primary-border: #9c77e3;
+  --task-on-primary: #fff;
+  --task-label: #e0d2ff;
+  --task-focus: #d0b8ff;
+  --task-hover-border: #75648d;
+  --task-tile: #2d2542;
+  --task-tile-line: #55456e;
+  --task-tile-ink: #bb9aef;
+  --task-badge: #303143;
+  --task-badge-ink: #d7d6e5;
+  --task-track-line: #646174;
 }
