@@ -106,6 +106,7 @@ try {
   await page.getByRole('button', { name: /ทั้งหมด \(5\)/ }).click();
   assert.equal(await page.locator('.task-choice').count(), 5);
   await page.getByRole('button', { name: /เสร็จแล้ว \(51\)/ }).click();
+  assert.equal(await page.locator('#task-detail details').count(), 0, 'selected completed task stays fully expanded without a native disclosure control');
   await page.getByRole('button', { name: 'ถัดไป', exact: true }).click();
   await page.waitForFunction(() => document.getElementById('task-page-info').textContent.includes('หน้า 2'));
   assert.equal(completePage, 2);

@@ -259,7 +259,11 @@
       const reference = element('span', '#' + task.id, 'task-reference'); reference.title = task.id;
       const heading = element('div', undefined, 'task-detail-heading'); heading.append(eyebrow, reference);
       const content = card(task, { completed: filter === 'completed' });
-      content.querySelector('details summary')?.remove();
+      const completedDetails = content.querySelector('details');
+      if (completedDetails) {
+        completedDetails.querySelector('summary')?.remove();
+        completedDetails.replaceWith(...completedDetails.childNodes);
+      }
       const description = content.querySelector('.preserve-text');
       if (description) {
         const block = element('section', undefined, 'task-description-block');
@@ -304,7 +308,6 @@
       side.append(context, personal);
       detail.replaceChildren(main, side);
       resetDates.hidden = !content.querySelector('input[type="date"]');
-      content.querySelectorAll('details').forEach(node => { node.open = true; });
       if (userInitiated) {
         root.classList.add('task-detail-open');
         detail.setAttribute('tabindex', '-1'); detail.focus({ preventScroll: true });

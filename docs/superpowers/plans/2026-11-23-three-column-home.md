@@ -18,3 +18,5 @@
 Review focus: drafts in the moved status panel, empty/non-clip/completed states, mobile back/focus, long status/title content, no source URL disclosure.
 
 Progress: desktop three-column geometry test observed RED on the old layout, then GREEN after the in-place change. Browser forms, paging, source status, draft guards and 320/375/414/768/1440 widths pass. Desktop/mobile screenshots visually inspected. Final review and full suite in progress. Production baseline recorded: version b3815405-2c28-4727-9cd8-93ec54d59c75; homepage SHA-256 FDFF2187FDB147543B70B1C61F8FFA0ED54C0EB1A67FAAA75561C3E2AB9D891B.
+
+Final review: one Important finding, an unintended native completed-task disclosure after removing its summary. Regression `selected completed task stays fully expanded without a native disclosure control` observed RED; unwrap the existing children to preserve always-visible details. No other findings or declined review areas; no rulings or deferred minors.
