@@ -299,8 +299,13 @@
   }
 
   async function changeTask(control, action, success, update = () => refreshActiveTasks(), feedback = message) {
-    if (changing) return false;
+    if (changing || taskHome?.isBusy()) return false;
+    if (taskHome?.hasStatusDraft()) {
+      taskHome.notify('กรุณาบันทึกหรือคืนค่าสถานะคลิปก่อนบันทึกการเปลี่ยนแปลงงาน');
+      return false;
+    }
     changing = true;
+    taskHome?.setBusy(true);
     taskRefreshGeneration++;
     control.disabled = true;
     updatePagination();
@@ -315,6 +320,7 @@
       updateMessage(saved ? success + ' แต่โหลดรายการล่าสุดไม่ได้' : error.message, true, feedback);
     } finally {
       changing = false;
+      taskHome?.setBusy(false);
       control.disabled = false;
       updatePagination();
     }
@@ -323,6 +329,11 @@
 
   async function setTaskChecked(task, control) {
     const checked = control.checked;
+    if (taskHome?.hasDateDraft()) {
+      control.checked = !checked;
+      taskHome.notify('กรุณาบันทึกหรือคืนค่าวันที่ตั้งใจทำก่อนเปลี่ยนการทำเสร็จ');
+      return;
+    }
     const moveFocus = document.activeElement === control;
     const saved = await changeTask(
       control, () => uatRequest('/tasks/check', 'POST', { id: task.id, checked }),

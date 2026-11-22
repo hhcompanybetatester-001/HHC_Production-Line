@@ -74,3 +74,13 @@ test('clip status preserves unrelated fields and uses optimistic version and ori
   const patch = calls.find(c => c.name === 'planner_patch').body;
   assert.deepEqual(patch, {expected_version:12,active_tab:'tm',changes:{o:{upsert:[{...slice.state.o[0],st:'Ready'}],remove:[]}}});
 });
+
+test('read-only planner tabs show context without offering an unusable status editor', async t => {
+  const calls = mockRpc(t, { tasks: { tasks: [task] }, profile: { ...profile, planner_tabs: ['s'] }, planner_slice: slice });
+  const detail = await (await request('/api/tasks/detail?id=' + encodeURIComponent(task.id))).json();
+  assert.equal(detail.status, 'Editing');
+  assert.deepEqual(detail.statuses, []);
+  const save = await request('/api/tasks/status', { method: 'PUT', body: JSON.stringify({id:task.id,version:12,status:'Ready'}) });
+  assert.equal(save.status, 403);
+  assert.equal(calls.some(c => c.name === 'planner_patch'), false);
+});

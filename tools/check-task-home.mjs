@@ -31,7 +31,7 @@ let active = { today, tasks: [
   { id: 'personal:later', source: 'personal', title: 'ไอเดียคลิปสัปดาห์หน้า', my_checked: false }
 ] };
 const profile = { user_id: 'actor', username: 'editor', full_name: 'ทีมตัดต่อ', system_role: 'user', planner_role: 'team', planner_person_id: 'p1', planner_tabs: ['tm'], can_assign_tasks: true, cash_role: 'none' };
-let status = 'กำลังตัด', version = 7, completePage = 1, lastStatusBody;
+let status = 'กำลังตัด', version = 7, completePage = 1, lastStatusBody, holdStatus;
 const completedTask = { ...clip, id: 'general:completed', source: 'general', title: 'งานที่เสร็จแล้ว', completed_at: today + 'T09:00:00+07:00', can_reopen: true };
 await page.route('**/api/**', async route => {
   const url = new URL(route.request().url());
@@ -42,10 +42,11 @@ await page.route('**/api/**', async route => {
   else if (url.pathname === '/api/tasks' && method === 'GET') result = active;
   else if (url.pathname === '/api/tasks/completed') { completePage = Number(url.searchParams.get('page')); result = { page: completePage, page_size: 50, total: 51, tasks: [{ ...completedTask, title: 'งานที่เสร็จแล้ว หน้า ' + completePage }] }; }
   else if (url.pathname === '/api/tasks/detail') result = { task: clip, status, version, statuses: ['กำลังตัด', 'ตัดเสร็จแล้ว'], channels: ['TikTok', 'Instagram', 'Facebook', 'YouTube Shorts'], assignees: ['ทีมตัดต่อ'], hours: 4, posting_on: today, edit_start: today };
-  else if (url.pathname === '/api/tasks/status') { lastStatusBody = body; status = body.status; version++; result = { version }; }
+  else if (url.pathname === '/api/tasks/status') { lastStatusBody = body; if (holdStatus) await holdStatus; status = body.status; version++; result = { version }; }
   else if (url.pathname === '/api/tasks/plan') { active.tasks.find(t => t.id === body.id).planned_on = body.planned_on; }
   else if (url.pathname === '/api/tasks/check') { active.tasks = active.tasks.filter(t => t.id !== body.id); }
-  else if (url.pathname === '/api/tasks/personal') { active.tasks.push({ id: 'personal:created', source: 'personal', ...body, my_checked: false }); }
+  else if (url.pathname === '/api/tasks/personal') { active.tasks.push({ id: 'personal:created', source: 'personal', ...body, my_checked: false }); result = { id: 'personal:created' }; }
+  else if (url.pathname === '/api/tasks' && method === 'POST') { active.tasks.push({ id: 'general:created', source: 'general', ...body, my_checked: false }); result = { id: 'general:created' }; }
   else if (url.pathname === '/api/tasks/assignees') result = [{ user_id: 'person1', full_name: 'ทีมทดสอบ' }];
   else if (url.pathname.includes('/calendar/')) result = { enabled: false, connected: false };
   await route.fulfill({ json: result });
@@ -57,6 +58,31 @@ try {
   assert.equal(await page.locator('.task-choice').count(), 3);
   await page.locator('.task-choice', { hasText: clip.title }).click();
   await page.locator('.task-status-current').waitFor();
+  if (process.argv.includes('--draft-guards')) {
+    const failures = [];
+    await page.locator('.task-status-form select').selectOption('ตัดเสร็จแล้ว');
+    await page.locator('#task-detail input[type=date]').fill('2026-11-22');
+    await page.getByRole('button', { name: 'บันทึกวันทำ', exact: true }).click();
+    await page.waitForFunction(() => document.getElementById('task-message').textContent.length > 0);
+    await page.locator('.task-status-form select').waitFor();
+    if (await page.locator('.task-status-form select').inputValue() !== 'ตัดเสร็จแล้ว') failures.push('saving the date erased the unsaved clip status');
+    await page.getByRole('button', { name: 'คืนค่าวันที่ยังไม่บันทึก' }).click();
+    await page.locator('.task-status-form select').selectOption('ตัดเสร็จแล้ว');
+    let release;
+    holdStatus = new Promise(resolve => { release = resolve; });
+    const pending = page.waitForRequest(request => request.url().endsWith('/api/tasks/status'));
+    await page.getByRole('button', { name: 'บันทึกสถานะ', exact: true }).click();
+    await pending;
+    if (!await page.locator('#task-detail input[type=date]').isDisabled()) failures.push('date input remains editable while a status save can replace it');
+    release(); holdStatus = null;
+    await page.waitForFunction(() => document.querySelector('.task-status-current')?.textContent === 'ตัดเสร็จแล้ว');
+    assert.deepEqual(failures, []);
+    console.log('PASS: independent drafts are guarded and all detail controls pause during status saves.');
+    status = 'กำลังตัด'; version = 7; clip.planned_on = today;
+    await page.reload();
+    await page.locator('.task-choice', { hasText: clip.title }).click();
+    await page.locator('.task-status-current').waitFor();
+  }
   assert.equal(await page.locator('.task-drive-link').getAttribute('href'), '/api/resources/briefs');
   const date = page.locator('#task-detail input[type=date]');
   await date.fill('2026-11-22');
@@ -96,8 +122,23 @@ try {
       assert.equal(await page.locator('.task-choice[aria-pressed=true]').count(), 1);
     }
   }
+  await page.getByRole('button', { name: '+ เพิ่มงานส่วนตัว', exact: true }).click();
+  await page.locator('#personal-task-form [name=title]').fill('งานส่วนตัวจากแบบฟอร์ม');
+  await page.locator('#personal-task-form button[type=submit]').click();
+  await page.getByRole('button', { name: /วันนี้ \(4\)/ }).waitFor();
+  assert.equal(await page.locator('#personal-task-form').isVisible(), false);
+  await page.getByRole('button', { name: 'มอบหมายงานทั่วไป', exact: true }).click();
+  await page.locator('#task-form [name=title]').fill('งานมอบหมายจากแบบฟอร์ม');
+  await page.locator('#task-form [name=assignee_id]').selectOption('person1');
+  await page.locator('#task-form [name=due_at]').fill(today + 'T18:00');
+  await page.locator('#task-form button[type=submit]').click();
+  await page.getByRole('button', { name: /วันนี้ \(5\)/ }).waitFor();
+  assert.equal(await page.locator('#task-form').isVisible(), false);
+  await page.locator('.task-choice', { hasText: 'งานส่วนตัวจากแบบฟอร์ม' }).click();
+  await page.locator('#task-detail .task-check input').check();
+  await page.getByRole('button', { name: /วันนี้ \(4\)/ }).waitFor();
   assert.deepEqual(errors, []);
-  console.log('PASS: filters, completed paging, draft guard, clip status, local resource link, mobile navigation and 5 viewport widths.');
+  console.log('PASS: filters, completed paging, personal/assignment forms, completion, draft guard, clip status, local resource link, mobile navigation and 5 viewport widths.');
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));

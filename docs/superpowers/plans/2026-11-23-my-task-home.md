@@ -6,4 +6,12 @@
 4. Run the test suite and browser checks at 320, 375, 414, 768 and desktop widths. Review the entire change and fix findings.
 5. Package assets, set the UAT secret and deploy only hhc-production-line. Verify UAT login, private redirect and homepage; compare Production's deployment unchanged. Publish source on a feature branch.
 
-Progress: isolated source checkout and dependencies ready; implementation in progress. User authorization covers UAT deployment; no additional approval gate.
+Implementation and final review complete. User authorization covers UAT deployment; no additional approval gate.
+
+Validation: 158/158 Node tests; browser checks for Today/Tomorrow/All/Completed, history paging, personal/assignment forms, completion, date/status draft guards, resource URL and 320/375/414/768/1440 widths. Desktop and mobile screenshots visually reviewed.
+
+Final: fixed read-only summary-tab status controls — `read-only planner tabs show context without offering an unusable status editor` RED→GREEN, suite 158/158.
+Final: fixed independent draft loss and controls editable during a pending status save — browser `--draft-guards` reproduced both failures RED→GREEN, suite 158/158.
+Final: no rulings, deferred minor findings or declined review areas.
+
+Deployment: UAT only. Production baseline version b3815405-2c28-4727-9cd8-93ec54d59c75 recorded before deployment. The actual Drive URL is absent from repository/public assets and configured as a UAT Worker secret.

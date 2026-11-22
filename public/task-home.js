@@ -28,9 +28,31 @@
     let filter = 'today', selectedId = null, detailGeneration = 0, saving = false;
     let selectedSnapshot = null, scrollPosition = 0;
     let contextSnapshot = null, contextTarget = null, selectedTask = null;
+    let detailBusy = false, heldControls = [];
+
+    function hasDateDraft() {
+      return [...detail.querySelectorAll('input[type="date"]')].some(input => input.value !== input.defaultValue);
+    }
+    function hasStatusDraft() { return detail.querySelector('.task-status-form select')?.dataset.dirty === 'true'; }
+    function notify(text) {
+      const feedback = document.getElementById('task-detail-feedback');
+      if (feedback) feedback.textContent = text;
+      document.getElementById('task-message').textContent = text;
+    }
+    function setBusy(value) {
+      if (value === detailBusy) return;
+      detailBusy = value;
+      if (value) {
+        heldControls = [...detail.querySelectorAll('input, select, button')].map(control => [control, control.disabled]);
+        heldControls.forEach(([control]) => { control.disabled = true; });
+      } else {
+        heldControls.forEach(([control, disabled]) => { control.disabled = disabled; });
+        heldControls = [];
+      }
+    }
 
     function canRefresh() {
-      return !saving && ![...detail.querySelectorAll('input[type="date"], select')]
+      return !saving && !detailBusy && ![...detail.querySelectorAll('input[type="date"], select')]
         .some(input => input.dataset.dirty === 'true' || input.value !== input.defaultValue && input.tagName === 'INPUT' || input === document.activeElement);
     }
     function dates() {
@@ -65,7 +87,7 @@
         if (saving || isChanging()) return;
         if (!canRefresh()) {
           if (selectedId === task.id) { root.classList.add('task-detail-open'); return; }
-          document.getElementById('task-detail-feedback').textContent = 'มีข้อมูลที่ยังไม่บันทึก กรุณาบันทึกหรือกดคืนค่าก่อนเปลี่ยนงาน';
+          notify('มีข้อมูลที่ยังไม่บันทึก กรุณาบันทึกหรือกดคืนค่าก่อนเปลี่ยนงาน');
           return;
         }
         scrollPosition = window.scrollY;
@@ -160,7 +182,8 @@
         form.addEventListener('submit', async event => {
           event.preventDefault();
           if (saving || isChanging()) return;
-          saving = true; save.disabled = select.disabled = reset.disabled = true;
+          if (hasDateDraft()) { notify('กรุณาบันทึกหรือคืนค่าวันที่ตั้งใจทำก่อนบันทึกสถานะคลิป'); return; }
+          saving = true; setBusy(true);
           let committed = false;
           try {
             await uatRequest('/tasks/status', 'PUT', { id: task.id, status: select.value, version: context.version });
@@ -168,7 +191,7 @@
             select.dataset.dirty = 'false';
             // Allow the committed response to replace this detail, with fresh version data.
             selectedSnapshot = null;
-            saving = false;
+            saving = false; setBusy(false);
             await refresh();
           } catch (error) {
             feedback.textContent = committed ? 'บันทึกแล้ว แต่โหลดข้อมูลล่าสุดไม่ได้ กรุณาโหลดหน้าใหม่' : error.status === 409 ? 'มีผู้อื่นแก้ไขแพลนแล้ว กดโหลดสถานะล่าสุดก่อนบันทึกใหม่' : error.message;
@@ -177,7 +200,7 @@
               reload.addEventListener('click', () => { select.dataset.dirty = 'false'; void loadContext(task, target, generation); });
               feedback.append(reload);
             }
-          } finally { saving = false; save.disabled = select.disabled = reset.disabled = false; }
+          } finally { saving = false; setBusy(false); }
         });
         target.append(form, element('p', 'สถานะคลิปใช้ร่วมกับทีม ส่วนช่อง “ฉันทำงานนี้เสร็จแล้ว” ใช้กับรายการส่วนตัวของคุณ', 'task-form-hint muted'));
       } catch (error) {
@@ -226,21 +249,24 @@
     }
     tabs.querySelectorAll('button').forEach(control => control.addEventListener('click', () => {
       if (saving || isChanging()) return;
-      if (!canRefresh()) { document.getElementById('task-detail-feedback').textContent = 'กรุณาบันทึกหรือคืนค่าข้อมูลก่อนเปลี่ยนรายการ'; return; }
+      if (!canRefresh()) { notify('กรุณาบันทึกหรือคืนค่าข้อมูลก่อนเปลี่ยนรายการ'); return; }
       filter = control.dataset.filter;
       selectedSnapshot = null;
       root.classList.remove('task-detail-open');
       render();
     }));
-    window.addEventListener('beforeunload', event => { if (!canRefresh()) { event.preventDefault(); event.returnValue = ''; } });
+    window.addEventListener('beforeunload', event => { if (saving || detailBusy || hasDateDraft() || hasStatusDraft()) { event.preventDefault(); event.returnValue = ''; } });
     return {
       renderActive(data) { active = data; render(); },
       renderCompleted(data) { completed = data; render(); },
       canRefresh,
+      hasStatusDraft, hasDateDraft, notify, setBusy,
+      isBusy() { return saving || detailBusy; },
       refreshContext(options) { if (selectedTask && contextTarget && canRefresh()) return loadContext(selectedTask, contextTarget, detailGeneration, { quiet: true, ...options }); },
       reset() {
         active = { today: '', tasks: [] }; completed = { tasks: [], total: 0 };
         selectedId = selectedSnapshot = selectedTask = contextTarget = contextSnapshot = null;
+        setBusy(false); saving = false;
         detailGeneration++; filter = 'today';
         list.replaceChildren(); completedList.replaceChildren();
         detail.replaceChildren(element('p', 'กำลังโหลดงานของคุณ…', 'muted'));

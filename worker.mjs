@@ -422,7 +422,7 @@ async function taskContext(env, token, id) {
     hours: row.oeh ?? template.eh ?? null,
     assignees: people.map(person => slice.directory?.people?.find(item => item.id === person)?.n || person),
     channels: channels.map(channel => state.ch?.find(item => item.id === channel)).filter(item => item?.on).map(item => item.s || item.n),
-    statuses: editable && (administrator || !locked) && tab !== 'k'
+    statuses: editable && (administrator || !locked) && ['tm', 'c', 'l', 'e', 'ec'].includes(tab)
       ? (state.st || []).filter(item => administrator || !item.adm).map(item => item.n) : [],
     version: slice.version, tab
   });
