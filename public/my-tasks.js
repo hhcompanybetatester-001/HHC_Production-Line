@@ -34,6 +34,8 @@
   let completedSnapshot = null;
   let taskRefreshGeneration = 0;
   let automaticRefresh;
+  let taskHome;
+  let viewerName = '';
   const syncStatus = document.getElementById('task-sync-status');
 
   function element(tag, text, className) {
@@ -84,7 +86,7 @@
     } else {
       check.addEventListener('change', () => setTaskChecked(task, check));
     }
-    checkLabel.append(check);
+    checkLabel.append(check, element('span', 'ฉันทำงานนี้เสร็จแล้ว', 'task-check-caption'));
     const title = element('div', undefined, 'task-title');
     title.append(element('h4', task.title), element('span', sourceLabels[task.source], 'task-source'));
     head.append(checkLabel, title);
@@ -111,6 +113,7 @@
     if (!personal) {
       const details = element('dl', undefined, 'facts task-details');
       details.append(
+        element('dt', 'ผู้รับผิดชอบ'), element('dd', viewerName || 'คุณ'),
         element('dt', 'ผู้มอบหมาย'), element('dd', task.assigned_by || 'ไม่มีข้อมูล'),
         element('dt', 'มอบหมายเมื่อ'), element('dd', task.assigned_at ? dateTime.format(new Date(task.assigned_at)) : 'ไม่มีข้อมูล')
       );
@@ -175,6 +178,10 @@
     for (const [target, day] of [[todayDate, today], [tomorrowDate, tomorrow]]) {
       target.dateTime = day;
       target.textContent = calendarDate.format(new Date(day + 'T00:00:00+07:00'));
+    }
+    if (taskHome) {
+      taskHome.renderActive({ today, tasks });
+      return;
     }
     const overdue = [];
     const current = [];
@@ -246,13 +253,15 @@
     pagination.hidden = !total;
     pageControls.hidden = finishedPageCount <= 1;
     updatePagination();
-    finishedTasks.replaceChildren(taskList(tasks, 'ยังไม่มีงานที่เสร็จแล้ว', { completed: true }));
+    if (taskHome) taskHome.renderCompleted(data);
+    else finishedTasks.replaceChildren(taskList(tasks, 'ยังไม่มีงานที่เสร็จแล้ว', { completed: true }));
     restoreTaskDetails(finishedTasks, expanded);
     completedSnapshot = snapshot;
   }
 
   function canRefreshTasks() {
     if (changing || !assignForm.hidden || !personalForm.hidden || document.getElementById('workspace').hidden) return false;
+    if (taskHome && !taskHome.canRefresh()) return false;
     for (const root of [activeTasks, tomorrowTasks]) {
       const dates = root.querySelectorAll('.task-plan input[type="date"]');
       if ([...dates].some(input => input.value !== input.defaultValue || input === document.activeElement)) return false;
@@ -273,6 +282,7 @@
     if (generation !== taskRefreshGeneration || requestedPage !== finishedPage || !canRefreshTasks()) return false;
     applyActiveTasks(active);
     applyCompletedTasks(completed);
+    await taskHome?.refreshContext({ signal });
     if (syncStatus) {
       syncStatus.textContent = 'อัปเดตอัตโนมัติ · ตรวจล่าสุด ' + dateTime.format(new Date()) + ' น.';
       syncStatus.classList.toggle('is-error', false);
@@ -289,8 +299,13 @@
   }
 
   async function changeTask(control, action, success, update = () => refreshActiveTasks(), feedback = message) {
-    if (changing) return false;
+    if (changing || taskHome?.isBusy()) return false;
+    if (taskHome?.hasStatusDraft()) {
+      taskHome.notify('กรุณาบันทึกหรือคืนค่าสถานะคลิปก่อนบันทึกการเปลี่ยนแปลงงาน');
+      return false;
+    }
     changing = true;
+    taskHome?.setBusy(true);
     taskRefreshGeneration++;
     control.disabled = true;
     updatePagination();
@@ -305,6 +320,7 @@
       updateMessage(saved ? success + ' แต่โหลดรายการล่าสุดไม่ได้' : error.message, true, feedback);
     } finally {
       changing = false;
+      taskHome?.setBusy(false);
       control.disabled = false;
       updatePagination();
     }
@@ -313,6 +329,11 @@
 
   async function setTaskChecked(task, control) {
     const checked = control.checked;
+    if (taskHome?.hasDateDraft()) {
+      control.checked = !checked;
+      taskHome.notify('กรุณาบันทึกหรือคืนค่าวันที่ตั้งใจทำก่อนเปลี่ยนการทำเสร็จ');
+      return;
+    }
     const moveFocus = document.activeElement === control;
     const saved = await changeTask(
       control, () => uatRequest('/tasks/check', 'POST', { id: task.id, checked }),
@@ -441,10 +462,15 @@
     }
   });
 
+  taskHome = window.createTaskHome?.({ card: taskCard, element,
+    refresh: () => refreshAfterCheck(false, 'status-updated'), isChanging: () => changing });
+
   window.showMyTasks = profile => {
     automaticRefresh?.stop();
     taskRefreshGeneration++;
     activeSnapshot = completedSnapshot = null;
+    viewerName = profile.full_name || profile.username;
+    taskHome?.reset();
     showPlannerLink = profile.planner_role !== 'none' && profile.planner_tabs?.length !== 0;
     openForm.hidden = !(profile.can_assign_tasks || ['admin', 'co_admin'].includes(profile.system_role));
     openForm.disabled = openPersonalForm.disabled = true;
@@ -482,3 +508,4 @@
     automaticRefresh?.stop();
   });
 })();
+

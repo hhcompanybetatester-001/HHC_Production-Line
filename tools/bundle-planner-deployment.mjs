@@ -12,6 +12,9 @@ const assetTypes = {
   'auto-refresh.js': 'application/javascript; charset=utf-8',
   'home.js': 'application/javascript; charset=utf-8',
   'my-tasks.js': 'application/javascript; charset=utf-8',
+  'task-home.js': 'application/javascript; charset=utf-8',
+  'tokens.css': 'text/css; charset=utf-8',
+  'task-home.css': 'text/css; charset=utf-8',
   'calendar.js': 'application/javascript; charset=utf-8',
   'google-calendar-sync.js': 'application/javascript; charset=utf-8',
   'admin.js': 'application/javascript; charset=utf-8',
@@ -64,3 +67,4 @@ await copyFile(new URL('../calendar-feed.mjs', import.meta.url), join(output, 'c
 for (const file of ['sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs']) {
   await copyFile(new URL('../' + file, import.meta.url), join(output, file));
 }
+
