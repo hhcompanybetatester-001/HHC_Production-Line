@@ -1,4 +1,6 @@
-# Planner Work persistence incident — investigation in progress
+# Planner Work persistence incident — verified fixes deployed to UAT
+
+Status: verified client persistence defects corrected and UAT validation passed. Production was investigated read-only and remains on its original Worker/database versions. The exact fate of the unnamed historical Work is still unconfirmed; this report does not claim that incident has been conclusively reconstructed or resolved.
 
 Scope: production username `yai`; also UAT `yai-uat`. User recalls approximately 18 November 2026, cannot remember the Work name. No Work ID supplied. Work means `public.uat_planner.state.w`, not personal tasks or clip templates.
 
@@ -44,7 +46,7 @@ Ignored evidence: `.wrangler/work-persistence/` contains deployed modules/assets
 - Catalog inspection finds one direct SQL writer of public.uat_planner: uat_private.uat_planner_save. Patch and restore routes delegate to its lock/version checks. The validation trigger checks fields and returns NEW; deleted-clip recovery stores clips/daily data only; the assignment trigger maintains assignments and returns NEW. None deletes Work on elapsed time. pg_cron is not installed in Production; its Worker has no cron schedule. Unknown external administrative activity cannot be excluded by this limited history.
 - Current assignment metadata is not an insert/update/delete audit: it loses rows when assignments/Work are removed and tracks assignment time rather than Work creation. It can corroborate only currently retained assignments, not reconstruct missing Work.
 - All 13 inspected database definitions match checked-in migration output in both projects (26/26 canonical parity checks). No database/schema fix is needed for the verified client race. Six new PGlite characterization tests pass, including a controlled SQL-clock +2 hours. Mutation probes show tests reject lost writes, disabled version checks and overbroad deletion. PGlite serializes transactions; live independent-backend lock contention is not represented by this fixture.
-- Integrated automated suite after the current fixes: 204/204 passed, zero failed (`full-test.log`). Candidate patch manifests confirm only planner.html and planner-connection.js change, with all Worker logic, other modules and unrelated assets unchanged. Browser integration, final review and UAT rollout remain in progress.
+- First integrated suite: 204/204 passed (`full-test.log`). Final review then added coverage and corrections; final results below supersede this intermediate run.
 
 ## Final local verification
 
@@ -52,8 +54,43 @@ Ignored evidence: `.wrangler/work-persistence/` contains deployed modules/assets
 - Final full suite on the final source: **214/214 passed**, zero failed (`verified-full-test.log`). New tests cover the real production mutation/delta behavior, read generations, atomic malformed discard, acknowledged/unconfirmed/rejected/conflict states, a 20-second save bound, cache-restored drafts, explicit pending retry and normalized calendar visibility. DB tests are characterization of correct existing protections, not evidence of a former database bug.
 - Final browser integration: **24/24 passed** (12 UAT-compatible and 12 Production-compatible candidates), no JavaScript page errors. Local HTTP bridge executes actual public RPCs in synthetic PGlite. Tests cover immediate/+2h reload, inactivity/focus, stale read ordering, network/auth failure, explicit retry, conflict/reload/reapply, typed cache-restored forms, malformed discard and date/filter visibility. Actual Chromium PUT replay after a committed dropped response was observed; its resulting 409 now remains unconfirmed and preserves one stable Work ID.
 - Tested candidate Worker SHA-256: UAT `ea6272a534af1b26637ef28a63cc8e28bfe54b9eab4f8d681d1386f8ccea316f`; Production-compatible `95b2ab4715b4c5d4c4a5a742c3783847d8d01103be9e115c76188a0955e9b539`. Only two embedded assets change. The Production-compatible candidate is local verification only, not a Production deployment.
-- Limits: PGlite serializes transactions; independent-backend lock contention and external scheduled jobs are not simulated. Browser visibility/pageshow/reauthentication are controlled simulations. Poll/focus fallback is exercised; actual WebSocket transport and the live Worker/Supabase boundary are reserved for UAT validation. No browser or database test used real Production data.
+- Limits: PGlite serializes transactions; independent-backend lock contention and external scheduled jobs are not simulated. Browser visibility/pageshow/reauthentication are controlled simulations. Poll/focus fallback is exercised; WebSocket transport is not claimed by the local harness. No browser or database test used real Production data.
 - Pre-UAT recheck: Production remains version319 with the initial27 Work/MD5; migrations fingerprint `cb7a3d3fae8826ad6b72bc3bbcee2dfa` (26 migrations). UAT remains version61 with14 Work/MD5; migrations fingerprint `60ac85a663f5db785c23d49a2a3d9f26` (28 migrations). Binding names/types and deployed versions still match the baselines. Rollback target for UAT is Worker `544ff9c0-d9c0-4bd1-b520-a9b4341d4dbc`, 100% traffic; no data/schema rollback is involved.
+
+## Live UAT verification and final delivery
+
+- UAT released 23 November 2026 at 12:33:43 Asia/Bangkok: Worker `53b0425a-2a8a-4820-869b-cd42e8c05e3f`, source commit `8c5e167fcdde7e5dc6f8bb63dd821686b2948574`, branch `fix/planner-work-persistence`. UAT origin: https://hhc-production-line.hhcompanybetatester.workers.dev.
+- Seven live checks passed: deployed candidate byte attestation; admin-assigned Work read-only to team; real committed ACK before form closure/immediate reload; server-backed Work after a simulated 7,200,000 ms inactive/focus cycle; two distinct real accounts receiving safe stale-version conflict then explicit reload/reapply preserving both Work edits; real Supabase commit followed by lost browser response and same-ID conflict retry with no duplicate; filters/another month hiding records while stored data stays unchanged. No browser JavaScript or routing errors.
+- All 25 asset responses match the exact expected UAT candidate. Only planner.html and planner-connection.js changed; the other23 assets, including homepage/admin/icons/export assets, remain unchanged. All five UAT modules preserve their original handler logic. All13 UAT and9 Production binding names/types and compatibility settings are preserved.
+- The live helper created one uniquely named QA person/account and three QA Work records. Its four cleanup checks passed: exact owned Work removal; QA account soft-deleted/inactive; exact QA person removed; pre-existing bounded Work hashes unchanged. Final database verification covers the entire Work collection: UAT version69,14 Work, MD5 `75ef81a502a3feb6a3527145bde25860`, equal to the original full collection. Zero QA Work and zero active QA accounts remain. The soft-deleted test identity and normal version/audit history remain intentionally.
+- Production final verification: Worker still `2f96d5d5-4a06-4626-a5bd-d98cde9000cf`; planner still version319,27 Work, MD5 `8f86a567f56b002da9109b9363e9794c`; migration fingerprint unchanged. No Production test records, record/schema changes, restore, credentials reset or deployment occurred.
+- Worktree: `C:/Users/natta/.codex/worktrees/planner-work-persistence`. Local implementation commits `7f83642`, `f9e01dd`; canonical GitHub application commit above is built against latest main/export source. No shared uat/main merge or history rewrite was performed for this incident.
+
+Changed product files: public/planner-connection.js (read sequencing/atomic validation, draft guards, bounded acknowledged saves and explicit uncertain/conflict recovery); public/planner.html (detached normalization support and acknowledged Work/team Work forms with stable-ID retry). tools/patch-work-persistence.mjs preserves exact environment modules and unrelated assets. Six test files cover the client, dialog, normalized calendar and real SQL boundaries. No product SQL migration, dependency, Cash or external calendar configuration change.
+
+| Requested scenario | Evidence and result |
+| --- | --- |
+| Create Work / immediate reload | Real PostgreSQL-compatible SQL and live UAT RPC/UI passed |
+| Reload after simulated two hours | Controlled SQL clock, browser clock and server-backed UAT Work passed; no wall-clock wait |
+| Inactive / focus / Auto Refresh | Guarded browser checks and live UAT inactive/focus cycle passed |
+| Different users edit different Work | SQL stale-version conflict/retry and live admin/team reload/reapply preserve both |
+| Same Work concurrency | Real SQL RPC rejects stale version; no silent overwrite |
+| Stale API responses | RED→GREEN generation/order/deletion regression; actual SQL browser bridge passed |
+| Network failure / uncertain commit | Local aborted/partial/replayed/hung response checks and live committed-lost-response passed |
+| Session changes | Controlled401 retains data and permits same-ID retry after simulated reauthentication; no actual one-hour expiry wait |
+| Save retry | Stable ID and no duplicates in local and live UAT checks |
+| Outside range / filters | SQL retains hidden Work; browser and live UAT filters/month changes do not delete |
+| Another user changes Work | Current-version guards and explicit reload/reapply passed |
+| Explicit deletion | SQL removes only intended ID; live cleanup removes only owned QA IDs |
+| Existing features / environment split | Complete214-test suite, unchanged modules/assets and exact deployed environment patches passed |
+
+## Readiness, limitations and rulings
+
+Local verification and UAT verification pass. The compatible Production artifact is prepared/tested locally, but Production deployment requires new explicit user authorization. No schema migration is required by these fixes. The missing historical Work identity and lack of per-row audit remain a blocker to conclusively classifying the original event as never saved, deleted, overwritten or filtered. A future audit schema is only proposed below and needs its own review/UAT testing and explicit Production authorization.
+
+Rulings made: (1) fix only evidenced defects and keep the historical conclusion open; cost is a possible additional unknown mechanism. (2) use an isolated Git worktree after the native creator stalled; original checkout is preserved. (3) remove the unsupported synthetic-calendar runtime change and test the real day-1 invariant; an unknown external midmonth-cursor caller is not hardened, but none was found. (4) treat changed recovery-flow coverage as important and add passing success/failure characterizations. The final review set aside historical attribution (still limited) and live UAT behavior (subsequently verified as above). No deferred minor findings remain.
+
+Final evidence: `.wrangler/work-persistence/verified-full-test.log`, `browser-final-candidates-results.json`, `browser-final-candidates.log`, `uat-live-before.json`, `uat-live-run.json`, cleanup journal and screenshots. Ignored live evidence contains private UAT records and is not committed. Reproduction/final fix evidence includes read-race-red.log, final-review-red.log, replayed-put-red.log and corresponding GREEN logs.
 
 ## Proposed future Work audit (not applied)
 
