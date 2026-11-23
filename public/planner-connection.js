@@ -1,6 +1,8 @@
 let planVersion;
 let savePending = false;
 let saveInProgress = false;
+let plannerSavePromise;
+let plannerSaveUnconfirmed = false;
 let planError = null;
 let allowedPlannerTabs = new Set();
 let accountDirectory;
@@ -14,20 +16,25 @@ let plannerReadGeneration = 0;
 let plannerResponseFingerprint;
 let plannerAutoRefresh;
 let plannerNativeDrag = false;
+let plannerDragListenersInstalled = false;
 let plannerAutoRefreshFailed = false;
 
 function canAutoRefreshPlanner() {
   if (!ready || !loadedPlannerRange || plannerLoading || savePending || saveInProgress || planError) return false;
-  if (document.hidden || !$('mod').classList.contains('hid')) return false;
-  if (SD || SDRAG || WS || EHD || RHD || MVD || plannerNativeDrag) return false;
+  return !document.hidden && !plannerHasDraft();
+}
+
+function plannerHasDraft() {
+  if (!$('mod').classList.contains('hid') || SD || SDRAG || WS || EHD || RHD || MVD || plannerNativeDrag) return true;
   const focused = document.activeElement;
   // These persistent toolbar controls only filter the view; rv() preserves their
   // values. Keeping focus after selecting a filter must not suspend live updates.
-  if (['md', 'sub', 'fst', 'ftag', 'cb', 'q', 'wcat', 'wpp', 'tm-group-filter'].includes(focused?.id)) return true;
-  return !focused?.matches('input, textarea, select, [contenteditable="true"]');
+  if (['md', 'sub', 'fst', 'ftag', 'cb', 'q', 'wcat', 'wpp', 'tm-group-filter'].includes(focused?.id)) return false;
+  return Boolean(focused?.matches('input, textarea, select, [contenteditable="true"]'));
 }
 
 function plannerAutoRefreshError(error) {
+  if (savePending || saveInProgress || planError) return;
   if (error.status === 401) {
     ready = false;
     $('workspace').hidden = true;
@@ -90,7 +97,7 @@ async function refreshPlannerAutomatically({ signal } = {}) {
   const fingerprint = JSON.stringify(result);
   if (fingerprint !== plannerResponseFingerprint) {
     const focusKey = document.activeElement?.dataset?.plannerFocus;
-    applyPlannerWindow(result, tab, range);
+    if (!applyPlannerWindow(result, tab, range)) return false;
     refreshPlannerFilterOptions();
     rv();
     if (focusKey) {
@@ -107,10 +114,13 @@ async function refreshPlannerAutomatically({ signal } = {}) {
 
 function startPlannerAutoRefresh() {
   if (plannerAutoRefresh) return;
-  document.addEventListener('dragstart', () => { plannerNativeDrag = true; });
-  const endDrag = () => { plannerNativeDrag = false; };
-  document.addEventListener('dragend', endDrag);
-  document.addEventListener('drop', endDrag);
+  if (!plannerDragListenersInstalled) {
+    document.addEventListener('dragstart', () => { plannerNativeDrag = true; });
+    const endDrag = () => { plannerNativeDrag = false; };
+    document.addEventListener('dragend', endDrag);
+    document.addEventListener('drop', endDrag);
+    plannerDragListenersInstalled = true;
+  }
   plannerAutoRefresh = window.startAutoRefresh({
     areas: ['planner'],
     refresh: refreshPlannerAutomatically,
@@ -125,7 +135,7 @@ function showPlannerStatus(status, message, reload = false, retry = false) {
   box.textContent = message;
   if (reload || retry) {
     const button = document.createElement('button');
-    button.textContent = retry ? 'ลองบันทึกอีกครั้ง' : 'โหลดแพลนล่าสุด';
+    button.textContent = retry ? 'ลองบันทึกรายการค้างทั้งหมด' : 'โหลดแพลนล่าสุด';
     button.style.marginInlineStart = '8px';
     button.addEventListener('click', retry ? resumeSave : verifySync);
     box.append(button);
@@ -216,27 +226,61 @@ function remapPlannerStatus(from, to) {
   }
 }
 
-async function readPlannerWindow(tab, range = selectedPlannerRange(tab)) {
-  plannerReadGeneration++;
-  const result = await uatRequest('/planner?' + plannerWindowQuery(tab, range));
-  applyPlannerWindow(result, tab, range);
+async function readPlannerWindow(tab, range = selectedPlannerRange(tab), { discardPending = false, allowWhileSaving = false } = {}) {
+  const generation = ++plannerReadGeneration;
+  const version = planVersion;
+  const current = () => generation === plannerReadGeneration && version === planVersion &&
+    (discardPending || (!savePending && !planError)) && (allowWhileSaving || !saveInProgress);
+  if (!current()) return false;
+  let result;
+  try {
+    result = await uatRequest('/planner?' + plannerWindowQuery(tab, range));
+  } catch (error) {
+    if (!current()) return false;
+    throw error;
+  }
+  // A manual reload has the same stale-response risks as an automatic refresh.
+  if (!current()) return false;
+  return applyPlannerWindow(result, tab, range);
 }
 
 function applyPlannerWindow(result, tab, range) {
-  plannerResponseFingerprint = JSON.stringify(result);
+  const object = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
+  const rows = value => Array.isArray(value) && value.every(object);
+  const directory = result?.directory;
+  const optionalArrays = { t: ['tags', 'ded', 'chs', 'd', 'md', 'dt'], o: ['ed', 'ch'], w: ['a'] };
+  if (!Number.isInteger(result?.version) || result.version < 0 ||
+      !object(result.state) || !object(result.state.cfg) ||
+      !['t', 'o', 'w', 'ch', 'pp', 'st'].every(key => rows(result.state[key])) ||
+      !Object.entries(optionalArrays).every(([key, fields]) => result.state[key].every(row =>
+        fields.every(field => row[field] == null || Array.isArray(row[field])))) ||
+      !strings(result.export_tables) || !strings(result.planner_tabs) || !object(directory) ||
+      !rows(directory.people) || !directory.people.every(person => typeof person.id === 'string') ||
+      !strings(directory.assignable_ids) || (directory.groups != null && !rows(directory.groups))) {
+    throw new Error('ข้อมูลแพลนที่ได้รับไม่ครบ กรุณาลองโหลดอีกครั้ง');
+  }
+  if (Number.isInteger(planVersion) && result.version < planVersion) return false;
+  const fingerprint = JSON.stringify(result);
+  const nextState = structuredClone(result.state);
+  norm(nextState);
+  const baseline = structuredClone(nextState);
+  // Validate and normalize before committing a replacement, including confirmed discards.
+  plannerResponseFingerprint = fingerprint;
   view = tab;
   loadedPlannerRange = range;
   plannerExportTablesAllowed = result.export_tables;
   applyPlannerTabs(result.planner_tabs);
-  S = result.state;
+  S = nextState;
   norm();
-  plannerBaseline = structuredClone(S);
+  plannerBaseline = baseline;
   plannerStatusChanges = [];
   applyPlannerVersion(result);
   const canEditSettings = ROLE === 'admin' && ['l', 'c', 'e', 'ec'].includes(view);
   $('stbtn').hidden = !canEditSettings;
   $('channel-menu').hidden = !canEditSettings;
   $('exportTables').hidden = !plannerExportTablesAllowed.length;
+  return true;
 }
 
 async function changePlannerWindow(next, range, render = rv) {
@@ -251,7 +295,7 @@ async function changePlannerWindow(next, range, render = rv) {
   workspace.inert = true;
   showPlannerStatus('กำลังโหลดแพลน…', '');
   try {
-    await readPlannerWindow(next, range);
+    if (!await readPlannerWindow(next, range)) return false;
     SEL = [];
     ASG = false;
     render();
@@ -299,9 +343,13 @@ async function preparePlannerMove(from, to) {
   ]);
 }
 
-async function load() {
-  if (plannerLoading) return;
+async function load({ discardPending = false } = {}) {
+  if (plannerLoading || saveInProgress) return false;
   plannerLoading = true;
+  const header = document.querySelector('header');
+  const workspace = $('workspace');
+  header.inert = true;
+  workspace.inert = true;
   try {
     const profile = await uatRequest('/me');
     ROLE = profile.planner_role;
@@ -313,9 +361,10 @@ async function load() {
     const deniedTab = requestedTab && !allowedPlannerTabs.has(requestedTab);
     if (requestedTab && !deniedTab) view = requestedTab;
     else if (!allowedPlannerTabs.has(view)) view = allowedPlannerTabs.values().next().value;
-    await readPlannerWindow(view);
+    if (!await readPlannerWindow(view, selectedPlannerRange(view), { discardPending })) return false;
     savePending = false;
     planError = null;
+    plannerSaveUnconfirmed = false;
     ready = true;
     $('workspace').dataset.role = ROLE;
     $('workspace').hidden = false;
@@ -326,7 +375,7 @@ async function load() {
     showPlannerStatus('พร้อมใช้งาน', deniedTab ? 'บัญชีนี้ไม่มีสิทธิ์เข้าแท็บที่เลือก' : '');
     startPlannerAutoRefresh();
   } catch (error) {
-    if (error.status === 401) {
+    if (error.status === 401 && !savePending && !saveInProgress) {
       location.replace('/');
       return;
     }
@@ -339,6 +388,8 @@ async function load() {
     showPlannerStatus('เปิดแพลนไม่ได้', error.message, true);
   } finally {
     plannerLoading = false;
+    header.inert = false;
+    workspace.inert = false;
   }
 }
 
@@ -363,14 +414,18 @@ async function logoutPlanner() {
 }
 
 window.addEventListener('pageshow', event => {
-  if (event.persisted) location.reload();
+  if (!event.persisted) return;
+  if (savePending || saveInProgress || planError || plannerHasDraft()) {
+    plannerAutoRefresh = null;
+    startPlannerAutoRefresh();
+  } else location.reload();
 });
 
 function sv() {
-  if (!ready) return;
+  if (!ready) return Promise.resolve(false);
   plannerReadGeneration++;
   savePending = true;
-  if (!planError && !saveInProgress) void savePlanner();
+  return planError ? Promise.resolve(false) : savePlanner();
 }
 
 function applySavedTemplateScope(submitted) {
@@ -388,8 +443,10 @@ function applySavedTemplateScope(submitted) {
   }
 }
 
-async function savePlanner() {
+function savePlanner() {
+  if (saveInProgress) return plannerSavePromise;
   saveInProgress = true;
+  plannerSavePromise = (async () => {
   showPlannerStatus('กำลังบันทึก…', '');
   try {
     while (savePending) {
@@ -399,21 +456,57 @@ async function savePlanner() {
       const statusChanges = plannerStatusChanges.slice();
       if (statusChanges.length) changes.status_changes = statusChanges;
       if (!Object.keys(changes).length) continue;
-      const result = await uatRequest('/planner', 'PUT', { version: planVersion, changes, tab: view });
+      const version = planVersion;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 20000);
+      let result;
+      try {
+        result = await uatRequest('/planner', 'PUT', { version, changes, tab: view }, { signal: controller.signal });
+      } catch (error) {
+        if (controller.signal.aborted) throw new Error('หมดเวลารอคำตอบ ระบบอาจบันทึกงานแล้ว');
+        throw error;
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (!Number.isInteger(result?.version) || result.version !== version + 1) {
+        throw new Error('ยังยืนยันการบันทึกไม่ได้ กรุณาลองอีกครั้งโดยไม่เพิ่มงานซ้ำ');
+      }
       applySavedTemplateScope(submitted);
       plannerBaseline = submitted;
       plannerStatusChanges.splice(0, statusChanges.length);
       applyPlannerVersion(result);
+      plannerSaveUnconfirmed = false;
     }
     showPlannerStatus('บันทึกแล้ว', '');
+    return true;
   } catch (error) {
     savePending = true;
     planError = error;
-    const retry = ![400, 401, 403, 409].includes(error.status);
-    showPlannerStatus('บันทึกไม่สำเร็จ', error.message, !retry, retry);
+    // PUT may be replayed by a browser/proxy after an accepted response is lost.
+    if (error.status == null || error.status >= 500 || error.status === 409) plannerSaveUnconfirmed = true;
+    const retry = ![400, 403, 409].includes(error.status);
+    const message = error.message + (plannerSaveUnconfirmed
+      ? ' คำขอก่อนหน้าอาจบันทึกแล้ว โปรดตรวจแพลนล่าสุดด้วยชื่องานและวันที่ก่อนเพิ่มงานซ้ำ' : '');
+    showPlannerStatus(plannerSaveFailureLabel(error), message, !retry, retry);
+    if (error.status === 401) appendPlannerSignIn($('msg'));
+    return false;
   } finally {
     saveInProgress = false;
   }
+  })();
+  return plannerSavePromise;
+}
+
+function plannerSaveFailureLabel(error = planError) {
+  const state = plannerSaveUnconfirmed ? 'ยังยืนยันการบันทึกไม่ได้' : 'ยังไม่ได้บันทึก';
+  return (error?.status === 409 ? 'ข้อมูลขัดแย้ง · ' : error?.status === 401 ? 'หมดเวลาเข้าสู่ระบบ · ' : '') + state;
+}
+
+function appendPlannerSignIn(box) {
+  const link = document.createElement('a');
+  link.href = '/'; link.target = '_blank'; link.rel = 'noopener';
+  link.textContent = ' เข้าสู่ระบบในแท็บใหม่ แล้วกลับมาลองบันทึกอีกครั้ง';
+  box.append(link);
 }
 
 async function recoverLastClip() {
@@ -432,7 +525,7 @@ async function recoverLastClip() {
   showPlannerStatus('กำลังกู้คืน…', '');
   try {
     await uatRequest('/planner/restore', 'POST', { version: planVersion, tab: view });
-    await readPlannerWindow(view);
+    if (!await readPlannerWindow(view, undefined, { allowWhileSaving: true })) return;
     mode();
     showPlannerStatus('กู้คืนแล้ว', 'กู้คืนประเภทคลิปและข้อมูลรายวันแล้ว');
   } catch (error) {
@@ -446,13 +539,13 @@ async function recoverLastClip() {
 
 function resumeSave() {
   planError = null;
-  if (!saveInProgress) void savePlanner();
+  return savePlanner();
 }
 
 function verifySync() {
   if (saveInProgress) return alert('รอให้บันทึกข้อมูลเสร็จก่อน');
   if (savePending && !confirm('โหลดแพลนจากฐานข้อมูลและละทิ้งการแก้ไขในหน้านี้ที่ยังไม่ได้บันทึกหรือไม่?')) return;
-  return load();
+  return load({ discardPending: savePending });
 }
 
 function openAssignedClip(template, date, sequence) {
@@ -482,3 +575,4 @@ window.addEventListener('beforeunload', (event) => {
   event.preventDefault();
   event.returnValue = '';
 });
+
