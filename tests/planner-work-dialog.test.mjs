@@ -37,17 +37,18 @@ test('team work editor creates only self-owned work and opens other planner work
     id: 'assigned', n: 'Assigned by Admin', s: '2026-11-16', e: '2026-11-17',
     g: '', h: 2, c: '#7c3aed', a: ['staff'], note: 'Assigned details',
   };
-  const inputs = Object.fromEntries(['wn', 'wg', 'wc', 'wst', 'wen', 'wnote', 'wdone', 'wh', 'wgc', 'wppl']
-    .map(id => [id, { value: '', dataset: {} }]));
+  const inputs = Object.fromEntries(['wn', 'wg', 'wc', 'wst', 'wen', 'wnote', 'wdone', 'wh', 'wgc', 'wppl', 'work-save', 'work-save-feedback']
+    .map(id => [id, { value: '', dataset: {}, isConnected: true, closest: () => ({ inert: false }) }]));
   const S = { w: [record] };
   let markup;
   let saves = 0;
   const ctx = {
-    ROLE: 'team', PERSON: 'staff', S, mod: html => { markup = html; },
+    ROLE: 'team', PERSON: 'staff', S, ready: true, plannerLoading: false, planError: null,
+    loadedPlannerRange: ['2026-11-01','2026-12-12'], mod: html => { markup = html; },
     esc: value => value ?? '', ppOf: () => [{ n: 'Staff' }], plannerPerson: () => ({ n: 'Staff' }),
     thD: date => date, wCol: () => '#7c3aed', allWCats: () => [], $: id => inputs[id],
     pnames: () => '', avs: () => '',
-    sv() { saves++; }, closeM() {}, rv() {}, uid: () => 'owned', personOptions: () => '<input class="wa">',
+    async sv() { saves++; return true; }, closeM() {}, rv() {}, uid: () => 'owned', personOptions: () => '<input class="wa">',
     document: { querySelectorAll: () => [{ value: 'other' }] }, confirm: () => true,
   };
   const api = runInNewContext(guards + dialog + '\n;({openW, saveW, delW, dupW, renderWorkBar})', ctx);
@@ -64,7 +65,7 @@ test('team work editor creates only self-owned work and opens other planner work
   api.openW(null, record.s, record.e);
   assert.doesNotMatch(markup, /id="wppl"/);
   inputs.wn.value = 'Self-owned task';
-  api.saveW('');
+  await api.saveW('');
   const own = S.w.find(item => item.id === 'owned');
   assert.equal(own.src, 'team');
   assert.deepEqual(Array.from(own.a), ['staff']);
