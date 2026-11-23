@@ -1,10 +1,10 @@
-# Planner Work persistence incident — verified fixes deployed to UAT
+# Planner Work persistence incident — verified fixes deployed to UAT and Production
 
-Status: verified client persistence defects corrected and UAT validation passed. Production was investigated read-only and remains on its original Worker/database versions. The exact fate of the unnamed historical Work is still unconfirmed; this report does not claim that incident has been conclusively reconstructed or resolved.
+Status: verified client persistence defects corrected and UAT validation passed. Following explicit user approval, the tested Production-compatible artifact was deployed on 23 November 2026 at 13:10:44 Asia/Bangkok. Read-only live verification passed and the complete Production planner state remains unchanged. See docs/releases/2026-11-23-work-persistence-prod.md. The exact fate of the unnamed historical Work is still unconfirmed; this report does not claim that incident has been conclusively reconstructed or resolved.
 
 Scope: production username `yai`; also UAT `yai-uat`. User recalls approximately 18 November 2026, cannot remember the Work name. No Work ID supplied. Work means `public.uat_planner.state.w`, not personal tasks or clip templates.
 
-Constraints: Production reads only; no Production deployment, schema changes or test records. No Cash changes. Implement isolated regression tests and verified fixes, review, then UAT validation. No automatic merge into shared `uat`. Preserve deployed feature differences.
+Initial investigation constraints: Production reads only; no Production deployment, schema changes or test records. Subsequent user approval authorized deploying the verified fix to Production and merging PR #1 into main. No Production schema change or test record is authorized or needed. No Cash changes or shared `uat` merge. Preserve deployed feature differences.
 
 ## Baselines
 
@@ -87,7 +87,7 @@ Changed product files: public/planner-connection.js (read sequencing/atomic vali
 
 ## Readiness, limitations and rulings
 
-Local verification and UAT verification pass. The compatible Production artifact is prepared/tested locally, but Production deployment requires new explicit user authorization. No schema migration is required by these fixes. The missing historical Work identity and lack of per-row audit remain a blocker to conclusively classifying the original event as never saved, deleted, overwritten or filtered. A future audit schema is only proposed below and needs its own review/UAT testing and explicit Production authorization.
+Local verification and UAT verification pass. The compatible Production artifact subsequently received explicit user authorization and was deployed as Worker `526af32b-2b7b-426f-9c3d-415793438192`; five live read-only checks passed, with zero Planner writes and no page errors. A fresh 214-test suite passed before rollout. No schema migration is required or applied. The missing historical Work identity and lack of per-row audit remain a blocker to conclusively classifying the original event as never saved, deleted, overwritten or filtered. A future audit schema is only proposed below and needs its own review/UAT testing and explicit Production authorization.
 
 Rulings made: (1) fix only evidenced defects and keep the historical conclusion open; cost is a possible additional unknown mechanism. (2) use an isolated Git worktree after the native creator stalled; original checkout is preserved. (3) remove the unsupported synthetic-calendar runtime change and test the real day-1 invariant; an unknown external midmonth-cursor caller is not hardened, but none was found. (4) treat changed recovery-flow coverage as important and add passing success/failure characterizations. The final review set aside historical attribution (still limited) and live UAT behavior (subsequently verified as above). No deferred minor findings remain.
 

@@ -1,6 +1,6 @@
 # Planner Work persistence UAT release
 
-User authorized investigation, implementation and UAT validation only. Production remains untouched.
+This records the initial UAT-only rollout. Production remained untouched at that stage. The user subsequently approved the Production deployment and PR #1 merge into main; see docs/releases/2026-11-23-work-persistence-prod.md for the completed Production rollout and read-only verification.
 
 | Environment | Before | After |
 | --- | --- | --- |
@@ -15,4 +15,4 @@ Verified:214 automated tests,24 local exact-candidate browser checks,7 live UAT 
 
 Rollback: create a UAT-only Worker deployment routing100% to previous version544ff9c0-d9c0-4bd1-b520-a9b4341d4dbc. Do not restore or overwrite database state. The schema is unchanged and old code remains compatible. No rollback action was needed.
 
-The exact original unnamed yai Work cannot be reconstructed from retained version/actor/time-only history. Verified client defects were corrected; historical attribution is not claimed. See docs/incidents/2026-11-23-work-persistence.md for source/database evidence, test matrix, rulings and the future private Work-audit proposal. Production deployment remains blocked on explicit user authorization.
+The exact original unnamed yai Work cannot be reconstructed from retained version/actor/time-only history. Verified client defects were corrected; historical attribution is not claimed. See docs/incidents/2026-11-23-work-persistence.md for source/database evidence, test matrix, rulings and the future private Work-audit proposal. The later Production approval and rollout are recorded in the separate Production release report.
