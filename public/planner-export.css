@@ -4,7 +4,8 @@
 .planner-export-table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
 .planner-export-table th { position: sticky; top: 0; background: var(--soft); z-index: 1; font-weight: 600; }
 .planner-export-table th, .planner-export-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; min-width: 120px; max-width: 280px; white-space: pre-wrap; vertical-align: top; overflow-wrap: anywhere; }
-.planner-export-table th:first-child, .planner-export-table td:first-child { min-width: 45px; }
+.planner-export-table th:first-child, .planner-export-table td:first-child { min-width: 64px; white-space: nowrap; }
+.planner-export-cell { max-height: 4.8em; overflow: hidden; line-height: 1.6; }
 .planner-export-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .planner-export-actions button { min-height: 40px; }
 .planner-export-text { margin-top: 14px; }

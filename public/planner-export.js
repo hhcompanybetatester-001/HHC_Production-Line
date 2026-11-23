@@ -25,9 +25,11 @@ function plannerExportTables(state, context = {}) {
   const enabled = value => [true, 1, '1', 'true'].includes(value);
   const number = value => value === '' || value == null ? '' : Number.isFinite(Number(value)) ? Number(value) : String(value);
   const dates = values => (values || []).slice().sort().map(value => plannerExportText(plannerExportDate(value))).join('\n');
-  const schedule = type => type.f === 'm' && type.md?.length ? 'ทุกเดือน: วันที่ ' + type.md.join(', ')
-    : type.d?.length ? 'ทุกสัปดาห์: ' + days(type.d)
-      : type.dt?.length ? 'ตามวันที่กำหนด' : 'ยังไม่กำหนด';
+  const schedule = type => {
+    const recurring = type.f === 'm' ? type.md?.length ? 'ทุกเดือน: วันที่ ' + type.md.join(', ') : ''
+      : type.d?.length ? 'ทุกสัปดาห์: ' + days(type.d) : '';
+    return recurring || (type.dt?.length ? 'ตามวันที่กำหนด' : 'ยังไม่กำหนด');
+  };
   const settings = value => value == null ? '' : Array.isArray(value) ? value.map(settings).join(', ')
     : typeof value === 'object' ? Object.entries(value).map(([key, item]) => key + ': ' + settings(item)).join('\n')
       : typeof value === 'boolean' ? value ? 'ใช่' : 'ไม่ใช่' : String(value);
@@ -54,7 +56,7 @@ function plannerExportTables(state, context = {}) {
         const editors = enabled(item.edx) || item.ed?.length ? item.ed || [] : type.ded || [];
         const selectedChannels = item.ch?.length ? item.ch : type.chs || [];
         const metrics = Object.entries(item.vp || {}).filter(([, value]) => value !== '' && value != null && Number.isFinite(Number(value)));
-        const views = item.vm === 'p' ? metrics.length ? metrics.reduce((sum, [, value]) => sum + Number(value), 0) : '' : number(item.v);
+        const views = item.vm === 'p' && item.vp ? metrics.length ? metrics.reduce((sum, [, value]) => sum + Number(value), 0) : '' : number(item.v);
         return [
           index + 1, plannerExportDate(item.k), type.n || 'ไม่พบชื่อประเภทคลิป (' + item.tid + ')', item.n || 1,
           item.st || type.st || 'ยังไม่กำหนด', enabled(item.skip) ? 'งดลง' : 'ลงตามแผน',
@@ -122,7 +124,7 @@ function plannerWorkbook(name, table, metadata, library) {
   worksheet.getRow(2).height = 30;
   worksheet.getRow(3).height = 8;
   table.forEach((values, index) => {
-    const row = worksheet.getRow(index + 4); row.values = values;
+    const row = worksheet.getRow(index + 4); row.values = values.map(value => value === '' || value == null ? null : value);
     row.font = { name: 'Tahoma', size: 11, color: { argb: index ? 'FF252231' : 'FFFFFFFF' }, bold: index === 0 };
     row.alignment = { vertical: 'top', wrapText: true };
     let lines = 1;
@@ -188,11 +190,15 @@ function previewPlannerCsv(name, table, metadata) {
   const head = make('thead'), headers = make('tr');
   for (const value of table[0]) { const cell = make('th', value); cell.scope = 'col'; headers.append(cell); }
   head.append(headers); const body = make('tbody');
-  for (const values of table.slice(1, 21)) { const row = make('tr'); for (const value of values) row.append(make('td', plannerExportText(value))); body.append(row); }
+  for (const values of table.slice(1, 21)) {
+    const row = make('tr');
+    for (const value of values) { const cell = make('td'), text = plannerExportText(value); cell.title = text; cell.append(make('div', text, 'planner-export-cell')); row.append(cell); }
+    body.append(row);
+  }
   preview.append(head, body); scroll.append(preview);
   const scope = name === 'ประเภทคลิป' ? 'ประเภทคลิปเป็นรายการตั้งค่าการลงทั้งหมดที่คุณมองเห็น'
     : name === 'ข้อมูลรายวัน' ? 'ข้อมูลรายวันแสดงเฉพาะรายการที่มีการบันทึกรายวันในช่วงที่เลือก' : 'ข้อมูลตามช่วงวันที่และสิทธิ์ที่เลือก';
-  const note = make('p', scope + ' · ตัวอย่างไม่เกิน 20 รายการ ไฟล์ดาวน์โหลดมีข้อมูลครบ', 'planner-export-note');
+  const note = make('p', scope + ' · ตัวอย่างย่อไม่เกิน 20 รายการ ไฟล์ดาวน์โหลดมีข้อมูลครบ', 'planner-export-note');
   const actions = make('div', undefined, 'planner-export-actions'), feedback = make('p', '', 'planner-export-feedback');
   feedback.setAttribute('role', 'status');
   const excel = make('button', 'ดาวน์โหลด Excel (.xlsx)', 'pri'); excel.type = 'button'; excel.id = 'downloadPlannerExcel';

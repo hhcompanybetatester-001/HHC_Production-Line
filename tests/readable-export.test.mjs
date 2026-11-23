@@ -49,6 +49,25 @@ test('missing directory names are labelled rather than silently dropped and CSV 
   assert(csv.includes('"\'=1+1"')); assert(csv.includes('""quoted"", ไทย\nบรรทัดใหม่'));
 });
 
+test('monthly mode does not revive hidden weekly selections when monthly days are empty',()=>{
+  const table=methods.plannerExportTables({t:[{id:'monthly',n:'Monthly',f:'m',md:[],d:[1],dt:[]},{id:'dated',n:'Dated',f:'m',md:[],d:[1],dt:['2026-11-23']}]},context)['ประเภทคลิป'];
+  assert.equal(row(table,table[1])['ตารางการลง'],'ยังไม่กำหนด');
+  assert.equal(row(table,table[2])['ตารางการลง'],'ตามวันที่กำหนด');
+});
+
+test('legacy per-channel mode without a breakdown preserves the recorded total and zero',()=>{
+  const table=methods.plannerExportTables({o:[{tid:'t1',k:'2026-11-23',vm:'p',vp:null,v:42},{tid:'t1',k:'2026-11-24',vm:'p',v:0},{tid:'t1',k:'2026-11-25',vm:'p',vp:{},v:42}]},context)['ข้อมูลรายวัน'];
+  assert.equal(row(table,table[1])['ยอดวิวรวม'],42);
+  assert.equal(row(table,table[2])['ยอดวิวรวม'],0);
+  assert.equal(row(table,table[3])['ยอดวิวรวม'],'');
+});
+
+test('empty Excel values are true blank cells rather than empty shared strings',()=>{
+  assert(methods.workbook);
+  const book=methods.workbook('Blank',[['ลำดับ','รายละเอียด','วันที่'],[1,'',null]],{},ExcelJS);
+  assert.equal(book.worksheets[0].getCell('B5').value,null);
+});
+
 test('Excel report has readable widths, true dates/numbers, wrapped text, filters and frozen headings',async()=>{
   assert(methods.workbook,'Excel report builder');
   const table=[['ลำดับ','ประเภทคลิป','เริ่มแคมเปญ','เวลาตัด (ชม.)','รายละเอียด'],[1,'=1+1',new Date('2026-11-23T00:00:00Z'),0,'ข้อความไทย\nสองบรรทัด']];
