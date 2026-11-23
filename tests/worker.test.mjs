@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { unstable_readConfig } from 'wrangler';
 import worker from '../worker.mjs';
 
 const origin = 'https://uat.example.test';
@@ -79,6 +81,35 @@ test('planner-only UAT closes the cash routes and still requires a planner sessi
   }
   const planner = await worker.fetch(new Request(origin + '/api/planner'), env);
   assert.equal(planner.status, 401);
+});
+
+test('the default dev Worker signs in purchasing staff without exposing cash routes', async t => {
+  const config = unstable_readConfig({ config: fileURLToPath(new URL('../wrangler.jsonc', import.meta.url)) });
+  const env = {
+    ...config.vars,
+    SUPABASE_URL: 'https://supabase.example.test',
+    SUPABASE_PUBLISHABLE_KEY: 'test',
+    ...Object.fromEntries(config.ratelimits.map(({ name }) => [name, {
+      async limit() { return { success: true }; }
+    }]))
+  };
+  const profile = { user_id: 'test-purchasing-user', planner_role: 'team', cash_role: 'requester' };
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.pathname === '/auth/v1/token') return Response.json({ access_token: 'test.jwt.token' });
+    assert.equal(url.pathname, '/rest/v1/rpc/uat_profile');
+    return Response.json(profile);
+  });
+  const login = await worker.fetch(new Request(origin + '/api/login', {
+    method: 'POST',
+    headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'purchase@example.test', password: 'fixture' })
+  }), env);
+  assert.equal(login.status, 200);
+  assert.deepEqual(await login.json(), { ...profile, cash_role: 'none' });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const request = path => worker.fetch(new Request(origin + path, { headers: { cookie } }), env);
+  assert.deepEqual(await (await request('/api/me')).json(), { ...profile, cash_role: 'none' });
+  for (const path of ['/cash.html', '/api/cash']) assert.equal((await request(path)).status, 404, path);
 });
 
 test('a production sheet poll is authenticated by the production database', async (t) => {
