@@ -5,12 +5,13 @@
   "scripts": {
     "dev": "wrangler dev --ip 127.0.0.1 --port 8787",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs",
+    "vendor:exports": "node tools/vendor-export-library.mjs",
     "deploy:uat": "wrangler deploy --config wrangler.planner-uat.jsonc"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.16",
+    "exceljs": "4.4.0",
     "miniflare": "5.20261113.0-beta",
     "wrangler": "4.162.0"
   }
 }
-

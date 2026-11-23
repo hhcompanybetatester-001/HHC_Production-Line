@@ -620,7 +620,12 @@ async function api(request, env, url, ctx) {
     const table = url.searchParams.get('table');
     if (!slice.export_tables.includes(table)) throw new Failure(403, 'planner_tab_forbidden');
     if (table === 'settings') return json({ state: { st: slice.state.st, cfg: slice.state.cfg } });
-    return json({ state: { [table]: table === 'pp' ? slice.directory.people : slice.state[table] } });
+    const context = {
+      channels: ['t', 'o'].includes(table) ? (slice.state.ch || []).map(({ id, n, s }) => ({ id, n, s })) : [],
+      people: ['t', 'o', 'w'].includes(table) ? (slice.directory?.people || slice.state.pp || []).map(({ id, n }) => ({ id, n })) : [],
+      templates: table === 'o' ? (slice.state.t || []).map(({ id, n, st, chs, ded, eh, note }) => ({ id, n, st, chs, ded, eh, note })) : [],
+    };
+    return json({ state: { [table]: table === 'pp' ? slice.directory.people : slice.state[table] }, context });
   }
   if (pathname === '/api/planner' && method === 'PUT') {
     const { version, changes, tab } = await readJson(request);
