@@ -22,7 +22,7 @@ function harness() {
   const ctx = { ready: true, view: 'w', ROLE: 'team', EDP: 'person', PF: [], SEL: [], ASG: false,
     SD: null, SDRAG: false, WS: null, EHD: null, RHD: null, MVD: null,
     S: null, renders: 0, requests: [], redirected: null,
-    URLSearchParams, structuredClone, console,
+    URLSearchParams, structuredClone, console, AbortController, setTimeout, clearTimeout,
     window: { addEventListener() {}, startAutoRefresh(options) { ctx.refreshOptions = options; return { stop() {}, request() {} }; } },
     document: { activeElement: null, hidden: false, querySelectorAll: () => tabs,
       createElement: () => ({ style: {}, addEventListener() {} }),
@@ -256,3 +256,4 @@ test('focused ordinary filters keep automatic refresh active while editable task
     assert.equal(api.canRefresh(), false, 'task field ' + id + ' must keep draft protection');
   }
 });
+
