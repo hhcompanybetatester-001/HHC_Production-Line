@@ -12,7 +12,7 @@ function form(kind){
  for(const id of ['wn','twn'])node(id).value='New project';
  for(const id of ['wst','wen','tws','twe'])node(id).value='2026-11-18';node('wc').value='#65468c';
  const ctx={S:{w:[]},ready:true,plannerLoading:false,ROLE:'admin',PERSON:'person',planError:null,loadedPlannerRange:['2026-11-01','2026-12-12'],
-  $:node,uid:()=> 'work-'+(++ctx.ids),ids:0,closed:0,canEditPlannerWork:()=>true,wCol:()=>'#65468c',
+  $:node,uid:()=> 'work-'+(++ctx.ids),ids:0,closed:0,canEditPlannerWork:()=>true,wCol:()=>'#65468c',plannerSaveFailureLabel:()=>'ยังยืนยันการบันทึกไม่ได้',
   document:{querySelectorAll:()=>[{value:'person'}]},alert:message=>{throw new Error(message);},closeM(){ctx.closed++;},rv(){},showPlannerStatus(_status,message){ctx.notice=message;},appendPlannerSignIn(){},
   sv:async()=>true};
  const api=runInNewContext(functions+'\n;({saveW,saveTW})',ctx);
@@ -27,11 +27,18 @@ for(const kind of ['work','team']){
  test(kind+' failed save retains fields and retries the same Work ID',async()=>{
   const {ctx,save,node}=form(kind);ctx.sv=async()=>{ctx.planError=Object.assign(new Error('Network unavailable'),{status:502});return false;};
   assert.equal(await save(),false);assert.equal(ctx.closed,0);assert.equal(ctx.S.w.length,1);const id=ctx.S.w[0].id;
-  assert.equal(node(kind==='work'?'wn':'twn').value,'New project');assert.match(node('work-save-feedback').textContent,/ยังไม่ได้บันทึก/);
+  assert.equal(node(kind==='work'?'wn':'twn').value,'New project');assert.match(node('work-save-feedback').textContent,/ยืนยัน/);
   ctx.sv=async()=>true;assert.equal(await save(),true);assert.equal(ctx.S.w.length,1);assert.equal(ctx.S.w[0].id,id);
  });
 }
 test('acknowledged work outside the loaded range explains visibility without deleting it',async()=>{
  const {ctx,save}=form('work');ctx.loadedPlannerRange=['2026-12-01','2027-01-11'];await save();
  assert.equal(ctx.S.w.length,1);assert.match(ctx.notice,/นอกช่วง/);
+});
+
+test('saving a different Work does not silently retry a previously failed closed Work',async()=>{
+ const {ctx,save,node,button}=form('work');ctx.sv=async()=>{ctx.planError=Object.assign(new Error('Offline'),{status:502});return false;};await save();
+ ctx.closeM();button.dataset={};node('wn').value='Different Work';let writes=0;ctx.sv=async()=>{writes++;return true;};
+ assert.equal(await save(),false);assert.equal(writes,0);assert.equal(ctx.S.w.length,2);assert.match(button.textContent,/ค้างทั้งหมด/);
+ assert.equal(await save(),true);assert.equal(writes,1);assert.equal(ctx.S.w.length,2);
 });

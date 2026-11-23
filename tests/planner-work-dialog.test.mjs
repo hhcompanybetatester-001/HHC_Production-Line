@@ -22,7 +22,7 @@ test('the planner work editor assigns stored dates and hours as input values', a
 
 test('planner load keeps a one-day work item when the end date is absent', async () => {
   const source = await readFile(new URL('../public/planner.html', import.meta.url), 'utf8');
-  const norm = source.slice(source.indexOf('function norm()'), source.indexOf('const jp='));
+  const norm = source.slice(source.indexOf('function norm('), source.indexOf('const jp='));
   const S = { t: [], o: [], w: [{ s: '2026-11-16' }, { s: '2026-11-16', e: '' }, { s: '2026-11-16', e: '2026-11-18' }] };
   runInNewContext(norm + '\n norm()', { S, syncST() {} });
   assert.deepEqual(S.w.map(item => item.e), ['2026-11-16', '2026-11-16', '2026-11-18']);

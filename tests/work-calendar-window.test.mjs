@@ -8,7 +8,7 @@ const [html, connection] = await Promise.all([
   readFile(new URL('../public/planner-connection.js', import.meta.url), 'utf8'),
 ]);
 const dates = html.slice(html.indexOf('const esc='), html.indexOf('const chOf='));
-const normalize = html.slice(html.indexOf('function norm()'), html.indexOf('const jp='));
+const normalize = html.slice(html.indexOf('function norm('), html.indexOf('const jp='));
 const workView = html.slice(html.indexOf('const WDEF='), html.indexOf('function openW('));
 const peopleView = html.slice(html.indexOf('const avs='), html.indexOf('function qaAdd('));
 
@@ -23,8 +23,10 @@ function harness(cursor, works = []) {
   };
   const calls = [];
   const [year, month, day] = cursor.split('-').map(Number);
+  const monthCursor = new Date(year, month - 1, day);
+  monthCursor.setDate(1); // The deployed initialization, mv() and today() preserve this invariant.
   const ctx = {
-    mo: new Date(year, month - 1, day), S: null, view: 'w', ROLE: 'admin', PERSON: '',
+    mo: monthCursor, S: null, view: 'w', ROLE: 'admin', PERSON: '',
     ready: true, EDP: '', PF: [], SD: null, SDRAG: false, WS: null, EHD: null, RHD: null, MVD: null,
     structuredClone, URLSearchParams, $: node, TH: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
     document: { hidden: false, activeElement: null, querySelectorAll: () => [{ dataset: { plannerTab: 'w' } }] },

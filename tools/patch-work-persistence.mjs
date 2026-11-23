@@ -19,7 +19,7 @@ assets['/planner-connection.js'].source=(await readFile(new URL('../public/plann
 const prior=normalize(originalFile('public/planner.html'));
 const current=normalize(await readFile(new URL('../public/planner.html',import.meta.url),'utf8'));
 const section=(source,start,end)=>{const a=source.indexOf(start),b=source.indexOf(end,a);assert(a>=0&&b>a,'Missing Work section');return source.slice(a,b);};
-const ranges=[['function rWork(){','function openW('],['function openW(','const dayAt='],['function openTW(','function tmDay(']];
+const ranges=[['const syncST=','const ICO='],['function norm(','const jp='],['function openW(','const dayAt='],['function openTW(','function tmDay(']];
 let html=assets['/planner.html'].source.replace(/\r\n/g,'\n');const originalHtml=html;
 const reversals=[];
 for(const [start,end]of ranges){

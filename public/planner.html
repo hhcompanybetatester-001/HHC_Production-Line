@@ -302,7 +302,7 @@ const $=i=>document.getElementById(i);
 const TH=['อา','จ','อ','พ','พฤ','ศ','ส'],FULL=['อาทิตย์','จันทร์','อังคาร','พุธ','พฤหัสบดี','ศุกร์','เสาร์'];
 const DEFST=[{n:'วางแผน',c:'#6b7280'},{n:'กำลังดำเนินการ',c:'#f59e0b'},{n:'ลงแล้ว',c:'#16a34a',d:1},{n:'เลื่อน',c:'#dc2626'}];
 const ST=[];
-const syncST=()=>{if(!S.st||!S.st.length)S.st=DEFST.map(x=>({...x}));ST.length=0;S.st.forEach(x=>ST.push(x.n))};
+const syncST=(state=S)=>{if(!state.st||!state.st.length)state.st=DEFST.map(x=>({...x}));if(state===S){ST.length=0;state.st.forEach(x=>ST.push(x.n))}};
 const ICO={'วางแผน':'○','กำลังดำเนินการ':'◐','ลงแล้ว':'✓','เลื่อน':'⏸'};
 const icoOf=n=>ICO[n]||'●';
 const stC=n=>(S.st.find(x=>x.n===n)||{c:'#6b7280'}).c;
@@ -333,13 +333,13 @@ let view='l',mo=new Date(),EX=new Set(),EID=null,DT=[],ready=false;
 let SEL=[],ANC=null,SD=null,SDRAG=false,SKIPC=false,MDAYS=[],WS=null,SUMV='o',SUMM='v',TG=[],OT=null,EDP='',EDM='t',EDL=[];
 mo.setDate(1);
 
-function norm(){
- S.t.forEach(t=>{t.tags=t.tags||[];t.ded=t.ded||[]});
- S.o.forEach(o=>{o.n=o.n||1;o.ed=o.ed||[]});
- S.w=S.w||[];
- S.w.forEach(x=>{x.a=x.a||[];x.e=x.e||x.s});
- S.pp=S.pp||[];
- syncST()
+function norm(state=S){
+ state.t.forEach(t=>{t.tags=t.tags||[];t.ded=t.ded||[]});
+ state.o.forEach(o=>{o.n=o.n||1;o.ed=o.ed||[]});
+ state.w=state.w||[];
+ state.w.forEach(x=>{x.a=x.a||[];x.e=x.e||x.s});
+ state.pp=state.pp||[];
+ syncST(state)
 }
 const jp=x=>{try{return x?JSON.parse(x):null}catch(e){return null}};
 const uid=()=>Math.random().toString(36).slice(2,9);
@@ -592,7 +592,7 @@ function renderWorkBar(segment){
 }
 function rWork(){refreshWCat();refreshWPp();const q=$('q').value.trim().toLowerCase(),fc=$('wcat').value,fp=$('wpp').value;
 $('nav').innerHTML=`<button onclick="mv(-1)">‹</button><b style="min-width:150px;text-align:center">${mo.toLocaleDateString('th-TH',{month:'long',year:'numeric'})}</b><button onclick="mv(1)">›</button><button onclick="today()">วันนี้</button>`;
-const a=pd(monthPlannerRange(mo,true)[0]);
+const a=new Date(mo.getFullYear(),mo.getMonth(),1-mo.getDay());
 const ts=S.w.filter(x=>x.s&&(!fc||x.g===fc)&&(!fp||(fp==='-'?!(x.a||[]).length:(x.a||[]).includes(fp)))&&(!q||x.n.toLowerCase().includes(q)||(x.g||'').toLowerCase().includes(q))).slice().sort((p,r)=>p.s<r.s?-1:p.s>r.s?1:(dDiff(p.s,p.e)>dDiff(r.s,r.e)?-1:1));
 const td=ymd(new Date());let h='';
 for(let w=0;w<6;w++){const ws=new Date(a);ws.setDate(a.getDate()+w*7);const wk=ymd(ws),we=addD(wk,6),lanes=[],segs=[];
@@ -619,7 +619,7 @@ mod(`<h3>${id?'แก้ไขงาน':'เพิ่มงาน'}</h3>
 ${ROLE==='team'?`<label>ผู้รับผิดชอบ</label><p>${esc(plannerPerson(PERSON)?.n||'ตัวเอง')}</p>`:'<label>ผู้รับผิดชอบ (เลือกได้หลายคน)</label><div class="row" id="wppl"></div>'}
 <label>ชั่วโมงทำงาน (รวมทั้งงาน)</label><input type="number" id="wh" min="0" step="0.25" placeholder="เช่น 2" style="width:160px"><label>รายละเอียด</label><textarea id="wnote">${esc(t.note)}</textarea>
 <label class="chk" style="color:var(--tx);margin-top:10px"><input type="checkbox" id="wdone" ${t.done?'checked':''}>ทำเสร็จแล้ว</label>
-<div class="row end">${id?`<button class="danger" onclick="delW('${id}')">ลบ</button><button onclick="dupW('${id}')">⧉ คัดลอก</button>`:''}<div class="sp"></div><button onclick="closeM()">ยกเลิก</button><button id="work-save" class="pri" onclick="saveW('${id||''}')">บันทึก</button></div><p id="work-save-feedback" role="status"></p>`);
+<div class="row end">${id?`<button class="danger" onclick="delW('${id}')">ลบ</button><button onclick="dupW('${id}')">⧉ คัดลอก</button>`:''}<div class="sp"></div><button onclick="closeM()">ปิดหน้าต่าง</button><button id="work-save" class="pri" onclick="saveW('${id||''}')">บันทึก</button></div><p id="work-save-feedback" role="status"></p>`);
  $('wst').value = t.s ?? '';
  $('wen').value = t.e || t.s || '';
  $('wh').value = t.h || '';
@@ -632,13 +632,14 @@ function wgIn(){const c=$('wc');if(!c.dataset.m)c.value=wCol($('wg').value.trim(
 function wpplR(sel){$('wppl').innerHTML=personOptions(sel,'wa')}
 async function persistPlannerWorkForm(button, work){
  const feedback=$('work-save-feedback'),dialog=button.closest('.md');
- if(planError?.status===409){feedback.textContent='ข้อมูลขัดแย้ง · ยังไม่ได้บันทึก กรุณาปิดหน้าต่างและตรวจแพลนล่าสุดก่อน';return false}
+ if(planError?.status===409){feedback.textContent=plannerSaveFailureLabel()+' กรุณาปิดหน้าต่างและตรวจแพลนล่าสุดก่อนเพิ่มงานซ้ำ';return false}
+ if(planError&&!button.dataset.retryAll){button.dataset.retryAll='1';button.textContent='ลองบันทึกรายการค้างทั้งหมด';feedback.textContent=plannerSaveFailureLabel()+' การลองอีกครั้งจะรวมรายการค้างทั้งหมด แม้ปิดหน้าต่างงานก่อนหน้าแล้ว';return false}
  planError=null;button.disabled=true;dialog.inert=true;feedback.textContent='กำลังบันทึก… กรุณารอการยืนยันจากระบบ';rv();
  const saved=await sv();
  button.disabled=false;dialog.inert=false;
  if(button.isConnected){
   if(saved){closeM();if(loadedPlannerRange&&(work.s>loadedPlannerRange[1]||(work.e||work.s)<loadedPlannerRange[0]))showPlannerStatus('บันทึกแล้ว','งานบันทึกแล้ว แต่อยู่นอกช่วงวันที่ที่เปิดอยู่ ('+work.s+' – '+(work.e||work.s)+') เลือกเดือนของงานเพื่อดูรายการ')}
-  else{feedback.textContent='ยังไม่ได้บันทึก · '+(planError?.message||'กรุณาลองอีกครั้ง');if(planError?.status===401)appendPlannerSignIn(feedback)}
+  else{button.dataset.retryAll='1';button.textContent='ลองบันทึกรายการค้างทั้งหมด';feedback.textContent=plannerSaveFailureLabel()+' · '+(planError?.message||'กรุณาลองอีกครั้ง')+' ปิดหน้าต่างจะเก็บรายการค้างไว้ การลองอีกครั้งจะรวมรายการค้างทั้งหมด';if(planError?.status===401)appendPlannerSignIn(feedback)}
  }
  rv();return saved;
 }
@@ -1023,7 +1024,7 @@ function openTW(idsCsv,date){if(ROLE==='team')idsCsv=PERSON||'';const ids=idsCsv
 <label>ประเภท (ไม่บังคับ)</label><input id="twg" style="width:100%" placeholder="เช่น ถ่ายงาน เตรียมของ">
 <div class="row"><div style="flex:1;min-width:140px"><label>วันเริ่ม</label><input type="date" id="tws" value="${date}"></div><div style="flex:1;min-width:140px"><label>วันสิ้นสุด</label><input type="date" id="twe" value="${date}"></div><div><label>ชั่วโมงรวม (ต่อคน)</label><input type="number" id="twh" min="0" step="0.25" style="width:130px"></div></div>
 <label>รายละเอียด</label><textarea id="twnote"></textarea>
-<div class="row end"><button onclick="closeM()">ยกเลิก</button><button id="team-work-save" class="pri" onclick="saveTW('${ids.join(',')}')">บันทึก</button></div><p id="work-save-feedback" role="status"></p>`)}
+<div class="row end"><button onclick="closeM()">ปิดหน้าต่าง</button><button id="team-work-save" class="pri" onclick="saveTW('${ids.join(',')}')">บันทึก</button></div><p id="work-save-feedback" role="status"></p>`)}
 function saveTW(idsCsv){const button=$('team-work-save');if(!button||button.disabled||plannerLoading||!ready)return Promise.resolve(false);const n=$('twn').value.trim();if(!n)return alert('ใส่ชื่องานก่อนนะ');const s0=$('tws').value,e0=$('twe').value||s0;if(!s0)return alert('เลือกวันที่');if(e0<s0)return alert('วันสิ้นสุดต้องไม่ก่อนวันเริ่ม');
  const existing=S.w.find(work=>work.id===button.dataset.workId);const g=$('twg').value.trim();const work=existing||{id:uid()};Object.assign(work,{n,g,c:wCol(g),s:s0,e:e0,note:$('twnote').value.trim(),done:0,a:idsCsv.split(',').filter(Boolean),h:$('twh').value===''?0:+$('twh').value,src:'team'});if(!existing)S.w.push(work);button.dataset.workId=work.id;return persistPlannerWorkForm(button,work)}
 function tmDay(ids){const D=TMD,eds=tmEdits(ids,D,D),ws=tmWork(ids,D,D);

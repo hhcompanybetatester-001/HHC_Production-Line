@@ -6,7 +6,7 @@
 
 **Spec:** User's attached incident request; factual investigation and constraints in docs/incidents/2026-11-23-work-persistence.md.
 
-**Architecture:** Keep explicit per-record deltas and existing PostgreSQL row-lock/version protections. Guard every manual read against later reads, later mutations, pending writes and regressive versions. Do not automatically rebase conflicts. A reload that explicitly discards pending changes remains an explicit confirmed action. Work save UI must await a valid acknowledgement, retain failed drafts and stable IDs, and expose saving/failure/conflict state. Align rWork's 42-day grid with the loaded API date window.
+**Architecture:** Keep explicit per-record deltas and existing PostgreSQL row-lock/version protections. Guard every manual read against later reads, later mutations, pending writes and regressive versions. Do not automatically rebase conflicts. A reload that explicitly discards pending changes remains an explicit confirmed action and commits no state until the response is validated/normalized. Work save UI must await a valid acknowledgement, retain failed drafts and stable IDs, and distinguish rejected from unconfirmed saves. Characterize date-window visibility using the real normalized cursor; no calendar runtime change is required.
 
 **Global constraints:** No Production writes/deployment/test records/schema changes. No Cash changes. No shared uat merge, force push, or overwrite of newer deployments. No new runtime dependency. Audit schema proposal only unless a later authorized UAT migration is necessary.
 
@@ -34,3 +34,13 @@
 Ruling: Historical yai incident cannot currently be reconstructed to a specific Work because neither its name/ID nor per-row audit history is available. Fix and describe only independently reproduced defects; never claim either was conclusively the historical mechanism.
 
 Ruling: Native managed worktree creation stalled and was cancelled. Git fallback created the requested isolated branch at the latest local mirror, preserving the original checkout.
+
+Final: fixed malformed discard replacement — four malformed snapshot regressions RED→GREEN; full metadata/row validation and nonpublishing normalization precede committing S/baseline/version.
+Final: fixed typed draft BFCache reload — `returning through the browser cache preserves typed Work fields before their first Save` RED→GREEN; reuse the modal/inline draft guard and restart polling.
+Final: fixed ambiguous acknowledgement/timeout — commit-before-lost-response and hanging-save regressions RED→GREEN; bounded abort, persistent unconfirmed state, same-ID retry and explicit conflict guidance.
+Final: fixed closed failed Work being implicitly retried — `saving a different Work does not silently retry a previously failed closed Work` RED→GREEN; close retains edits explicitly and all-pending retry requires its labelled action.
+Final: Ruling: The synthetic calendar cursor was not reachable through inspected deployed initialization/navigation. Removed its unnecessary runtime change and corrected report/tests to the actual day-1 invariant; cost is that an unknown external caller injecting a midmonth cursor is not hardened, but no such caller was found.
+Final: Ruling: Promoted the recovery test gap from Minor to Important because allowWhileSaving is changed control flow that must preserve clip recovery. Added successful and failed confirmation-read characterizations; both pass. No runtime recovery change beyond the reviewed read guard was needed.
+Final: Declined-to-judge rulings: the original yai Work's fate remains unproven (missing identity/history); live UAT behavior will be checked only after deployment. Cost if wrong: an additional historical mechanism may remain outside these verified fixes. Do not declare the original incident conclusively resolved.
+
+Final browser finding: Chromium replayed an already committed PUT after a dropped response, surfacing409 without a transport exception. Extended the existing conflict regression RED→GREEN and preserved unconfirmed state for every409. Full suite214/214, final exact-candidate browser24/24. No second reviewer or unverified fix pass.
