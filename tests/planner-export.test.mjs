@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-test('CSV exports all six original tables with escaped Thai text, metrics and editor overrides', async () => {
+test('CSV exports six readable tables with Thai names, safe text and settings', async () => {
   const source = await readFile(new URL('../public/planner-export.js', import.meta.url), 'utf8');
   const { plannerExportTables, plannerCsv } = runInNewContext(
     source + '\n;({ plannerExportTables, plannerCsv })',
@@ -17,11 +17,12 @@ test('CSV exports all six original tables with escaped Thai text, metrics and ed
     st: [{ n: 'วางแผน', c: '#222' }],
     cfg: { wd: [0, 1] },
   });
-  assert.equal(Object.keys(tables).join(','), 'ช่อง,คลิป,รายวัน,งาน,คน,ตั้งค่า');
-  assert.match(plannerCsv(tables['ช่อง']), /"yt","ช่องทดสอบ","YT","#ff0000","0","YouTube"/);
-  assert.match(plannerCsv(tables['คลิป']), /"ชื่อ ""คลิป""".*,"0",""\r\n$/);
-  assert.match(plannerCsv(tables['รายวัน']), /"ทดสอบ\nแถวใหม่","0","0","0","","2","","\{""yt"":0\}","\*"/);
-  assert.match(plannerCsv(tables['งาน']), /"'=1\+1".*,"staff","1\.5",""\r\n$/);
-  assert.match(plannerCsv(tables['คน']), /"staff","คนทดสอบ","#222"\r\n$/);
-  assert.match(plannerCsv(tables['ตั้งค่า']), /"cfg","\{""wd"":\[0,1\]\}"/);
+  assert.equal(Object.keys(tables).join(','), 'ช่องทาง,ประเภทคลิป,ข้อมูลรายวัน,งานอื่นๆ,ผู้รับผิดชอบ,ตั้งค่า');
+  assert.match(plannerCsv(tables['ช่องทาง']), /"1","ช่องทดสอบ","YT","YouTube","ปิดใช้งาน"/);
+  assert.match(plannerCsv(tables['ประเภทคลิป']), /"ชื่อ ""คลิป"""/);
+  assert.match(plannerCsv(tables['ข้อมูลรายวัน']), /"ยังไม่มอบหมาย"/);
+  assert.match(plannerCsv(tables['งานอื่นๆ']), /"'=1\+1".*"คนทดสอบ"/);
+  assert.match(plannerCsv(tables['ผู้รับผิดชอบ']), /"1","คนทดสอบ"\r\n$/);
+  assert.match(plannerCsv(tables['ตั้งค่า']), /"วันทำงานประจำ","อาทิตย์, จันทร์"/);
 });
+

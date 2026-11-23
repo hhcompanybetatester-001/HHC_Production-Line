@@ -329,7 +329,7 @@ test('planner export only delivers the permitted collection for the requested wi
   const path = origin + '/api/planner/export?tab=w&from=2026-11-16&to=2026-11-22&table=';
   const allowed = await worker.fetch(new Request(path + 'w', { headers }), env);
   assert.equal(allowed.status, 200);
-  assert.deepEqual(await allowed.json(), { state: { w: work } });
+  assert.deepEqual(await allowed.json(), { state: { w: work }, context: { channels: [], people: [], templates: [] } });
   assert.equal((await worker.fetch(new Request(path + 'o', { headers }), env)).status, 403);
   assert.equal((await worker.fetch(new Request(origin + '/api/planner', { headers }), env)).status, 400);
 });
@@ -352,3 +352,4 @@ test('bulk account updates forward the actor’s session and requested changes t
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { updated_count: 1 });
 });
+
