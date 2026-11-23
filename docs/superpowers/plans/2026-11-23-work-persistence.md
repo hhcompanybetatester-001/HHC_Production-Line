@@ -22,14 +22,14 @@
 
 - [x] Establish read-only deployed/source/database baselines and clean isolated worktree (166 baseline tests).
 - [x] Reproduce manual-read overlap leading to unintended removal, out-of-order reads, and stale read errors. RED: 3 failing behavioral tests in tests/planner-work-persistence.test.mjs.
-- [ ] Guard readPlannerWindow/applyPlannerWindow/load/recovery/discard flows in public/planner-connection.js; make stale reads/errors inert and rerun RED tests plus existing refresh tests.
-- [ ] Add RED tests for missing/invalid save acknowledgements, pending/conflict/session states and retry. Implement minimal acknowledgement and Work-form confirmation changes. Preserve failed Work IDs and user data; no silent conflict overwrite.
-- [ ] Calendar task: agent owns rWork origin line and tests/work-calendar-window.test.mjs, proving loaded/view bounds independently, RED→GREEN.
-- [ ] Database task: agent owns tests/work-persistence-db.test.mjs; synthetic PGlite SQL covers persistence/reload/+2h, different/same Work conflicts, safe reload retry, date filtering and intended-ID deletion. Characterization expected green, no SQL product changes.
-- [ ] Finish forensic log/trigger/mutator/session review and document original-incident limitations plus minimal row audit proposal (ID/op/actor/time/version/field names/request ID, no secrets or unnecessary content).
-- [ ] Run integrated full suite and browser reproduction/controlled two-hour, inactivity/focus, session/network failure and retry checks. Obtain one final review; fix important issues with regression tests.
-- [ ] Patch only approved persistence assets into exact UAT baseline, preserve every unrelated module/asset/binding; record rollback version. Deploy only UAT after passing tests/review. Test synthetic UAT Work records and clean up only those IDs.
-- [ ] Commit/publish fix branch and report verified mechanisms, historical limitations, test evidence, UAT version/readiness and Production authorization blocker. Do not merge shared uat or deploy Production.
+- [x] Guard readPlannerWindow/applyPlannerWindow/load/recovery/discard flows in public/planner-connection.js; make stale reads/errors inert and rerun RED tests plus existing refresh tests.
+- [x] Add RED tests for missing/invalid save acknowledgements, pending/conflict/session states and retry. Implement minimal acknowledgement and Work-form confirmation changes. Preserve failed Work IDs and user data; no silent conflict overwrite.
+- [x] Calendar characterization: confirm the real day-1 cursor/window invariant. Synthetic midmonth injection is not evidence of a deployed defect; runtime change removed after review.
+- [x] Database task: tests/work-persistence-db.test.mjs characterizes synthetic PGlite persistence/reload/+2h, different/same Work conflicts, safe reload retry, date filtering and intended-ID deletion. No SQL product changes.
+- [x] Finish forensic log/trigger/mutator/session review and document original-incident limitations plus minimal row audit proposal (ID/op/actor/time/version/field names/request ID, no secrets or unnecessary content).
+- [x] Run integrated full suite and browser reproduction/controlled two-hour, inactivity/focus, session/network failure and retry checks. Obtain one final review; fix important issues with regression tests. Final214/214 automated and24/24 browser checks pass.
+- [x] Patch only approved persistence assets into exact UAT baseline, preserve every unrelated module/asset/binding; record rollback version. UAT53b0425a released;7 live checks and4 cleanup checks pass.
+- [x] Commit/publish fix branch and report verified mechanisms, historical limitations, test evidence, UAT version/readiness and Production authorization blocker. Draft PR#1 targets main; no shared uat/main merge or Production deployment.
 
 Ruling: Historical yai incident cannot currently be reconstructed to a specific Work because neither its name/ID nor per-row audit history is available. Fix and describe only independently reproduced defects; never claim either was conclusively the historical mechanism.
 
@@ -44,3 +44,5 @@ Final: Ruling: Promoted the recovery test gap from Minor to Important because al
 Final: Declined-to-judge rulings: the original yai Work's fate remains unproven (missing identity/history); live UAT behavior will be checked only after deployment. Cost if wrong: an additional historical mechanism may remain outside these verified fixes. Do not declare the original incident conclusively resolved.
 
 Final browser finding: Chromium replayed an already committed PUT after a dropped response, surfacing409 without a transport exception. Extended the existing conflict regression RED→GREEN and preserved unconfirmed state for every409. Full suite214/214, final exact-candidate browser24/24. No second reviewer or unverified fix pass.
+
+Final UAT: live Worker53b0425a,7/7 checks,4/4 cleanup checks; original global14 Work MD5 restored by exact QA-only cleanup (no state restore). Production unchanged Worker2f96d5d5, version319/27 Work, identical full Work/schema fingerprints. Full report/release notes committed. Historical original-record attribution and Production authorization remain explicitly unresolved, not implied by passing fixes.
