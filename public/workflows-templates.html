@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>แม่แบบงานและการมอบหมาย | Hamhang</title>
+  <link rel="icon" href="/favicon.ico?v=20261123">
+  <link rel="stylesheet" href="/uat.css">
+  <link rel="stylesheet" href="/planner-shell.css">
+  <link rel="stylesheet" href="/workflows.css">
+  <script src="/planner-shell.js"></script>
+  <script defer src="/api.js"></script>
+  <script type="module" src="/workflows-templates.js"></script>
+</head>
+<body class="planner-shell workflow-page">
+  <header class="workspace-top">
+    <a class="workspace-brand" href="/">Hamhang</a><span class="environment">UAT</span>
+  </header>
+  <main class="workspace-main wf-stack" data-uat-only>
+    <nav class="workspace-nav" aria-label="พื้นที่งาน">
+      <a href="/">หน้าหลัก</a><a href="/workflows.html">โครงการ</a>
+      <a href="/workflows-templates.html" aria-current="page">แม่แบบงาน</a>
+    </nav>
+    <h1>แม่แบบงานและการมอบหมาย</h1>
+    <p>เลือกแม่แบบตามประเภทงาน กำหนดคนสำหรับแต่ละบทบาท แล้วตรวจโครงการร่างก่อนบันทึกและเริ่มงาน</p>
+    <div id="wft-feedback" class="wf-feedback" role="status" aria-live="polite"></div>
+    <div id="wft-content" class="wf-stack" aria-busy="true"><p>กำลังเปิดแม่แบบ…</p></div>
+  </main>
+</body>
+</html>

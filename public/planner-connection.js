@@ -356,6 +356,8 @@ async function load({ discardPending = false } = {}) {
     PERSON = profile.planner_person_id;
     canManageAccounts = ['admin', 'co_admin'].includes(profile.system_role);
     applyPlannerTabs(profile.planner_tabs);
+    const templateEntry = $('wft-planner-entry');
+    if (templateEntry) templateEntry.hidden = !(canManageAccounts && allowedPlannerTabs.has('w'));
     if (!allowedPlannerTabs.size) throw Object.assign(new Error('บัญชีนี้ไม่มีสิทธิ์เปิดแพลนลงคลิป'), { status: 403 });
     const requestedTab = !ready ? new URLSearchParams(location.search).get('tab') : view;
     const deniedTab = requestedTab && !allowedPlannerTabs.has(requestedTab);
