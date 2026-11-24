@@ -1,0 +1,35 @@
+# UAT project approval workflow V1
+
+Authority: the user's attached implementation brief (Additional for Production Line), plus the user's confirmation: default calendar days, deadline 23:59 Asia/Bangkok, configurable without code by Admin only. Implementation and UAT rollout are authorized. Production is excluded.
+
+## Existing system and permission mapping
+
+- Requested starting branch: remote uat `903e8dfa0c9436088925233ccd3f927b0cc74fc4`; local uat mirror `4863e95`. It is an ancestor of main. Feature branch starts there and incorporates the already deployed homepage, exports and persistence work, so this feature does not regress current UAT. Existing isolated worktree is reused on `feat/approval-workflow-uat`.
+- UAT Worker `hhc-production-line`, Supabase `xxsxfeiifpmcecaibhhz`. Baseline Worker `53b0425a-2a8a-4820-869b-cd42e8c05e3f`, Planner version69,14 Work, full Work MD5 `75ef81a502a3feb6a3527145bde25860`.
+- Production Worker `526af32b-2b7b-426f-9c3d-415793438192` is a read-only baseline and must not be deployed or migrated.
+- `system_role` is admin/co_admin/user; `planner_role` is admin/team/none. Current do-uat is co_admin + team. Creative Lead, Team Lead, Music and Yai are business labels/named people, not app roles.
+- A current Admin or Co-Admin with Planner access may create a workflow they plan. Project ownership grants workflow planning only for that project. Another Co-Admin gets no access to that project merely by being Co-Admin. Existing global Admin can administer projects. Participants are the named assignees/reviewers/backups. No existing Planner/Cash privileges are expanded. Only system Admin changes global scheduling defaults or project day-policy/cutoff overrides.
+
+## Approach and boundaries
+
+Use the existing Worker session and Supabase RPC conventions. Store a private project row, command deduplication, immutable submission/round histories, append-only events and immutable artifact metadata; row-lock each project transition. Compute work/review inbox items from durable workflow state rather than copying them into legacy Planner Work or general tasks. Surface these items in the current My Task page and link the workflow workspace from Planner.
+
+Alternatives considered: storing flow fields in legacy Planner JSON would couple unrelated save/version behavior; a separate workflow SaaS would add authentication/sharing and infrastructure. A private workflow subsystem in the existing database preserves atomic routing and existing non-workflow behavior with the fewest integration points.
+
+The flow editor is an accessible ordered stage list with move/add/remove controls and a readable flow/reviewer preview. Each stage has a brief, deliverable, named assignee, separate work/review deadlines, positive interval weights and minimum gaps, and one or more distinct required reviewers with optional backups. All reviewers must approve. No skip-review or sequential review option. No self-review. Published structure is read-only; only pending reviewer replacement and explicit approved date changes are live exceptions.
+
+Default scheduling is calendar days, 23:59 inclusive through the final second of that minute, Asia/Bangkok. Only Admin can change defaults or a draft's policy/cutoff. Support explicit working weekdays and holiday dates when Admin selects working days. Snapshot policy when a project starts. Suggestions use floor(window_days*cumulative_weight/total_weight), last milestone pinned to final date. Server validates minimum gaps, ordering, bounds and minimum work/review buffers; suggestions never overwrite manual overrides without an explicit reset. Start is day0. Early handoff is immediate and never silently reschedules successors.
+
+Assigned contributors submit immutable text/Plot, private uploaded files, or a reference link accompanied by a retained uploaded snapshot. External mutable URLs are supplementary; they cannot be the sole approval evidence. Files use a private Supabase bucket, UUID paths and no overwrite/update policy. Each submission references exact immutable artifact IDs; authorized successor accounts can fetch those same bytes through authenticated Worker routes. No public sharing changes. A visible upload limit is20MiB per file; large footage must use an appropriate retained evidence file or smaller proxy in V1.
+
+Approval/return/replacement/resubmission happen under one project row lock with an expected version and actor-scoped idempotency key. Return closes the round and invalidates other actions, preserving one author task. Resubmission creates a fresh round/revision. Replacement changes a pending slot only, requires a reason and eligible distinct substitute, preserves other approvals and the required count, and records both identities. No timeout approval. Read-only overdue alerts appear in the authorized planner's in-app inbox when review is overdue and no eligible configured backup is available.
+
+Extension requests require a later date and written reason, never a medical attachment. Pending leaves dates/routing unchanged. Planner decision requires current schedule version, explicit changed milestones and separate explicit final-date confirmation. Validate the entire revised schedule. Baseline and submission-time commitments remain immutable. A pending request becomes non-actionable once its stage has been delivered; submission is not blocked. Record why it became superseded and retain it in history.
+
+Project history uses stable event sequence plus server timestamps. Store explicit blockers, actual assignment, submissions/decisions/handoffs, date changes, extensions and actual final submission separately from closure. KPI compares submission time with baseline and the commitment effective at submission; review/upstream waits and rework/replacement counts are separate. The authorized report is downloadable HTML suitable for print/PDF, generated from the same persisted detail/history, and re-export never mutates the project.
+
+## Verification and audit
+
+Synthetic SQL tests cover every acceptance case, direct forbidden calls and stale/repeated commands. Browser tests cover planner/assignee/reviewer/backup/outsider behavior, preserved edits, errors, file access, reports and mobile layout. Live UAT exercises actual authenticated accounts and the private Storage path, preserving original UAT Work and real accounts. Audit owner (planning/metrics/history), developer (atomicity/permissions/security), contributor (inbox/submission/extension), reviewer (round/replacement) paths. Simulated time advance is labelled; do not claim a wall-clock two-hour soak or resolution of the unnamed historical disappearing Work. Record untested browsers/devices/storage paths and any permission or file-size limits.
+
+No Production writes/deploy, Windows remote access, new Calendar/Tasks mirroring, Cash or PEAK integration; preserve existing integrations without expanding them. No shared main/uat merge is authorized by this request. Publish a feature branch/report when ready; deploy UAT only.
