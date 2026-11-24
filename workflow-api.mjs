@@ -499,6 +499,24 @@ export async function workflowApi(request, env, url, token) {
         ...(limit !== null ? { page_size } : {})
       }));
     }
+    if (path === '/kpi' && method === 'GET') {
+      const start = url.searchParams.get('start');
+      const end = url.searchParams.get('end');
+      const project = url.searchParams.get('project');
+      const actor = url.searchParams.get('actor');
+      const role = url.searchParams.get('role');
+      const isoDay = value => {
+        if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value ?? '')) return false;
+        const stamp = new Date(value);
+        return Number.isFinite(+stamp) && stamp.toISOString().startsWith(value + 'T');
+      };
+      if (!isoDay(start) || !isoDay(end) || (project !== null && !asUuid(project))
+          || (actor !== null && !asUuid(actor)) || (role !== null && !['contributor','reviewer','planner'].includes(role))) {
+        fail(400, 'workflow_invalid');
+      }
+      return json(await db.rpc('kpi', { starts_on: start, ends_on: end,
+        project_filter: asUuid(project), actor_filter: asUuid(actor), role_filter: role }));
+    }
     if (path === '/context' && method === 'GET') return json(await db.rpc('context'));
     if (path === '/preview' && method === 'POST') {
       const { config } = await inputJson(request);
