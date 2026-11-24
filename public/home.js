@@ -113,6 +113,7 @@
     document.getElementById('cash-module').hidden = profile.cash_role === 'none';
     document.getElementById('admin-module').hidden = !['admin', 'co_admin'].includes(profile.system_role);
     showMyTasks(profile);
+    window.showWorkflowInbox?.(profile);
     showCalendar();
     window.showGoogleCalendarSync?.();
   }

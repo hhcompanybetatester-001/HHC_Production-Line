@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/planner-shell.css">
   <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/task-home.css">
+  <link data-uat-only rel="stylesheet" href="/workflows.css">
   <script src="/planner-shell.js"></script>
   <script defer src="/api.js"></script>
   <script defer src="/auto-refresh.js"></script>
@@ -19,6 +20,7 @@
   <script defer src="/my-tasks.js"></script>
   <script defer src="/calendar.js"></script>
   <script defer src="/google-calendar-sync.js"></script>
+  <script data-uat-only defer src="/workflow-inbox.js"></script>
   <script defer src="/home.js"></script>
 </head>
 <body class="planner-shell task-home-page">
@@ -80,6 +82,19 @@
     <section id="workspace" hidden>
       <p class="muted workspace-identity" id="identity"></p>
       <p class="message" id="session-message" role="status"></p>
+      <section id="workflow-inbox" data-uat-only class="panel wf-inbox wf-stack" aria-labelledby="workflow-inbox-heading" hidden>
+        <div class="wf-stage-header">
+          <h2 id="workflow-inbox-heading">งานในโครงการอนุมัติ</h2>
+          <a href="/workflows.html">เปิดโครงการ</a>
+        </div>
+        <p id="workflow-inbox-status" class="wf-feedback" role="status"></p>
+        <div id="workflow-inbox-items"></div>
+        <nav id="workflow-inbox-pages" class="row" aria-label="เปลี่ยนหน้าโครงการในงานของฉัน" hidden>
+          <button type="button" id="workflow-inbox-previous" aria-controls="workflow-inbox-items">ก่อนหน้า</button>
+          <span id="workflow-inbox-page" class="muted" role="status"></span>
+          <button type="button" id="workflow-inbox-next" aria-controls="workflow-inbox-items">ถัดไป</button>
+        </nav>
+      </section>
       <div class="task-board" id="task-workbench">
       <section id="my-tasks" class="workspace-panel" aria-labelledby="my-tasks-heading">
         <div class="page-heading">

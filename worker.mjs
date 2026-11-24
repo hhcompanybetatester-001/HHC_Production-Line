@@ -1,6 +1,7 @@
 import { calendarName, renderCalendarFeed } from './calendar-feed.mjs';
 import { verifiedSyncIdentity, syncHub, needsSyncNotice, bestEffortSync, notifyCommittedMutation } from './sync-notifications.mjs';
 import { googleCalendarApi, googleCalendarCallback, kickCalendarSync, syncGoogleCalendars } from './google-calendar-sync.mjs';
+import { isWorkflowApi, isWorkflowAsset, workflowApi, workflowErrorResponse } from './workflow-api.mjs';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const username = /^[a-z0-9][a-z0-9._-]{2,49}$/i;
@@ -476,6 +477,7 @@ async function api(request, env, url, ctx) {
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie(request, '', 0) });
   }
   const token = session(request);
+  if (isWorkflowApi(pathname)) return workflowApi(request, env, url, token);
   if (pathname === '/api/resources/briefs' && method === 'GET') {
     const profile = await rpc(env, token, 'profile');
     if (!profile?.user_id) throw new Failure(403, 'account_unavailable');
@@ -668,6 +670,10 @@ export default {
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    const workflow = isWorkflowApi(url.pathname);
+    if (env.APP_ENV !== 'UAT' && (workflow || isWorkflowAsset(url.pathname))) {
+      return workflowErrorResponse(404, 'not_found');
+    }
     if (url.pathname === '/calendar/google/callback') return googleCalendarCallback(request, env, url);
     if (url.pathname.startsWith(calendarPath)) return calendarFeed(request, env, url);
     if ((env.APP_MODULES === 'planner' || env.APP_ENV === 'PROD') &&
@@ -690,6 +696,7 @@ export default {
         }, env, ctx, session(request));
         return response;
       } catch (error) {
+        if (workflow && error instanceof Failure) return workflowErrorResponse(error.status, error.message);
         if (error instanceof Failure) return json({ error: error.message }, error.status, error.headers);
         console.error('Hamhang API failure', error);
         return json({ error: 'service_unavailable' }, 502);
