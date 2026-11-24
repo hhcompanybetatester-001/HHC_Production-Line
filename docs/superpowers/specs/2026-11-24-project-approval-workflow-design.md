@@ -30,6 +30,8 @@ Project history uses stable event sequence plus server timestamps. Store explici
 
 ## Verification and audit
 
+Review-driven V1 limit: retain every event and content revision, with a6MiB project text/history budget enforced before commit. Above4MiB, reject new command bodies over8KiB and direct large content to retained files, leaving2MiB for routine completion. Show planner capacity/warning and preserve rejected edits. Files retain their separate20MiB limit. This prevents a successful database write from making its ACK/history unreadable through the8MiB Worker response bound; very large histories need a future pagination/capacity upgrade, not silent truncation.
+
 Synthetic SQL tests cover every acceptance case, direct forbidden calls and stale/repeated commands. Browser tests cover planner/assignee/reviewer/backup/outsider behavior, preserved edits, errors, file access, reports and mobile layout. Live UAT exercises actual authenticated accounts and the private Storage path, preserving original UAT Work and real accounts. Audit owner (planning/metrics/history), developer (atomicity/permissions/security), contributor (inbox/submission/extension), reviewer (round/replacement) paths. Simulated time advance is labelled; do not claim a wall-clock two-hour soak or resolution of the unnamed historical disappearing Work. Record untested browsers/devices/storage paths and any permission or file-size limits.
 
 No Production writes/deploy, Windows remote access, new Calendar/Tasks mirroring, Cash or PEAK integration; preserve existing integrations without expanding them. No shared main/uat merge is authorized by this request. Publish a feature branch/report when ready; deploy UAT only.

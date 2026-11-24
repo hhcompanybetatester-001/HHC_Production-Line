@@ -13,6 +13,8 @@
 .uat-home{color:inherit;text-decoration:none}
 .uat-label{color:var(--mut);font-size:11px;margin-left:6px}
 #workspace[data-role=team] :is(#addT,#addP,button[onclick*="openT("],button[onclick*="dupT("],button[onclick*="endC("],select[onchange^="setTypeSt("]){display:none!important}
+.workflow-entry{display:none}
+body:has(#workspace:not([hidden]) #vw:not([hidden])) .workflow-entry{display:inline-flex}
 </style>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -248,6 +250,7 @@ label{display:block;font-size:12.5px;font-weight:500;color:var(--mut);margin:14p
 <header class="top">
   <div class="brand"><i></i>แพลนลงคลิป <span class="uat-label" data-uat-only>UAT</span></div>
   <a href="/" class="uat-home">หน้าหลัก</a>
+  <a href="/workflows.html" data-uat-only class="uat-home workflow-entry">โครงการอนุมัติ</a>
   <button type="button" id="plannerLogout" onclick="logoutPlanner()" hidden>ออกจากระบบ</button>
   <button type="button" id="planner-tools-toggle" class="planner-tools-toggle" aria-expanded="false" aria-controls="planner-tools">เครื่องมือ</button>
   <div id="planner-tools" class="planner-tools">

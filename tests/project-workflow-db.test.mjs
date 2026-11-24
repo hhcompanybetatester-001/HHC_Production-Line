@@ -7,6 +7,7 @@ before(async()=>{({db,rpc,command,as}=await createWorkflowFixture());});
 after(()=>db?.close());
 const forbidden = {code:'42501'};
 const conflict = {code:'PT409'};
+const capacityError = e=>e.code==='22023' && e.message==='workflow_invalid' && JSON.parse(e.detail).some(f=>f.field==='project_capacity');
 const invalid = e=>e.code==='22023' && !!JSON.parse(e.detail)[0].field;
 const create = (config=configuration(),id=randomUUID())=>command(users.planner,id,0,'create',{config});
 const run = (p,user,action,payload={},key)=>command(user,p.id,p.version,action,payload,key);
@@ -52,8 +53,33 @@ test('weighted schedule, invalid effective manual dates and working-day holidays
   const working=configuration();working.day_policy={mode:'working',weekdays:[1,2,3,4,5],holidays:['2026-11-02']};
   working.delivery_on='2026-11-16';
   const days=await preview(working);assert.equal(days.window_days,10);assert.equal(days.suggestions[0].work_due,'2026-11-04');
-  c.stages[0].reviewers[0].reviewer_id=users.author;assert.equal((await preview(c)).valid,false);
-  c.stages[0].reviewers[0].reviewer_id=users.reviewA;c.stages[0].reviewers[0].backup_id=users.backup;assert.equal((await preview(c)).valid,false);
+  const selfReview=configuration();selfReview.stages[0].reviewers[0].reviewer_id=users.author;
+  assert.ok((await preview(selfReview)).errors.some(e=>e.field==='stages.0.reviewers.0.reviewer_id'));
+  const selfBackup=configuration();selfBackup.stages[0].reviewers[0].backup_id=users.author;
+  assert.ok((await preview(selfBackup)).errors.some(e=>e.field==='stages.0.reviewers.0.backup_id'));
+});
+
+test('a shared on-call backup can cover either slot, with two distinct required votes',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-11-06T12:00:00+07:00')});
+  const c=configuration();
+  for (const slot of c.stages[0].reviewers) slot.backup_id=users.backup;
+  const preview=await rpc(users.planner,'preview',[c]);
+  assert.deepEqual(preview.errors,[]);assert.equal(preview.valid,true);
+  let p=await start(c);p=await submit(p,users.author);
+  const replace=(index,person)=>run(p,users.planner,'replace_reviewer',{...votePayload(p,index),substitute_id:person,reason:'On-call coverage'});
+  p=await replace(0,users.backup);
+  await assert.rejects(replace(1,users.backup),invalid);
+  assert.equal(active(p).rounds[0].slots.length,2);
+  assert.equal(active(p).rounds[0].status,'pending');
+  const second=active(p).rounds[0].slots[1];
+  const alerts=(await rpc(users.planner,'list')).notifications;
+  assert.ok(alerts.some(n=>n.project_id===p.id && n.kind==='overdue_review' && n.id.endsWith(':'+second.id)));
+  p=await replace(1,users.outsider);
+  p=await run(p,users.backup,'decide',votePayload(p,0));
+  assert.equal(p.runtime.current_index,0);assert.deepEqual(await tasks(users.successor,p),[]);
+  p=await run(p,users.outsider,'decide',votePayload(p,1));
+  assert.deepEqual(p.runtime.stages[0].rounds[0].slots.map(s=>[s.reviewer_id,s.status]),[[users.backup,'approved'],[users.outsider,'approved']]);
+  assert.equal((await tasks(users.successor,p)).length,1);
 });
 
 test('Admin settings validate weekdays, deduplicate and preserve published snapshots',async()=>{
@@ -247,6 +273,87 @@ test('a draft can begin with a title before stages, dates or reviewer assignment
   await assert.rejects(run(p,users.planner,'start'),invalid);
 });
 
+test('large history growth is rejected before commit and reserved capacity permits delivery and closeout',async()=>{
+  const c=configuration();c.stages=c.stages.slice(0,1);c.stages[0].reviewers=c.stages[0].reviewers.slice(0,1);
+  let p=await start(c);
+  // Each Thai character occupies three UTF-8 bytes. Blockers persist both runtime and event evidence.
+  const reason='ผ'.repeat(94000);
+  for(let i=0;i<7;i++) p=await run(p,users.author,'blocker',{stage_id:active(p).id,reason});
+  const before=await detail(users.planner,p);
+  const key=randomUUID();
+  await assert.rejects(run(p,users.author,'blocker',{stage_id:active(p).id,reason},key),capacityError);
+  const after=await detail(users.planner,p);
+  assert.equal(after.version,before.version);assert.deepEqual(after.history,before.history);
+  assert.deepEqual(after.runtime.blockers,before.runtime.blockers);
+  assert.equal(after.capacity_limit_bytes,6*1024*1024);
+  assert.ok(after.capacity_bytes>3.5*1024*1024 && after.capacity_bytes<4*1024*1024);
+  assert.ok(Buffer.byteLength(JSON.stringify(after))<=after.capacity_bytes);
+  // A failed command leaves no durable receipt; an arbitrarily shortened real input may use the same key.
+  p=await run(p,users.author,'blocker',{stage_id:active(p).id,reason:'File attached to submission'},key);
+  // Fill the remaining soft-limit space using one additional real request just below the threshold.
+  const space=4*1024*1024-p.capacity_bytes;
+  p=await run(p,users.author,'blocker',{stage_id:active(p).id,reason:'x'.repeat(Math.floor((space-1600)/2))});
+  p=await submit(p,users.author,{body:'x'.repeat(6000)});
+  assert.ok(p.capacity_bytes>4*1024*1024 && p.capacity_bytes<6*1024*1024);
+  p=await run(p,users.reviewA,'decide',votePayload(p,0));
+  const reportData=await detail(users.planner,p);
+  assert.equal(reportData.status,'closed');assert.deepEqual(reportData.history,p.history);
+  assert.equal(reportData.runtime.blockers.length,9);assert.equal(reportData.metrics.rework_rounds,0);
+});
+
+test('hard capacity rejects even a small command without changing the already readable project',async()=>{
+  let p=await start();
+  // Materialize a near-full historical timeline directly to avoid hundreds of multi-MiB test ACKs.
+  const fill=6*1024*1024-Buffer.byteLength(JSON.stringify(p))-4000;
+  await db.query(`insert into uat_private.workflow_event(project_id,actor_id,actor_name,type,detail)
+    values ($1,$2,'Synthetic author','blocker',jsonb_build_object('reason',repeat('x',$3)))`,[p.id,users.author,fill]);
+  p=await detail(users.author,p);
+  await assert.rejects(run(p,users.author,'blocker',{stage_id:active(p).id,reason:'x'.repeat(4096)}),capacityError);
+  assert.ok(p.capacity_bytes>6*1024*1024-5000 && p.capacity_bytes<6*1024*1024);
+  const after=await detail(users.planner,p);assert.equal(after.version,p.version);assert.deepEqual(after.history,p.history);
+  assert.ok(after.capacity_bytes<=after.capacity_limit_bytes);
+});
+
+test('detail size and identity scope remain stable across directory changes between project commands',async()=>{
+  const c=configuration();c.stages[0].assignee_id=users.noWork;
+  const draft=await create(c);
+  assert.ok(!draft.people.some(person=>person.user_id===users.noWork));
+  const p=await start();const before=await detail(users.planner,p);
+  assert.ok(!before.people.some(person=>person.user_id===users.outsider));
+  await db.query('update public.uat_members set full_name=$1 where user_id=$2',['Renamed QA reviewer',users.reviewA]);
+  try {
+    const after=await detail(users.planner,p);assert.deepEqual(after.people,before.people);assert.equal(after.capacity_bytes,before.capacity_bytes);
+    assert.equal((await rpc(users.planner,'context')).people.find(person=>person.user_id===users.reviewA).full_name,'Renamed QA reviewer');
+  } finally {
+    await db.query("update public.uat_members set full_name='reviewA' where user_id=$1",[users.reviewA]);
+  }
+});
+
+test('replacement history retains the name of a revoked reviewer who never voted',async()=>{
+  for (const revoke of ["active=false","planner_tabs=array['c']"]) {
+    let p=await start();p=await submit(p,users.author);
+    const bName=p.people.find(person=>person.user_id===users.reviewB).full_name;
+    assert.ok(!p.people.some(person=>person.user_id===users.outsider));
+    assert.ok(!p.history.some(event=>event.actor_id===users.reviewB));
+    const vote=votePayload(p,1);
+    const prior=(await db.query('select planner_tabs,active from public.uat_members where user_id=$1',[users.reviewB])).rows[0];
+    await db.query('update public.uat_members set '+revoke+' where user_id=$1',[users.reviewB]);
+    try {
+      p=await run(p,users.planner,'replace_reviewer',{...vote,substitute_id:users.outsider,reason:'Coverage after access revocation'});
+      const fresh=await detail(users.planner,p);
+      const event=fresh.history.find(e=>e.type==='reviewer_replaced');
+      const names=new Map(fresh.people.map(person=>[person.user_id,person.full_name]));
+      assert.equal(names.get(event.detail.old_reviewer_id),bName);
+      assert.equal(names.get(event.detail.substitute_id),'outsider');
+      assert.ok(!(await rpc(users.planner,'context')).people.some(person=>person.user_id===users.reviewB));
+      assert.equal((await tasks(users.outsider,p)).length,1);
+      await assert.rejects(run(p,users.reviewB,'decide',vote),forbidden);
+    } finally {
+      await db.query('update public.uat_members set planner_tabs=$2,active=$3 where user_id=$1',[users.reviewB,prior.planner_tabs,prior.active]);
+    }
+  }
+});
+
 test('an exact older revision remains accessible after another file is uploaded and retained',async()=>{
   const c=configuration();c.stages[0].submission_kind='file';let p=await start(c);const bucket='uat-workflow-artifacts';const stage=active(p).id;
   const upload=async file=>{
@@ -267,4 +374,59 @@ test('an exact older revision remains accessible after another file is uploaded 
   assert.equal((await rpc(users.successor,'artifact_read',[v1.id])).path,v1.path);
   await assert.rejects(rpc(users.successor,'artifact_read',[extra.id]),forbidden);
   assert.notEqual(v1.path,v2.path);
+});
+
+test('inbox keeps the newest twenty decisions and outstanding overdue alerts while history retains full reasons',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-11-08T12:00:00+07:00')});
+  const c=configuration();c.stages[0].assignee_id=users.planner;
+  let p=await start(c);const stage=p.plan.stages[0].id;
+  for(let i=1;i<=22;i++){
+    p=await run(p,users.planner,'request_extension',{stage_id:stage,proposed_due_on:'2026-11-04',reason:'Scheduling conflict'});
+    p=await run(p,users.planner,'decide_extension',{extension_id:p.runtime.extensions.at(-1).id,decision:'reject',
+      reason:'Decision '+i+' '+('x'.repeat(600)),expected_schedule_version:p.schedule_version,changes:[]});
+  }
+  p=await submit(p,users.planner);
+  const inbox=await rpc(users.planner,'list');
+  const notices=inbox.notifications.filter(n=>n.project_id===p.id);
+  const decisions=notices.filter(n=>n.kind==='extension_rejected');
+  assert.equal(decisions.length,20);
+  const events=p.history.filter(e=>e.type==='extension_rejected');
+  assert.equal(events.length,22);assert.ok(events[0].detail.reason.length>600);
+  assert.deepEqual(new Set(decisions.map(n=>n.id)),new Set(events.slice(-20).map(e=>e.id)));
+  assert.ok(decisions.every(n=>n.message.length===512 && n.message_truncated));
+  assert.ok(notices.some(n=>n.kind==='overdue_review'));assert.equal(active(p).rounds[0].status,'pending');
+});
+
+test('a large valid project portfolio remains navigable with scoped keyset pages and bounded task previews',async()=>{
+  const visibleUser=users.noWork;
+  await db.query("update public.uat_members set planner_tabs=array['w'] where user_id=$1",[visibleUser]);
+  try {
+    const ids=[];
+    for(let i=0;i<34;i++){
+      const c=configuration();c.stages[0].brief='b'.repeat(245*1024);c.stages[0].deliverable='d'.repeat(2048);
+      c.stages[0].assignee_id=visibleUser;
+      const p=await start(c);ids.push(p.id);assert.ok(p.capacity_bytes<2*1024*1024);
+    }
+    ids.sort();
+    const secret=await create({title:'Other project',stages:[]});
+    const defaultPage=await rpc(visibleUser,'list');
+    assert.ok(Buffer.byteLength(JSON.stringify(defaultPage))<512*1024);
+    assert.equal(defaultPage.total_projects,34);assert.equal(defaultPage.has_more,false);assert.equal(defaultPage.next_cursor,null);
+    assert.ok(defaultPage.tasks.every(t=>t.brief.length===1024 && t.brief_truncated && t.deliverable.length===1024 && t.deliverable_truncated));
+    let cursor=null;const seen=[];
+    do {
+      const page=await rpc(visibleUser,'list',[cursor,7]);const pageIds=page.projects.map(p=>p.id);
+      assert.ok(pageIds.length<=7);assert.equal(page.total_projects,34);assert.deepEqual(pageIds,[...pageIds].sort());
+      assert.ok(page.tasks.every(task=>pageIds.includes(task.project_id)));assert.ok(!pageIds.includes(secret.id));seen.push(...pageIds);
+      assert.equal(page.has_more,seen.length<34);assert.equal(page.next_cursor,page.has_more ? pageIds.at(-1) : null);
+      cursor=page.next_cursor;
+    } while(cursor);
+    assert.deepEqual(seen,ids);
+    const fresh=await rpc(visibleUser,'detail',[ids[0]]);assert.equal(fresh.config.stages[0].brief.length,245*1024);
+    await assert.rejects(rpc(visibleUser,'detail',[secret.id]),forbidden);
+    await assert.rejects(rpc(visibleUser,'list',[null,51]),invalid);
+    const empty=await rpc(visibleUser,'list',[ids.at(-1),7]);assert.equal(empty.total_projects,34);assert.deepEqual(empty.tasks,[]);
+  } finally {
+    await db.query("update public.uat_members set planner_tabs=array['c'] where user_id=$1",[visibleUser]);
+  }
 });

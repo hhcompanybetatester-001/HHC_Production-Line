@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>โครงการอนุมัติ · Hamhang</title>
+  <link rel="icon" href="/favicon.ico?v=20261123">
+  <link rel="stylesheet" href="/uat.css">
+  <link rel="stylesheet" href="/planner-shell.css">
+  <link rel="stylesheet" href="/workflows.css">
+  <script src="/planner-shell.js"></script>
+  <script defer src="/api.js"></script>
+  <script defer src="/auto-refresh.js"></script>
+  <script type="module" src="/workflows.js"></script>
+</head>
+<body class="planner-shell workflow-page">
+  <header class="workspace-top">
+    <a class="workspace-brand" href="/">Hamhang</a>
+    <span class="environment" data-uat-only>UAT</span>
+  </header>
+  <main class="workspace-main" data-uat-only>
+    <nav class="workspace-nav" aria-label="ระบบงาน">
+      <a href="/">งานของฉัน</a>
+      <a id="wf-planner" href="/planner.html" hidden>แพลนลงคลิป</a>
+      <a href="/workflows.html" aria-current="page">โครงการอนุมัติ</a>
+    </nav>
+    <div class="page-heading">
+      <h1 id="wf-heading" tabindex="-1">โครงการอนุมัติ</h1>
+      <div id="wf-nav" class="row"></div>
+    </div>
+    <div id="wf-feedback" class="wf-feedback" role="status" aria-live="polite"></div>
+    <div id="wf-content" class="wf-stack" aria-busy="true">
+      <p class="muted">กำลังโหลดโครงการ…</p>
+    </div>
+    <dialog id="wf-dialog" aria-labelledby="wf-dialog-title">
+      <form class="edit" id="wf-dialog-form">
+        <h2 id="wf-dialog-title"></h2>
+        <div id="wf-dialog-content" class="wf-stack"></div>
+        <div id="wf-dialog-feedback" class="wf-feedback" role="status" aria-live="polite"></div>
+        <div class="row">
+          <button type="submit" id="wf-dialog-save" class="primary">ยืนยัน</button>
+          <button type="button" data-wf="close-dialog">ยกเลิก</button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

@@ -14,6 +14,7 @@ create table uat_private.workflow_project (
   version bigint not null default 0,
   schedule_version bigint not null default 0,
   config jsonb not null,
+  people jsonb not null default '[]',
   baseline jsonb,
   plan jsonb,
   runtime jsonb not null default '{"current_index":0,"stages":[],"extensions":[],"blockers":[]}',
@@ -39,6 +40,7 @@ create table uat_private.workflow_artifact (
   mime_type text not null, byte_size bigint not null, sha256_hex text not null,
   uploaded boolean not null default false, submitted boolean not null default false
 );
+create index workflow_artifact_project on uat_private.workflow_artifact(project_id);
 alter table uat_private.workflow_defaults enable row level security;
 alter table uat_private.workflow_project enable row level security;
 alter table uat_private.workflow_event enable row level security;
@@ -82,9 +84,12 @@ language sql stable set search_path='' as $$
     and m.deleted_at is null and m.planner_role in ('team','admin') and 'w'=any(m.planner_tabs)
     and (not planner or m.system_role in ('admin','co_admin')))
 $$;
+create function uat_private.wf_person(m public.uat_members) returns jsonb language sql immutable set search_path='' as $$
+  select jsonb_build_object('user_id',m.user_id,'username',m.username,'full_name',m.full_name,
+    'planner_person_id',m.planner_person_id,'can_plan',m.system_role in ('admin','co_admin'))
+$$;
 create function uat_private.wf_people() returns jsonb language sql stable set search_path='' as $$
-  select coalesce(jsonb_agg(jsonb_build_object('user_id',m.user_id,'username',m.username,'full_name',m.full_name,
-    'planner_person_id',m.planner_person_id,'can_plan',m.system_role in ('admin','co_admin')) order by m.full_name,m.user_id),'[]')
+  select coalesce(jsonb_agg(uat_private.wf_person(m) order by m.full_name,m.user_id),'[]')
   from public.uat_members m where m.active and m.deleted_at is null and m.planner_role in ('team','admin') and 'w'=any(m.planner_tabs)
 $$;
 create function uat_private.wf_plans(p uat_private.workflow_project,m public.uat_members) returns boolean
@@ -230,7 +235,7 @@ declare
   total numeric:=0; cumulative numeric:=0; wt numeric; minimum_days numeric; offset_days int;
   first_day date:=uat_private.wf_date(c->>'starts_on'); last_day date:=uat_private.wf_date(c->>'delivery_on');
   window_days int; previous date:=first_day; prev_offset int:=0; effective_offset int;
-  actual date; suggested date; suggestion jsonb; kind text; field text; i int:=0; j int; names text[];
+  actual date; suggested date; suggestion jsonb; kind text; field text; i int:=0; j int;
   policy_errors jsonb:=uat_private.wf_policy_errors(c);
 begin
   if errors<>'[]' then return jsonb_build_object('valid',false,'errors',errors,'suggestions',suggestions,'window_days',null); end if;
@@ -254,14 +259,15 @@ begin
     if coalesce(stage->>'submission_kind','') not in ('text','file','link') then errors:=errors||uat_private.wf_error(field||'.submission_kind','Select text, file or link'); end if;
     if check_people and not uat_private.wf_eligible(stage->>'assignee_id') then errors:=errors||uat_private.wf_error(field||'.assignee_id','Select an eligible assignee'); end if;
     if jsonb_array_length(stage->'reviewers')=0 then errors:=errors||uat_private.wf_error(field||'.reviewers','Select at least one reviewer'); end if;
-    names:=array[stage->>'assignee_id']; j:=0;
+    j:=0;
     for slot in select * from jsonb_array_elements(stage->'reviewers') loop
       foreach kind in array array['reviewer_id','backup_id'] loop
         if kind='backup_id' and coalesce(slot->>kind,'')='' then continue; end if;
-        if (check_people and not uat_private.wf_eligible(slot->>kind)) or slot->>kind=any(names) then
+        if (check_people and not uat_private.wf_eligible(slot->>kind)) or slot->>kind=stage->>'assignee_id'
+          or exists(select from jsonb_array_elements(stage->'reviewers') required
+            where required->>'reviewer_id'=slot->>kind and (kind='backup_id' or required->>'id'<>slot->>'id')) then
           errors:=errors||uat_private.wf_error(field||'.reviewers.'||j||'.'||kind,'Select a distinct eligible person other than the assignee');
         end if;
-        names:=array_append(names,slot->>kind);
       end loop;
       j:=j+1;
     end loop;
@@ -329,8 +335,29 @@ begin
   return ext||jsonb_build_object('stages',stages,'rework_rounds',rework,'reviewer_replacements',replacements,'approved_date_changes',approved_changes);
 end $$;
 
-create function public.uat_workflow_detail(target_project uuid) returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare m public.uat_members:=uat_private.require_planner_tab('w'); p uat_private.workflow_project; idx int; s jsonb; owner boolean; assigned boolean; reviewing boolean; people jsonb;
+-- Project history keeps the first recorded identity even after a reviewer is replaced or
+-- loses access. The live picker and all authorization checks use current memberships.
+create function uat_private.wf_project_people(p uat_private.workflow_project) returns jsonb language sql stable set search_path='' as $$
+  with stages as (select * from jsonb_array_elements(p.config->'stages')),
+  required as (select r from stages s,jsonb_array_elements(s.value->'reviewers') r),
+  identities(person) as (
+    select p.planner_id union select uat_private.wf_uuid(value->>'assignee_id') from stages
+    union select uat_private.wf_uuid(r->>'reviewer_id') from required
+    union select uat_private.wf_uuid(r->>'backup_id') from required
+    union select uat_private.wf_uuid(slot->>'reviewer_id') from jsonb_array_elements(p.runtime->'stages') s,
+      jsonb_array_elements(s->'rounds') r,jsonb_array_elements(r->'slots') slot
+  ), recorded as (select value as person from jsonb_array_elements(p.people)),
+  project_people as (
+    select person from recorded
+    union all
+    select uat_private.wf_person(m) from identities i join public.uat_members m on m.user_id=i.person
+      where m.active and m.deleted_at is null and m.planner_role in ('team','admin') and 'w'=any(m.planner_tabs)
+        and not exists(select from recorded r where r.person->>'user_id'=m.user_id::text)
+  )
+  select coalesce(jsonb_agg(person order by person->>'full_name',person->>'user_id'),'[]') from project_people
+$$;
+create function public.uat_workflow_detail(target_project uuid) returns jsonb language plpgsql stable security definer set search_path='' set timezone='UTC' as $$
+declare m public.uat_members:=uat_private.require_planner_tab('w'); p uat_private.workflow_project; idx int; s jsonb; owner boolean; assigned boolean; reviewing boolean; result jsonb;
 begin
   select * into p from uat_private.workflow_project where id=target_project;
   if not found or not uat_private.wf_access(p,m) then perform uat_private.wf_forbidden(); end if;
@@ -338,29 +365,64 @@ begin
   assigned:=coalesce(p.status='active' and s->>'status'='assigned' and p.plan->'stages'->idx->>'assignee_id'=m.user_id::text,false);
   reviewing:=p.status='active' and s->>'status'='review' and exists(select from jsonb_array_elements(s->'rounds'->-1->'slots') slot
     where slot->>'status'='pending' and slot->>'reviewer_id'=m.user_id::text);
-  -- Only planners require the whole picker. Participants see names already associated with this project.
-  select coalesce(jsonb_agg(person),'[]') into people from jsonb_array_elements(uat_private.wf_people()) person
-    where owner or person->>'user_id'=p.planner_id::text or exists(select from jsonb_array_elements(p.config->'stages') st
-      where st->>'assignee_id'=person->>'user_id' or exists(select from jsonb_array_elements(st->'reviewers') sl
-        where person->>'user_id' in (sl->>'reviewer_id',sl->>'backup_id'))) or exists(select from jsonb_array_elements(p.runtime->'stages') st,
-      jsonb_array_elements(st->'rounds') rd,jsonb_array_elements(rd->'slots') sl where person->>'user_id'=sl->>'reviewer_id');
-  return to_jsonb(p)||jsonb_build_object('title',p.config->>'title','people',people,'metrics',uat_private.wf_metrics(p),
+  result:=to_jsonb(p)||jsonb_build_object('title',p.config->>'title','metrics',uat_private.wf_metrics(p),
+    'capacity_bytes',6291456,'capacity_limit_bytes',6291456,
     'capabilities',jsonb_build_object('plan',owner,'submit',assigned,'extend',assigned,'review',coalesce(reviewing,false),
       'replace',coalesce(owner and p.status='active' and s->>'status'='review',false),'report',true),
     'history',(select coalesce(jsonb_agg(to_jsonb(e)-'project_id' order by seq),'[]') from uat_private.workflow_event e where project_id=p.id));
+  -- A seven-digit placeholder includes the byte counter itself in this conservative measurement.
+  return jsonb_set(result,'{capacity_bytes}',to_jsonb(octet_length(result::text)));
 end $$;
 
-create function public.uat_workflow_list() returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare m public.uat_members:=uat_private.require_planner_tab('w'); p uat_private.workflow_project; projects jsonb:='[]'; tasks jsonb:='[]'; notices jsonb:='[]';
-  idx int; s jsonb; cfg jsonb; rd jsonb; sl jsonb; x jsonb; task jsonb; pending jsonb; event record; owner boolean;
+create function uat_private.wf_command_detail(target uuid,input_bytes int) returns jsonb language plpgsql set search_path='' as $$
+declare result jsonb; used int;
 begin
-  for p in select * from uat_private.workflow_project wp where uat_private.wf_access(wp,m) order by wp.id loop
+  update uat_private.workflow_project p set people=uat_private.wf_project_people(p) where p.id=target;
+  result:=public.uat_workflow_detail(target);
+  -- Capability booleans differ by viewer and elapsed review seconds can gain digits on later reads.
+  used:=(result->>'capacity_bytes')::int+128;
+  if used>(result->>'capacity_limit_bytes')::int then
+    perform uat_private.wf_invalid('project_capacity','Project history is at its 6 MiB capacity. Shorten this change and use retained files for large content.');
+  elsif input_bytes>8192 and used>4194304 then
+    perform uat_private.wf_invalid('project_capacity','Project history is nearing capacity. Keep this change under 8 KiB and use retained files for large content.');
+  end if;
+  return result;
+end $$;
+
+-- A backup's availability changes when they take a required slot in the current round.
+create function uat_private.wf_can_substitute(person text,assignee text,slots jsonb) returns boolean
+language sql stable set search_path='' as $$
+  select uat_private.wf_eligible(person) and person is distinct from assignee
+    and not exists(select from jsonb_array_elements(slots) slot where slot->>'reviewer_id'=person)
+$$;
+
+create function uat_private.wf_inbox_message(message text) returns jsonb language sql immutable set search_path='' as $$
+  select jsonb_build_object('message',left(message,512),'message_truncated',length(message)>512,'truncated',length(message)>512)
+$$;
+create function public.uat_workflow_list(after_project uuid default null,page_size integer default 50) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare m public.uat_members:=uat_private.require_planner_tab('w'); p uat_private.workflow_project; projects jsonb:='[]'; tasks jsonb:='[]'; notices jsonb:='[]';
+  idx int; s jsonb; cfg jsonb; rd jsonb; sl jsonb; x jsonb; task jsonb; pending jsonb; recent_notices jsonb; owner boolean;
+  page_ids uuid[]; total bigint; more boolean; cursor_id uuid;
+begin
+  if page_size is null or page_size not between 1 and 50 then perform uat_private.wf_invalid('page_size','Request between 1 and 50 projects'); end if;
+  with scoped as materialized (
+    select wp.id from uat_private.workflow_project wp where uat_private.wf_access(wp,m)
+  )
+  select count(*),array(select id from scoped where after_project is null or id>after_project order by id limit page_size+1)
+    into total,page_ids from scoped;
+  more:=cardinality(page_ids)>page_size;
+  if more then cursor_id:=page_ids[page_size]; page_ids:=page_ids[1:page_size]; end if;
+  for p in select * from uat_private.workflow_project wp where wp.id=any(page_ids) order by wp.id loop
     owner:=uat_private.wf_plans(p,m); idx:=(p.runtime->>'current_index')::int; s:=p.runtime->'stages'->idx;
     cfg:=coalesce(p.plan,p.config)->'stages'->idx; rd:=s->'rounds'->-1;
-    projects:=projects||jsonb_build_array(jsonb_build_object('id',p.id,'title',p.config->>'title','status',p.status,'version',p.version,
-      'planner_id',p.planner_id,'starts_on',p.config->'starts_on','delivery_on',coalesce(p.plan,p.config)->'delivery_on','current_stage',s->'id'));
+    projects:=projects||jsonb_build_array(jsonb_build_object('id',p.id,'title',left(p.config->>'title',240),'status',p.status,'version',p.version,
+      'planner_id',p.planner_id,'starts_on',uat_private.wf_date(p.config->>'starts_on'),
+      'delivery_on',uat_private.wf_date(coalesce(p.plan,p.config)->>'delivery_on'),'current_stage',s->'id'));
     select coalesce(jsonb_agg(slot->'reviewer_id'),'[]') into pending from jsonb_array_elements(rd->'slots') slot where slot->>'status'='pending';
-    task:=jsonb_build_object('project_id',p.id,'stage_id',cfg->'id','title',cfg->'title','brief',cfg->'brief','deliverable',cfg->'deliverable',
+    task:=jsonb_build_object('project_id',p.id,'stage_id',cfg->'id','title',left(cfg->>'title',240),'title_truncated',length(cfg->>'title')>240,
+      'brief',left(cfg->>'brief',1024),'brief_truncated',length(cfg->>'brief')>1024,
+      'deliverable',left(cfg->>'deliverable',1024),'deliverable_truncated',length(cfg->>'deliverable')>1024,
       'due_on',cfg->'work_due','available_at',s->'available_at','pending_reviewers',pending,'slot_id',null,'round_id',null,'revision_id',null);
     if p.status='active' and s->>'status'='assigned' then
       if cfg->>'assignee_id'=m.user_id::text then
@@ -379,18 +441,20 @@ begin
             'revision_id',rd->'revision_id','due_on',cfg->'review_due','available_at',coalesce(sl->'replaced_at',rd->'opened_at')));
         end if;
         if owner and statement_timestamp()>=uat_private.wf_cutoff(cfg->>'review_due',p.config->>'cutoff') and
-          (not uat_private.wf_eligible(sl->>'backup_id') or exists(select from jsonb_array_elements(rd->'slots') other where other->>'reviewer_id'=sl->>'backup_id')) then
+          not uat_private.wf_can_substitute(sl->>'backup_id',cfg->>'assignee_id',rd->'slots') then
           notices:=notices||jsonb_build_array(jsonb_build_object('id',(rd->>'id')||':'||(sl->>'id'),'project_id',p.id,'stage_id',cfg->'id','kind','overdue_review',
-            'message','Review overdue with no available backup: '||(cfg->>'title'),'created_at',uat_private.wf_cutoff(cfg->>'review_due',p.config->>'cutoff')));
+            'created_at',uat_private.wf_cutoff(cfg->>'review_due',p.config->>'cutoff'))
+            ||uat_private.wf_inbox_message('Review overdue with no available backup: '||(cfg->>'title')));
         end if;
       end loop;
     end if;
-    for event in select * from uat_private.workflow_event e where e.project_id=p.id and (e.detail->'notify_ids') ? m.user_id::text order by seq loop
-      notices:=notices||jsonb_build_array(jsonb_build_object('id',event.id,'project_id',p.id,'kind',event.type,
-        'message',event.type||' — '||coalesce(event.detail->>'reason',''),'created_at',event.created_at));
-    end loop;
+    select coalesce(jsonb_agg(jsonb_build_object('id',e.id,'project_id',p.id,'kind',e.type,'created_at',e.created_at)
+      ||uat_private.wf_inbox_message(e.type||' — '||coalesce(e.reason,'')) order by e.seq desc),'[]') into recent_notices
+      from (select id,type,created_at,seq,detail->>'reason' as reason from uat_private.workflow_event
+        where project_id=p.id and (detail->'notify_ids') ? m.user_id::text order by seq desc limit 20) e;
+    notices:=notices||recent_notices;
   end loop;
-  return jsonb_build_object('projects',projects,'tasks',tasks,'notifications',notices);
+  return jsonb_build_object('projects',projects,'tasks',tasks,'notifications',notices,'total_projects',total,'has_more',more,'next_cursor',cursor_id);
 end $$;
 
 
@@ -484,8 +548,9 @@ begin
   if operation='replace_reviewer' then
     if not uat_private.wf_plans(p,m) then perform uat_private.wf_forbidden(); end if;
     if coalesce(reason,'')='' then perform uat_private.wf_invalid('reason','Enter a replacement reason'); end if;
-    if not uat_private.wf_eligible(replacement) or replacement=cfg->>'assignee_id' or exists(select from jsonb_array_elements(rd->'slots') other
-      where other->>'reviewer_id'=replacement or (other->>'id'<>sl->>'id' and other->>'backup_id'=replacement)) then perform uat_private.wf_invalid('substitute_id','Select a distinct eligible substitute'); end if;
+    if not uat_private.wf_can_substitute(replacement,cfg->>'assignee_id',rd->'slots') then
+      perform uat_private.wf_invalid('substitute_id','Select a distinct eligible substitute');
+    end if;
     info:=info||jsonb_build_object('old_reviewer_id',sl->'reviewer_id','substitute_id',replacement);
     sl:=sl||jsonb_build_object('reviewer_id',replacement,'replaced_at',now_at); rd:=jsonb_set(rd,array['slots',slot_index::text],sl);
     perform uat_private.wf_event(p.id,m,'reviewer_replaced',info);
@@ -593,8 +658,9 @@ create function public.uat_workflow_command(target_project uuid,expected_version
 language plpgsql security definer set search_path='' as $$
 declare m public.uat_members:=uat_private.require_planner_tab('w'); p uat_private.workflow_project; planner uuid; existing boolean;
   retry boolean; policy jsonb; c jsonb; idx int; info jsonb; stage_id text:=payload->>'stage_id'; reason text:=uat_private.wf_text(payload->'reason');
+  input_bytes int:=octet_length(payload::text);
 begin
-  if target_project is null or expected_version is null or expected_version<0 or jsonb_typeof(payload) is distinct from 'object' or octet_length(payload::text)>300000 then
+  if target_project is null or expected_version is null or expected_version<0 or jsonb_typeof(payload) is distinct from 'object' or input_bytes>300000 then
     perform uat_private.wf_invalid('payload','Supply a bounded JSON command, project UUID and version');
   end if;
   -- The receipt lock is always acquired before the project lock, including first creation.
@@ -612,7 +678,7 @@ begin
     insert into uat_private.workflow_project(id,planner_id,config,version) values(target_project,planner,c,1) on conflict do nothing;
     if not found then perform uat_private.wf_conflict(); end if;
     perform uat_private.wf_event(target_project,m,'created',jsonb_build_object('planner_id',planner,'title',c->'title'));
-    return public.uat_workflow_detail(target_project);
+    return uat_private.wf_command_detail(target_project,input_bytes);
   end if;
   if not existing or not uat_private.wf_access(p,m) then perform uat_private.wf_forbidden(); end if;
   if action in ('start','save_draft','replace_reviewer','decide_extension') and not uat_private.wf_plans(p,m) then perform uat_private.wf_forbidden(); end if;
@@ -641,7 +707,7 @@ begin
   end if;
   update uat_private.workflow_project set config=p.config,plan=p.plan,baseline=p.baseline,runtime=p.runtime,status=p.status,
     version=p.version+1,schedule_version=p.schedule_version,started_at=p.started_at,delivered_at=p.delivered_at,closed_at=p.closed_at where id=p.id;
-  return public.uat_workflow_detail(target_project);
+  return uat_private.wf_command_detail(target_project,input_bytes);
 end $$;
 
 
@@ -743,7 +809,7 @@ begin
     'public.uat_workflow_context()'::regprocedure,
     'public.uat_workflow_settings_save(bigint,jsonb,uuid)'::regprocedure,
     'public.uat_workflow_preview(jsonb)'::regprocedure,
-    'public.uat_workflow_list()'::regprocedure,
+    'public.uat_workflow_list(uuid,integer)'::regprocedure,
     'public.uat_workflow_detail(uuid)'::regprocedure,
     'public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)'::regprocedure,
     'public.uat_workflow_artifact_reserve(uuid,uuid,uuid,text,text,bigint,text)'::regprocedure,

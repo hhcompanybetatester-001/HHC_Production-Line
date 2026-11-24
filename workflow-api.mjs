@@ -58,9 +58,12 @@ function json(value, status = 200) {
 }
 
 export function workflowErrorResponse(status, error, details = []) {
+  const message = error === 'workflow_invalid' && details.some(detail => detail.field === 'project_capacity')
+    ? 'การเปลี่ยนแปลงนี้ทำให้โครงการถึงขีดจำกัดข้อมูลประวัติ กรุณาตรวจสอบขนาดข้อมูลที่ส่ง'
+    : messages[error] || messages.workflow_unavailable;
   return json({
     error,
-    message: messages[error] || messages.workflow_unavailable,
+    message,
     ...(details.length ? { details } : {})
   }, status);
 }
@@ -206,6 +209,8 @@ function storageError(response) {
   fail(502, 'workflow_storage_unavailable');
 }
 
+const mediaType = message => message.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+
 async function retainedBytes(db, metadata) {
   const response = await db.call('/storage/v1/object/authenticated/' + bucket + '/' + metadata.path);
   if (!response.ok) {
@@ -213,6 +218,10 @@ async function retainedBytes(db, metadata) {
     storageError(response);
   }
   const mismatch = new WorkflowError(409, 'workflow_artifact_mismatch');
+  if (mediaType(response) !== metadata.mime_type) {
+    await response.body?.cancel();
+    throw mismatch;
+  }
   const file = await boundedBody(response, metadata.byte_size, mismatch);
   if (file.size !== metadata.byte_size || await hash(await file.arrayBuffer()) !== metadata.sha256_hex) throw mismatch;
   return file;
@@ -244,10 +253,9 @@ async function uploadBytes(request, db, metadata, storageKey) {
   if (!metadata.can_upload) fail(403, 'workflow_forbidden');
   if (typeof storageKey !== 'string' || !digestPattern.test(storageKey)) fail(503, 'workflow_storage_unavailable');
   const { byte_size, mime_type, sha256_hex } = metadata;
-  const contentType = request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
   const length = request.headers.get('content-length');
   if (Number(length) > fileLimit) fail(413, 'body_too_large');
-  if (contentType !== mime_type || (length !== null && (!/^\d+$/.test(length) || Number(length) !== byte_size))) {
+  if (mediaType(request) !== mime_type || (length !== null && (!/^\d+$/.test(length) || Number(length) !== byte_size))) {
     fail(400, 'workflow_artifact_invalid');
   }
   const bytes = await boundedBody(request, fileLimit, new WorkflowError(413, 'body_too_large'));
@@ -289,6 +297,36 @@ const esc = value => String(value ?? '–').replace(/[&<>"']/g, c => escaped[c])
 const list = value => Array.isArray(value) ? value : [];
 const yesNo = value => ({ true: 'ตรงเวลา', false: 'เกินกำหนด' }[String(value)] ?? '–');
 const projectStatuses = { draft: 'แบบร่าง', active: 'กำลังดำเนินการ', closed: 'ปิดโครงการแล้ว' };
+const reportDateTime = new Intl.DateTimeFormat('th-TH', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok'
+});
+const timeLabels = {
+  available_at: 'เริ่มได้จริง', submitted_at: 'ส่งงานจริง', handoff_at: 'ส่งต่อจริง', started_at: 'เริ่มโครงการจริง',
+  delivered_at: 'ส่งมอบจริง', closed_at: 'เวลาปิด', opened_at: 'เวลาเปิด', created_at: 'เวลาที่บันทึก',
+  requested_at: 'เวลาที่ขอ', decided_at: 'เวลาพิจารณา', approved_at: 'เวลาอนุมัติ'
+};
+
+function reportTime(value) {
+  if (typeof value !== 'string' || /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? reportDateTime.format(parsed) : null;
+}
+
+function detailTimestamps(detail) {
+  const timestamps = [];
+  const pending = [detail];
+  while (pending.length) {
+    for (const [field, value] of Object.entries(pending.pop())) {
+      // The authored schedule is rendered separately from event timestamps.
+      if (field === 'baseline') continue;
+      if (value && typeof value === 'object') pending.push(value);
+      if (field.endsWith('_at') && typeof value === 'string') {
+        timestamps.push([timeLabels[field] ?? field, reportTime(value)]);
+      }
+    }
+  }
+  return timestamps;
+}
 
 function reportTable(headers, rows) {
   const heading = headers.map(value => '<th scope="col">' + esc(value) + '</th>').join('');
@@ -314,7 +352,8 @@ function renderReport(project, origin) {
     const original = originals.get(stage.id);
     const timing = timings.get(stage.id);
     return reportRow([stage.title, person(stage.assignee_id), original?.work_due, original?.review_due,
-      plan && stage.work_due, plan && stage.review_due, timing?.available_at, timing?.submitted_at, timing?.handoff_at,
+      plan && stage.work_due, plan && stage.review_due,
+      reportTime(timing?.available_at), reportTime(timing?.submitted_at), reportTime(timing?.handoff_at),
       yesNo(timing?.baseline_on_time), yesNo(timing?.approved_on_time)]);
   });
   const stageMetrics = stages.map(stage => {
@@ -330,16 +369,22 @@ function renderReport(project, origin) {
   });
   const revisions = stages.flatMap(stage => {
     const state = states.get(stage.id);
-    return list(state?.submissions).map(submission => '<tr>' + [
-      stage.title, submission.revision, submission.id, person(submission.submitted_by), submission.submitted_at,
-      submission.baseline_due_on, submission.due_on, yesNo(submission.baseline_on_time), yesNo(submission.approved_on_time),
-      submission.id === state.approved_revision_id ? 'อนุมัติแล้ว' : '–', submission.link
-    ].map(value => '<td>' + esc(value) + '</td>').join('') + '<td>' + evidence(submission.artifact_ids) + '</td></tr>');
+    return list(state?.submissions).map(submission => {
+      const summary = [
+        stage.title, submission.revision, submission.id, person(submission.submitted_by), reportTime(submission.submitted_at),
+        submission.baseline_due_on, submission.due_on, yesNo(submission.baseline_on_time), yesNo(submission.approved_on_time),
+        submission.id === state.approved_revision_id ? 'อนุมัติแล้ว' : '–', submission.link
+      ].map(value => '<td>' + esc(value) + '</td>').join('');
+      const text = typeof submission.body === 'string' && submission.body.length
+        ? '<tr class="revision-body"><th scope="row">ข้อความที่ส่ง</th><td colspan="11">' + esc(submission.body) + '</td></tr>'
+        : '';
+      return '<tr>' + summary + '<td>' + evidence(submission.artifact_ids) + '</td></tr>' + text;
+    });
   });
   const extensions = list(runtime?.extensions).map(extension => reportRow([
-    extension.id, stageName(extension.stage_id), person(extension.requester_id), extension.requested_at,
+    extension.id, stageName(extension.stage_id), person(extension.requester_id), reportTime(extension.requested_at),
     extension.baseline_due_on, extension.current_due_on, extension.proposed_due_on, extension.reason, extension.status,
-    person(extension.decision_by), extension.decided_at, extension.decision_reason
+    person(extension.decision_by), reportTime(extension.decided_at), extension.decision_reason
   ]));
   const history = [...list(project.history)].sort((first, second) => first.seq - second.seq).map(event => {
     const data = event.detail ?? {};
@@ -355,9 +400,10 @@ function renderReport(project, origin) {
       ['ขั้นตอน', stageName(data.stage_id)], ['ขั้นตอนถัดไป', stageName(data.next_stage_id)],
       ['ผู้รับมอบหมาย', person(data.assignee_id)], ['ผู้ตรวจเดิม', person(data.old_reviewer_id)],
       ['ผู้ตรวจแทน', person(data.substitute_id)], ['กำหนดส่ง', data.due_on], ['วันที่เสนอ', data.proposed_due_on],
-      ['คำขอ', data.extension_id], ['รอบตรวจ', data.round_id], ['ฉบับส่งงาน', data.revision_id]
+      ['คำขอ', data.extension_id], ['รอบตรวจ', data.round_id], ['ฉบับส่งงาน', data.revision_id],
+      ...detailTimestamps(data)
     ].filter(([, value]) => value != null).map(([label, value]) => esc(label) + ' ' + esc(value)).join('<br>');
-    return '<tr>' + [event.seq, event.created_at, event.actor_name || event.actor_id, event.type, reason]
+    return '<tr>' + [event.seq, reportTime(event.created_at), event.actor_name || event.actor_id, event.type, reason]
       .map(value => '<td>' + esc(value) + '</td>').join('') + '<td>' + (references || '–') +
       (changes.length ? reportTable(['ขั้นตอน', 'ส่งงานเดิม', 'ส่งงานใหม่', 'ตรวจเดิม', 'ตรวจใหม่'], changes.map(reportRow)) : '') +
       '</td><td>' + evidence(data.artifact_ids) + '</td></tr>';
@@ -378,11 +424,12 @@ function renderReport(project, origin) {
     'td,th{padding:.35rem .45rem;text-align:left;vertical-align:top;border:1px solid #c4cad1;overflow-wrap:anywhere;white-space:pre-wrap}' +
     'th{background:#eef2f5}a{color:#174e83}@page{size:A4 landscape;margin:11mm}' +
     '@media print{body{margin:0;font-size:9pt}thead{display:table-header-group}' +
-    'tr{break-inside:avoid}h2{break-after:avoid}}</style></head><body><main><h1>' + esc(title) + '</h1><dl>' +
+    'tr{break-inside:avoid}.revision-body{break-inside:auto}h2{break-after:avoid}}</style></head><body><main><h1>' + esc(title) + '</h1><dl>' +
     [['รหัสโครงการ', id], ['สถานะ', projectStatuses[status]], ['ผู้วางแผน', person(project.planner_id)], ['เขตเวลา', config?.timezone],
       ['เวลาตัดรอบ', config?.cutoff], ['วันเริ่มตามแผนเดิม', baseline?.starts_on], ['วันส่งมอบตามแผนเดิม', baseline?.delivery_on],
       ['วันเริ่มตามแผนล่าสุด', plan?.starts_on], ['วันส่งมอบตามแผนล่าสุด', plan?.delivery_on],
-      ['วันเริ่มจริง', project.started_at], ['ส่งมอบจริง', project.delivered_at], ['ปิดโครงการ', project.closed_at],
+      ['วันเริ่มจริง', reportTime(project.started_at)], ['ส่งมอบจริง', reportTime(project.delivered_at)],
+      ['ปิดโครงการ', reportTime(project.closed_at)],
       ['รุ่นข้อมูล', project.version], ['รุ่นกำหนดการ', project.schedule_version]]
       .map(([label, value]) => '<dt>' + esc(label) + '</dt><dd>' + esc(value) + '</dd>').join('') +
     '</dl><h2>แผนเดิม แผนล่าสุด และเวลาจริง</h2>' + reportTable(
@@ -438,7 +485,20 @@ export async function workflowApi(request, env, url, token) {
   const method = request.method;
   try {
     const db = broker(env, token);
-    if (path === '' && method === 'GET') return json(await db.rpc('list'));
+    if (path === '' && method === 'GET') {
+      const after = url.searchParams.get('after');
+      const limit = url.searchParams.get('limit');
+      const after_project = asUuid(after);
+      const page_size = Number(limit);
+      if ((after !== null && !after_project) ||
+          (limit !== null && (!/^[1-9]\d?$/.test(limit) || page_size > 50))) {
+        fail(400, 'workflow_invalid');
+      }
+      return json(await db.rpc('list', {
+        ...(after_project ? { after_project } : {}),
+        ...(limit !== null ? { page_size } : {})
+      }));
+    }
     if (path === '/context' && method === 'GET') return json(await db.rpc('context'));
     if (path === '/preview' && method === 'POST') {
       const { config } = await inputJson(request);
