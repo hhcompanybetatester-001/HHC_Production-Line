@@ -64,12 +64,21 @@ window.uatRequest = async function uatRequest(path, method = 'GET', data, option
     window.dispatchEvent(new Event('uat:sign-in-required'));
   }
   const retryAfter = response.headers.get('retry-after');
+  const workflow = typeof path === 'string' && (path === '/workflows' || path.startsWith('/workflows/'));
+  const workflowMessage = workflow && typeof value.message === 'string' && value.message.length <= 300
+    ? value.message : '';
   const message = value.error === 'try_again_later' && /^[1-9]\d{0,3}$/.test(retryAfter)
     ? `คำขอถี่เกินไป กรุณาลองใหม่ใน ${retryAfter} วินาที`
-    : uatErrors[value.error] || 'ดำเนินการไม่สำเร็จ กรุณาลองใหม่';
+    : workflowMessage || uatErrors[value.error] || 'ดำเนินการไม่สำเร็จ กรุณาลองใหม่';
   const error = new Error(message);
   error.code = value.error;
   error.status = response.status;
+  if (workflow && Array.isArray(value.details)) {
+    error.details = value.details.slice(0, 100).filter(item => item &&
+      typeof item.field === 'string' && item.field.length <= 100 &&
+      typeof item.message === 'string' && item.message.length <= 300
+    ).map(({ field, message }) => ({ field, message }));
+  }
   throw error;
 };
 

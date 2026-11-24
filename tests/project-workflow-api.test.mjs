@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import worker from '../worker.mjs';
+
+const origin='https://uat.example.test';
+const project='10000000-0000-4000-8000-000000000001';
+const stage='10000000-0000-4000-8000-000000000002';
+const artifact='10000000-0000-4000-8000-000000000003';
+const key='10000000-0000-4000-8000-000000000004';
+const env={APP_ENV:'UAT',APP_MODULES:'planner',SUPABASE_URL:'https://db.example.test',SUPABASE_PUBLISHABLE_KEY:'publishable-test',SETUP_WORKER_KEY:'a'.repeat(64)};
+const baseHeaders={origin,cookie:'__Host-hamhang_session=synthetic.jwt.token'};
+const request=(path,method='GET',body,overrides={},headers=baseHeaders)=>worker.fetch(new Request(origin+path,{method,headers,body:body===undefined?undefined:typeof body==='string'||body instanceof Uint8Array?body:JSON.stringify(body)}),{...env,...overrides});
+function mock(t,handlers){
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async(input,options={})=>{
+  const url=new URL(input),name=url.pathname.split('/').at(-1),isRpc=url.pathname.startsWith('/rest/v1/rpc/');
+  const body=isRpc?JSON.parse(options.body):options.body;
+  calls.push({path:url.pathname,name,body,options});
+  assert.equal(options.headers.authorization,'Bearer synthetic.jwt.token');
+  const handler=handlers[isRpc?name:url.pathname];
+  assert.notEqual(handler,undefined,'unexpected upstream '+url.pathname);
+  const value=typeof handler==='function'?await handler(body,options,calls):handler;
+  if (!(value instanceof Response)) return Response.json(value);
+  if (typeof handler === 'function') return value;
+  // The Worker can cancel Storage bodies. An unconsumed Response.clone() branch prevents cancellation.
+  return new Response(value.body ? await value.clone().arrayBuffer() : null, {
+   status: value.status, headers: value.headers
+  });
+ });return calls;
+}
+const command={version:2,action:'start',payload:{},request_id:key};
+const bytes=new TextEncoder().encode('Synthetic immutable approved evidence v2');
+const digest=async value=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',value))].map(x=>x.toString(16).padStart(2,'0')).join('');
+const meta=async overrides=>({id:artifact,project_id:project,stage_id:stage,path:project+'/'+artifact,filename:'Plot v2.pdf',mime_type:'application/pdf',byte_size:bytes.length,sha256_hex:await digest(bytes),owner_id:project,can_upload:true,uploaded:false,...overrides});
+
+test('workflow routes authenticate, use actor RPCs and remain closed outside UAT',async t=>{
+ const calls=mock(t,{uat_workflow_context:{can_create:true},uat_workflow_list:{projects:[],tasks:[],notifications:[]},uat_workflow_detail:{id:project},uat_workflow_preview:{valid:false,errors:[]},uat_workflow_settings_save:{version:2},uat_workflow_command:{id:project,version:3}});
+ assert.equal((await request('/api/workflows/context')).status,200);
+ assert.equal((await request('/api/workflows')).status,200);
+ assert.equal((await request('/api/workflows/'+project)).status,200);
+ assert.equal((await request('/api/workflows/preview','POST',{config:{title:'Draft'}})).status,200);
+ assert.equal((await request('/api/workflows/settings','PUT',{version:1,config:{cutoff:'23:59'},request_id:key})).status,200);
+ assert.equal((await request('/api/workflows/'+project+'/commands','POST',command)).status,200);
+ assert.deepEqual(calls.map(c=>[c.name,c.body]),[
+  ['uat_workflow_context',{}],['uat_workflow_list',{}],['uat_workflow_detail',{target_project:project}],
+  ['uat_workflow_preview',{configuration:{title:'Draft'}}],
+  ['uat_workflow_settings_save',{expected_version:1,configuration:{cutoff:'23:59'},request_id:key}],
+  ['uat_workflow_command',{target_project:project,expected_version:2,action:'start',payload:{},request_id:key}],
+ ]);
+ const count=calls.length;
+ assert.equal((await request('/api/workflows/context','GET',undefined,{},{})).status,401);
+ assert.equal((await request('/api/workflows/'+project+'/commands','POST',command,{}, {...baseHeaders,origin:'https://other.test'})).status,403);
+ for(const path of ['/api/workflows','/api/workflows/context','/workflows.html','/workflows.js','/workflows.css','/workflow-inbox.js'])assert.equal((await request(path,'GET',undefined,{APP_ENV:'PROD'},{})).status,404,path);
+ assert.equal(calls.length,count);
+});
+
+test('workflow requests reject malformed identities, versions and idempotency keys before database writes',async t=>{
+ const calls=mock(t,{});
+ for(const path of ['/api/workflows/not-a-uuid','/api/workflows/'+project+'/other'])assert.equal((await request(path)).status,404);
+ for(const bad of [{...command,version:-1},{...command,version:1.5},{...command,request_id:'title'},{...command,action:'arbitrary_sql'},{...command,payload:[]},{...command,version:Number.MAX_SAFE_INTEGER+1}])assert.equal((await request('/api/workflows/'+project+'/commands','POST',bad)).status,400);
+ assert.equal((await request('/api/workflows/preview','POST','{broken')).status,400);
+ assert.equal((await request('/api/workflows/preview','POST',{config:'not-object'})).status,400);
+ assert.equal((await request('/api/workflows/preview','POST','x'.repeat(600000))).status,413);
+ assert.equal(calls.length,0);
+});
+
+test('workflow SQL errors expose actionable field errors and safe conflict/reload failures',async t=>{
+ const conflict=new Response(JSON.stringify({code:'PT409',message:'workflow_stale'}),{status:409});
+ const replies={uat_workflow_command:conflict};mock(t,replies);
+ let r=await request('/api/workflows/'+project+'/commands','POST',command);assert.equal(r.status,409);assert.equal((await r.json()).error,'workflow_stale');
+ replies.uat_workflow_command=new Response(JSON.stringify({code:'22023',message:'workflow_invalid_plan',details:JSON.stringify([{field:'stages.0.review_due',message:'Review buffer is too short'}])}),{status:400});
+ r=await request('/api/workflows/'+project+'/commands','POST',command);assert.equal(r.status,400);assert.deepEqual((await r.json()).details,[{field:'stages.0.review_due',message:'Review buffer is too short'}]);
+ replies.uat_workflow_command=new Response(JSON.stringify({code:'42501',message:'workflow_forbidden'}),{status:403});assert.equal((await request('/api/workflows/'+project+'/commands','POST',command)).status,403);
+ replies.uat_workflow_command=new Response('private database internals',{status:503});r=await request('/api/workflows/'+project+'/commands','POST',command);assert.equal(r.status,502);assert.doesNotMatch(await r.text(),/private database internals/);
+});
+
+test('closeout report uses authorized persisted history, escapes input and re-export has no mutation',async t=>{
+ const detail={id:project,title:'Synthetic <script>alert(1)</script>',status:'closed',planner_id:key,version:12,schedule_version:2,config:{timezone:'Asia/Bangkok',cutoff:'23:59',stages:[]},baseline:{starts_on:'2026-11-01',delivery_on:'2026-11-11',stages:[]},plan:{starts_on:'2026-11-01',delivery_on:'2026-11-11',stages:[]},runtime:{stages:[],extensions:[]},history:[{id:key,seq:1,type:'extension_rejected',actor_name:'Synthetic planner',created_at:'2026-11-01T01:00:00Z',detail:{reason:'<img src=x onerror=alert(1)>'}},{id:stage,seq:2,type:'closed',actor_name:'Reviewer',created_at:'2026-11-11T01:00:00Z',detail:{}}],metrics:{extension_pending:0,extension_approved:1,extension_rejected:1,approved_date_changes:2,rework_rounds:1,reviewer_replacements:1,stages:[]},delivered_at:'2026-11-10T01:00:00Z',closed_at:'2026-11-11T01:00:00Z'};
+ const replies={uat_workflow_detail:detail},calls=mock(t,replies);
+ const first=await request('/api/workflows/'+project+'/report'),second=await request('/api/workflows/'+project+'/report');
+ assert.equal(first.status,200);assert.match(first.headers.get('content-type'),/text\/html/);assert.match(first.headers.get('content-disposition'),/attachment/);assert.equal(first.headers.get('cache-control'),'no-store');
+ const a=await first.text();assert.equal(a,await second.text());assert.match(a,/Asia\/Bangkok/);assert.match(a,/&lt;script&gt;/);assert.doesNotMatch(a,/<script>|<img src=x/);assert(a.indexOf('extension_rejected')<a.indexOf('closed</'));
+ assert.equal(calls.length,2);assert(calls.every(c=>c.name==='uat_workflow_detail'));
+ replies.uat_workflow_detail=new Response(JSON.stringify({code:'42501',message:'workflow_forbidden'}),{status:403});assert.equal((await request('/api/workflows/'+project+'/report')).status,403);
+});
+
+test('private evidence reserves then uploads without overwrite and attests actual readback bytes with Worker secret only',async t=>{
+ const metadata=await meta(),storage='/storage/v1/object/uat-workflow-artifacts/'+metadata.path,storageRead='/storage/v1/object/authenticated/uat-workflow-artifacts/'+metadata.path;
+ const calls=mock(t,{uat_workflow_artifact_reserve:metadata,uat_workflow_artifact_read:metadata,uat_workflow_artifact_complete:{...metadata,uploaded:true},[storage]:new Response('{}',{status:200}),[storageRead]:new Response(bytes,{headers:{'content-type':'application/pdf'}})});
+ assert.equal((await request('/api/workflows/artifacts','POST',{project_id:project,stage_id:stage,id:artifact,filename:metadata.filename,mime_type:metadata.mime_type,byte_size:metadata.byte_size,sha256_hex:metadata.sha256_hex})).status,200);
+ const r=await request('/api/workflows/artifacts/'+artifact,'PUT',bytes,{}, {...baseHeaders,'content-type':'application/pdf'});assert.equal(r.status,200);
+ const write=calls.find(c=>c.path===storage);assert.equal(write.options.method,'POST');assert.equal(write.options.headers['x-upsert'],'false');
+ const complete=calls.find(c=>c.name==='uat_workflow_artifact_complete');assert.deepEqual(complete.body,{target_artifact:artifact,verified_sha256_hex:metadata.sha256_hex,verified_byte_size:bytes.length});assert.equal(complete.options.headers['x-workflow-storage-key'],env.SETUP_WORKER_KEY);
+ assert(calls.filter(c=>c.name!=='uat_workflow_artifact_complete').every(c=>c.options.headers['x-workflow-storage-key']===undefined));
+});
+
+test('evidence retry verifies retained bytes and mismatch, sealed stage or unsafe metadata cannot be acknowledged',async t=>{
+ const metadata=await meta(),storage='/storage/v1/object/uat-workflow-artifacts/'+metadata.path,storageRead='/storage/v1/object/authenticated/uat-workflow-artifacts/'+metadata.path;
+ const replies={uat_workflow_artifact_read:metadata,uat_workflow_artifact_complete:{...metadata,uploaded:true},[storage]:new Response(JSON.stringify({statusCode:'409'}),{status:409}),[storageRead]:new Response(bytes)},calls=mock(t,replies);
+ const put=()=>request('/api/workflows/artifacts/'+artifact,'PUT',bytes,{}, {...baseHeaders,'content-type':'application/pdf'});
+ assert.equal((await put()).status,200,'lost acknowledgement can retry exact retained bytes');
+ const completed=calls.filter(c=>c.name==='uat_workflow_artifact_complete').length;
+ replies[storageRead]=new Response('other bytes');assert.equal((await put()).status,409);assert.equal(calls.filter(c=>c.name==='uat_workflow_artifact_complete').length,completed);
+ replies.uat_workflow_artifact_read={...metadata,can_upload:false};assert.equal((await put()).status,403);
+ replies.uat_workflow_artifact_read={...metadata,path:'../../other-private-bucket'};assert.equal((await put()).status,502);
+});
+
+test('evidence downloads require scoped metadata and exact private revision bytes, no public sharing',async t=>{
+ const metadata=await meta({uploaded:true,can_upload:false}),path='/storage/v1/object/authenticated/uat-workflow-artifacts/'+metadata.path;
+ const replies={uat_workflow_artifact_read:metadata,[path]:new Response(bytes)},calls=mock(t,replies);
+ let r=await request('/api/workflows/artifacts/'+artifact);assert.equal(r.status,200);assert.deepEqual(new Uint8Array(await r.arrayBuffer()),bytes);assert.match(r.headers.get('content-disposition'),/attachment/);assert.equal(r.headers.get('x-content-type-options'),'nosniff');assert.equal(r.headers.get('cache-control'),'no-store');
+ const before=calls.length;replies.uat_workflow_artifact_read=new Response(JSON.stringify({code:'42501',message:'workflow_forbidden'}),{status:403});assert.equal((await request('/api/workflows/artifacts/'+artifact)).status,403);assert.equal(calls.length,before+1);
+ replies.uat_workflow_artifact_read=metadata;replies[path]=new Response('tampered bytes');r=await request('/api/workflows/artifacts/'+artifact);assert.equal(r.status,409);assert.doesNotMatch(await r.text(),/tampered bytes/);
+});
+
+test('upload requests reject oversized, wrong type, wrong digest and missing broker credential before completion',async t=>{
+ const metadata=await meta();const calls=mock(t,{uat_workflow_artifact_read:metadata});
+ assert.equal((await request('/api/workflows/artifacts/'+artifact,'PUT',bytes,{}, {...baseHeaders,'content-type':'text/html'})).status,400);
+ assert.equal((await request('/api/workflows/artifacts/'+artifact,'PUT',bytes,{}, {...baseHeaders,'content-type':'application/pdf','content-length':String(21*1024*1024)})).status,413);
+ assert.equal((await request('/api/workflows/artifacts/'+artifact,'PUT',new TextEncoder().encode('different'),{}, {...baseHeaders,'content-type':'application/pdf'})).status,400);
+ assert.equal((await request('/api/workflows/artifacts/'+artifact,'PUT',bytes,{SETUP_WORKER_KEY:''},{...baseHeaders,'content-type':'application/pdf'})).status,503);
+ assert(calls.every(c=>c.name==='uat_workflow_artifact_read'));
+});
+
+test('a mutation acknowledgement must identify the project and advance its version', async t => {
+ const replies = { uat_workflow_command: null, uat_workflow_settings_save: null };
+ mock(t, replies);
+ for (const acknowledgement of [null, {}, { id: stage, version: 3 }, { id: project, version: 2 },
+  { id: project, version: '3' }, { id: project, version: Number.MAX_SAFE_INTEGER + 1 }]) {
+  replies.uat_workflow_command = acknowledgement;
+  const response = await request('/api/workflows/' + project + '/commands', 'POST', command);
+  assert.equal(response.status, 502);
+  assert.equal((await response.json()).error, 'workflow_invalid_response');
+ }
+ for (const acknowledgement of [null, {}, { version: 1 }, { version: '2' }]) {
+  replies.uat_workflow_settings_save = acknowledgement;
+  assert.equal((await request('/api/workflows/settings', 'PUT', { version: 1, config: {}, request_id: key })).status, 502);
+ }
+});
+
+test('legacy duplicate uploads need exact readback and authoritative completion acknowledgement', async t => {
+ const metadata = await meta();
+ const storage = '/storage/v1/object/uat-workflow-artifacts/' + metadata.path;
+ const storageRead = '/storage/v1/object/authenticated/uat-workflow-artifacts/' + metadata.path;
+ const replies = {
+  uat_workflow_artifact_read: metadata,
+  uat_workflow_artifact_complete: { ...metadata, uploaded: true },
+  [storage]: Response.json({ statusCode: '409', error: 'Duplicate', message: 'The resource already exists' }, { status: 400 }),
+  [storageRead]: new Response(bytes)
+ };
+ const calls = mock(t, replies);
+ const put = () => request('/api/workflows/artifacts/' + artifact, 'PUT', bytes, {}, { ...baseHeaders, 'content-type': 'application/pdf' });
+ assert.equal((await put()).status, 200);
+ replies.uat_workflow_artifact_complete = { ...metadata, uploaded: false };
+ assert.equal((await put()).status, 502);
+ const before = calls.length;
+ replies[storage] = Response.json({ message: 'Unexpected Storage failure' }, { status: 400 });
+ assert.equal((await put()).status, 502);
+ assert.deepEqual(calls.slice(before).map(c => c.path), ['/rest/v1/rpc/uat_workflow_artifact_read', storage]);
+});
+
+test('report preserves exact revision links and sorts persisted events with equal timestamps', async t => {
+ const opened = '2026-11-10T01:00:00Z';
+ const later = '2026-11-11T01:00:00Z';
+ const previous = '2026-11-08';
+ const current = '2026-11-09';
+ const detail = {
+  id: project, title: 'Synthetic dates', status: 'closed', config: { timezone: 'Asia/Bangkok' },
+  plan: { stages: [{ id: stage, title: 'Plot', work_due: current }] },
+  baseline: { stages: [{ id: stage, work_due: previous }] },
+  delivered_at: opened, closed_at: later,
+  runtime: { stages: [{
+   id: stage, approved_revision_id: key, submissions: [{
+    id: key, revision: 1, baseline_due_on: previous, due_on: current, submitted_at: opened,
+    artifact_ids: [artifact, '<script>'], link: 'https://external.example/latest'
+   }]
+  }] },
+  history: [
+   { seq: 20, type: 'extension_approved', created_at: opened, detail: { old_delivery_on: previous, new_delivery_on: current } },
+   { seq: 19, type: 'blocker', actor_name: 'Synthetic owner', created_at: opened, detail: { reason: 'Documented & visible' } }
+  ],
+  metrics: { extension_approved: 1, extension_rejected: 2, approved_date_changes: 3 }
+ };
+ mock(t, { uat_workflow_detail: detail });
+ const result = await request('/api/workflows/' + project + '/report');
+ const html = await result.text();
+ assert.equal(result.status, 200);
+ assert.match(html, /ส่งมอบจริง<\/dt><dd>2026-11-10T01:00:00Z<\/dd>/);
+ assert.match(html, /ปิดโครงการ<\/dt><dd>2026-11-11T01:00:00Z<\/dd>/);
+ assert.match(html, /วันส่งมอบ<\/td><td>2026-11-08<\/td><td>2026-11-09<\/td>/);
+ assert.match(html, /Documented &amp; visible/);
+ assert(html.indexOf('<td>blocker</td>') < html.indexOf('<td>extension_approved</td>'));
+ assert(html.includes('href="' + origin + '/workflows.html?project=' + project + '&amp;artifact=' + artifact + '"'));
+ assert.doesNotMatch(html, /href="https:\/\/external.example|<script>/);
+});
+
+test('a stalled database acknowledgement hits a deadline and returns a retryable failure', async t => {
+ const deadlines = [];
+ const timeout = AbortSignal.timeout.bind(AbortSignal);
+ t.mock.method(AbortSignal, 'timeout', milliseconds => {
+  deadlines.push(milliseconds);
+  return timeout(5);
+ });
+ mock(t, {
+  uat_workflow_command: async (_body, options) => {
+   assert.ok(options.signal instanceof AbortSignal);
+   return new Promise((resolve, reject) => {
+    if (options.signal.aborted) reject(options.signal.reason);
+    else {
+     const keepAlive = setTimeout(() => reject(new Error('Test deadline did not abort')), 1000);
+     options.signal.addEventListener('abort', () => {
+      clearTimeout(keepAlive);
+      reject(options.signal.reason);
+     }, { once: true });
+    }
+   });
+  }
+ });
+ const response = await request('/api/workflows/' + project + '/commands', 'POST', command);
+ assert.equal(response.status, 502);
+ assert.equal((await response.json()).error, 'workflow_unavailable');
+ assert.deepEqual(deadlines, [20000]);
+});
+
+test('oversized database responses fail safely even without a supplied length', async t => {
+ mock(t, {
+  uat_workflow_detail: () => Response.json({ id: project, data: 'x'.repeat(8 * 1024 * 1024) })
+ });
+ const response = await request('/api/workflows/' + project);
+ assert.equal(response.status, 502);
+ assert.equal((await response.json()).error, 'workflow_invalid_response');
+});
