@@ -24,6 +24,7 @@ const assetTypes = {
   'workflows.css': 'text/css; charset=utf-8',
   'workflows-templates.html': 'text/html; charset=utf-8',
   'workflows-templates.js': 'application/javascript; charset=utf-8',
+  'workflow-task-inline.js': 'application/javascript; charset=utf-8',
   'workflow-inbox.js': 'application/javascript; charset=utf-8',
   'review.html': 'text/html; charset=utf-8',
   'review.js': 'application/javascript; charset=utf-8',

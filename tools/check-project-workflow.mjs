@@ -73,9 +73,9 @@ const check=async(name,fn)=>{const values=await fn();report.checks.push({name,pa
 const projectPage=async(ctx,p)=>{const page=await ctx.newPage();page.on('pageerror',e=>report.errors.push(e.message));await page.clock.install({time:new Date(startClock)});await page.goto(origin+'/workflows.html?project='+p.id);await page.locator('#wf-heading').waitFor();await page.locator('#wf-content:not([aria-busy="true"])').waitFor();return page;};
 const dialogSave=async page=>{await page.locator('#wf-dialog-save').click();await page.locator('#wf-dialog').waitFor({state:'hidden'});};
 try{
- browser=await chromium.launch({headless:true});
+ browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL || undefined});
  const planner=await ctxFor('planner'),author=await ctxFor('author'),reviewA=await ctxFor('reviewA'),reviewB=await ctxFor('reviewB'),backup=await ctxFor('backup'),successor=await ctxFor('successor'),outsider=await ctxFor('outsider'),admin=await ctxFor('admin');
- let p;const config=configuration();config.title='QA local workflow complete';config.starts_on='2026-11-24';config.delivery_on='2026-12-04';config.stages[0].submission_kind='link';
+ let p;const config=configuration();config.title='QA local workflow complete';config.starts_on='2026-11-24';config.delivery_on='2026-12-04';config.stages[0].submission_kind='text';config.stages[1].submission_kind='file';config.stages[2].assignee_id=users.editor ?? users.author;
  await check('No-code templates: Admin authors and publishes; scoped Planner binds roles, opens, saves and starts a copy',async()=>{
   const rootPage=await admin.newPage();rootPage.on('pageerror',e=>report.errors.push(e.message));
   await rootPage.goto(origin+'/planner.html?tab=w');
@@ -132,6 +132,34 @@ try{
   await call(author,'/api/workflows/templates','GET',undefined,403);
   return {templateRelease:1,firstWorkCount:1,viewport:390};
  });
+ await check('No-code dependency wiring and parallel My Tasks open the right approved Plot',async()=>{
+  const cfg=configuration();cfg.title='Synthetic graphic and filming';cfg.starts_on='2026-11-24';cfg.delivery_on='2026-12-18';
+  const [plot,shoot,edit]=cfg.stages;
+  const graphic={...shoot,title:'Graphic',assignee_id:users.backup,id:randomUUID(),reviewers:[{...shoot.reviewers[0],id:randomUUID()}]};
+  cfg.stages=[plot,shoot,graphic,edit];cfg.stages[1].title='Shoot';cfg.stages[3].title='Editor';cfg.stages[3].assignee_id=users.author;
+  const id=randomUUID();
+  let p2=await call(planner,'/api/workflows/'+id+'/commands','POST',{version:0,action:'create',payload:{config:cfg},request_id:randomUUID()});
+  const draftPage=await projectPage(planner,p2);
+  await draftPage.locator('#wf-graph-mode').check();
+  const change=(dest,dep)=>draftPage.locator('input[data-graph-stage="'+dest.id+'"][data-graph-prior="'+dep.id+'"]');
+  await change(graphic,shoot).uncheck();await change(graphic,plot).check();
+  await change(edit,graphic).uncheck();await change(edit,shoot).check();
+  const stored=draftPage.waitForResponse(r=>r.url().endsWith('/commands')&&r.request().method()==='POST');
+  await draftPage.locator('#wf-draft button[type="submit"]').click();assert.equal((await stored).status(),200);
+  p2=await detail(planner,p2);assert.deepEqual(p2.config.stages[2].depends_on,[plot.id]);
+  p2=await command(planner,p2,'start');
+  p2=await command(author,p2,'submit',{stage_id:plot.id,body:'QA reviewed Plot for two teams',artifact_ids:[]});
+  p2=await command(reviewA,p2,'decide',vote(p2,0));p2=await command(reviewB,p2,'decide',vote(p2,1));
+  for (const [context,stage] of [[successor,shoot],[backup,graphic]]) {
+    const home=await context.newPage();await home.goto(origin+'/');
+    await home.locator('button[data-inline-project="'+id+'"][data-inline-stage="'+stage.id+'"]').click();
+    const panel=home.locator('section[aria-label="ทำงานจาก My Tasks"]');
+    await panel.getByText('QA reviewed Plot for two teams',{exact:true}).waitFor();
+    await home.screenshot({path:resolve(evidence,'single-line-parallel-'+stage.title+'.png'),fullPage:true});
+  }
+  assert.equal(p2.history.filter(x=>x.type==='handoff').length,2);
+  return {assignedParallel:2};
+ });
  await check('Real scoped RPCs, unchanged legacy data and Admin-only scheduling defaults',async()=>{
   snapshots.legacy=(await fixture.db.query('select version,state from public.uat_planner')).rows;
   const context=await call(planner,'/api/workflows/context');assert.equal(context.can_create,true);assert.equal(context.can_settings,false);assert.equal(context.defaults.cutoff,'23:59');
@@ -158,10 +186,21 @@ try{
  let v1,v2;
  await check('Contributor uploads verified immutable evidence and submits from My Task',async()=>{
   const home=await author.newPage();await home.goto(origin+'/');await home.locator('#workflow-inbox-items a[href*="'+p.id+'"]').first().waitFor();
-  const page=await projectPage(author,p);snapshots.authorPage=page;
-  await page.locator('[data-wf="open-submit"]').click();await page.locator('#wf-dialog-form [name="body"]').fill('Plot revision one');await page.locator('#wf-dialog-form [name="link"]').fill('https://example.test/source-v1');
-  await page.locator('#wf-dialog-form input[type="file"]').setInputFiles({name:'plot-v1.txt',mimeType:'text/plain',buffer:Buffer.from(fileV1)});await dialogSave(page);
-  p=await detail(planner,p);assert.equal(active(p).status,'review');v1=active(p).submissions.at(-1);assert.equal(v1.artifact_ids.length,1);
+  await home.locator('button[data-inline-project="'+p.id+'"]').first().click();
+    const inline=home.locator('section[aria-label="ทำงานจาก My Tasks"]');
+    await inline.locator('textarea').fill('Plot revision one');
+    await inline.getByRole('button',{name:'บันทึกร่าง Plot'}).click();
+    await inline.getByText(/บันทึกร่างแล้ว/).waitFor();
+    await home.reload();
+    await home.locator('button[data-inline-project="'+p.id+'"]').first().click();
+    assert.equal(await inline.locator('textarea').inputValue(),'Plot revision one');
+    assert.equal(await inline.locator('input[type=url]').inputValue(),'');
+    await inline.locator('input[type=file]').setInputFiles({name:'plot-v1.txt',mimeType:'text/plain',buffer:Buffer.from(fileV1)});
+    await inline.locator('button[type=submit]').click();
+    await inline.getByText('ส่งงานแล้ว',{exact:true}).waitFor();
+    assert.equal(new URL(home.url()).pathname,'/');
+    await home.screenshot({path:resolve(evidence,'single-line-plot-submit.png'),fullPage:true});
+    p=await detail(planner,p);assert.equal(active(p).status,'review');v1=active(p).submissions.at(-1);assert.equal(v1.artifact_ids.length,1);
   assert.equal((await call(successor,'/api/workflows')).tasks.filter(t=>t.project_id===p.id).length,0);
  });
  await check('Joint review waits, pending reviewer replacement revokes stale action, rejection returns one same task',async()=>{
@@ -201,10 +240,51 @@ try{
   await page.screenshot({path:resolve(evidence,'local-contributor-mobile.png'),fullPage:true});
  });
  await check('Current approved dates reach successor and final accepted revision closes exactly once',async()=>{
-  p=await command(successor,p,'submit',{stage_id:active(p).id,body:'Footage retained evidence',artifact_ids:[]});p=await command(reviewA,p,'decide',vote(p,0));
-  assert.equal(p.runtime.current_index,2);assert.equal((await call(successor,'/api/workflows')).tasks.find(t=>t.project_id===p.id).due_on,'2026-12-04');
-  p=await command(successor,p,'submit',{stage_id:active(p).id,body:'Final edit v1',artifact_ids:[]});p=await command(reviewA,p,'decide',vote(p,0,'return','Fix final caption'));
-  p=await command(successor,p,'submit',{stage_id:active(p).id,body:'Final edit v2 corrected',artifact_ids:[]});const submitted=active(p).submissions.at(-1).submitted_at;mock.timers.tick(3600000);
+  const editorUser = users.editor ? await ctxFor('editor') : author;
+  const home=await successor.newPage();home.on('pageerror',e=>report.errors.push(e.message));
+  await home.goto(origin+'/'); await home.locator('button[data-inline-project="'+p.id+'"]').first().click();
+  const inline=home.locator('section[aria-label="ทำงานจาก My Tasks"]');
+  await inline.getByText('Plot revision two',{exact:true}).waitFor();
+  const clip1=process.env.SL_QA_CLIP_A?await readFile(process.env.SL_QA_CLIP_A):Buffer.alloc(192*1024,11);
+  const clip2=process.env.SL_QA_CLIP_B?await readFile(process.env.SL_QA_CLIP_B):Buffer.alloc(8*1024*1024,29);
+  let puts=0;
+  await home.route('**/api/workflows/artifacts/*',async route=>{
+    if(route.request().method()==='PUT' && ++puts===2){await route.abort('connectionreset');return;}
+    await route.continue();
+  });
+  await inline.locator('input[type=file]').setInputFiles([{name:'clip-a.mp4',mimeType:'video/mp4',buffer:clip1},
+    {name:'clip-b.mp4',mimeType:'video/mp4',buffer:clip2}]);
+  await inline.locator('button[type=submit]').click();
+  await inline.getByText('clip-b.mp4 · อัปโหลดไม่สำเร็จ',{exact:true}).waitFor();
+  await inline.getByText('clip-a.mp4 · ไฟล์พร้อมส่ง',{exact:true}).waitFor();
+  assert.equal((await call(editorUser,'/api/workflows')).tasks.filter(t=>t.project_id===p.id).length,0);
+  assert.equal(active(await detail(planner,p)).status,'assigned');
+  await home.screenshot({path:resolve(evidence,'single-line-footage-retry.png'),fullPage:true});
+  await inline.locator('button[type=submit]').click();
+  await inline.getByText('ส่งงานแล้ว',{exact:true}).waitFor();
+  assert.equal(puts,3);p=await detail(planner,p);assert.equal(active(p).status,'review');
+  assert.equal((await call(editorUser,'/api/workflows')).tasks.filter(t=>t.project_id===p.id).length,0);
+  const review=await reviewA.newPage();await review.goto(origin+'/');
+  await review.locator('button[data-inline-project="'+p.id+'"]').first().click();
+  const reviewInline=review.locator('section[aria-label="ทำงานจาก My Tasks"]');
+  await reviewInline.getByRole('button',{name:'อนุมัติฉบับนี้'}).click();
+  await reviewInline.getByText('บันทึกผลตรวจแล้ว',{exact:true}).waitFor();
+  p=await detail(planner,p);assert.equal(active(p).status,'assigned');
+  const editorPage=await editorUser.newPage();await editorPage.goto(origin+'/');
+  await editorPage.locator('button[data-inline-project="'+p.id+'"]').first().click();
+  const editorInline=editorPage.locator('section[aria-label="ทำงานจาก My Tasks"]');
+  await editorInline.getByText('Plot revision two',{exact:true}).waitFor();
+  const ids=p.runtime.stages[1].submissions.at(-1).artifact_ids;
+  for(const [id,blob] of [[ids[0],clip1],[ids[1],clip2]]){
+    await editorInline.locator('a[href="/api/workflows/artifacts/'+id+'"]').waitFor();
+    const res=await editorUser.request.get(origin+'/api/workflows/artifacts/'+id);assert.equal(res.status(),200);assert.deepEqual(await res.body(),blob);
+    await call(outsider,'/api/workflows/artifacts/'+id,'GET',undefined,403);
+  }
+  await editorPage.screenshot({path:resolve(evidence,'single-line-editor-inputs.png'),fullPage:true});
+  report.singleLineFootage={sizes_bytes:[clip1.length,clip2.length],sha256:[clip1,clip2].map(x=>createHash('sha256').update(x).digest('hex')),video_fixtures:!!(process.env.SL_QA_CLIP_A&&process.env.SL_QA_CLIP_B),upload_attempts:puts,scope:'Synthetic local UAT only',replacement_retry:true};
+  assert.equal(p.runtime.current_index,2);assert.equal((await call(editorUser,'/api/workflows')).tasks.find(t=>t.project_id===p.id).due_on,'2026-12-04');
+  p=await command(editorUser,p,'submit',{stage_id:active(p).id,body:'Final edit v1',artifact_ids:[]});p=await command(reviewA,p,'decide',vote(p,0,'return','Fix final caption'));
+  p=await command(editorUser,p,'submit',{stage_id:active(p).id,body:'Final edit v2 corrected',artifact_ids:[]});const submitted=active(p).submissions.at(-1).submitted_at;mock.timers.tick(3600000);
   const previous=p,key=randomUUID();p=await command(reviewA,p,'decide',vote(p,0),key);
   assert.equal(p.status,'closed');assert.equal(p.delivered_at,submitted);assert.notEqual(p.closed_at,p.delivered_at);assert.equal((await call(successor,'/api/workflows')).tasks.filter(t=>t.project_id===p.id).length,0);
   const history=p.history.length;await command(reviewA,previous,'decide',vote(previous,0),key);p=await detail(planner,p);assert.equal(p.history.length,history);

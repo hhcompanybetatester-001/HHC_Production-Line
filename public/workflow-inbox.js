@@ -20,11 +20,62 @@
   let refreshLoop;
   let session = 0;
   let movePage;
+  let editor;
+  let generation = 0;
+  let openButton;
+  const closeEditor = () => {
+    ++generation;
+    if (editor) { editor.hidden = true; editor.replaceChildren(); }
+    openButton?.focus();
+    openButton = null;
+  };
+  const unsaved=()=>[...(editor?.querySelectorAll('textarea, input[type=url]') ?? [])].some(field=>field.value!==field.defaultValue) || editor?.querySelector('input[type=file]')?.files?.length;
+  const tryOpen = async (task, profile, trigger, after) => {
+    if (!editor) {
+      editor = document.createElement('section');
+      editor.className = 'wf-panel wf-stack';
+      editor.setAttribute('aria-label', 'ทำงานจาก My Tasks');
+      items.after(editor);
+    }
+    if (editor.querySelector('form[aria-busy="true"]')) return;
+    const token = ++generation;
+    const isCurrent = () => token === generation;
+    openButton = trigger;
+    editor.hidden = false;
+    const title = document.createElement('h3');
+    title.textContent = task.title || 'ทำงานนี้';
+    title.tabIndex = -1;
+    const close = document.createElement('button');
+    close.type = 'button'; close.textContent = 'ปิดงาน';
+    close.addEventListener('click', () => {
+      if (editor.querySelector('form[aria-busy="true"]')) return;
+      if (unsaved()) {
+        if (!confirm('ปิดงานโดยไม่เก็บข้อความหรือไฟล์ที่ยังไม่ได้ส่งหรือไม่?')) return;
+      }
+      closeEditor();
+    });
+    const content = document.createElement('div');
+    content.className = 'wf-stack'; content.textContent = 'กำลังโหลดงาน…';
+    editor.replaceChildren(title, close, content);
+    title.focus();
+    try {
+      const mod = await import('/workflow-task-inline.js');
+      if (!isCurrent()) return;
+      await mod.mountTask(content, task, profile, {isCurrent, onChanged: message => {
+        if (!isCurrent()) return;
+        content.replaceChildren();
+        const done = document.createElement('p');
+        done.setAttribute('role','status'); done.textContent = message;
+        content.append(done); void after();
+      }});
+    } catch { if (isCurrent()) content.textContent = 'เปิดงานไม่สำเร็จ กรุณาลองใหม่'; }
+  };
   previous?.addEventListener('click', () => movePage?.(false));
   next?.addEventListener('click', () => movePage?.(true));
 
   window.showWorkflowInbox = async profile => {
     refreshLoop?.stop();
+    closeEditor();
     if (!profile || profile.planner_role === 'none' || profile.planner_tabs && !profile.planner_tabs.includes('w')) {
       panel.hidden = true;
       session++;
@@ -34,6 +85,7 @@
     let busy = false;
     let cursors = [''];
     let nextCursor = '';
+    let currentTasks = [];
     panel.hidden = false;
     if (pager) pager.hidden = true;
     items.innerHTML = '';
@@ -61,6 +113,7 @@
           await uatRequest(listPath(cursor), 'GET', undefined, { signal });
         if (!(destination ? visible() : available())) return false;
         cursors = target;
+        currentTasks = tasks;
         nextCursor = has_more && validId(next_cursor) && next_cursor !== cursor ? next_cursor : '';
         const titles = new Map(projects.map(item => [item.id, item.title]));
         const taskMarkup = tasks.map(task => {
@@ -75,6 +128,9 @@
             + (task.brief ? '<p class="wf-text">' + esc(task.brief) + '</p>' : '')
             + (task.brief_truncated || task.deliverable_truncated ? '<p><a href="' + esc(href)
               + '">อ่านบรีฟและรายละเอียดทั้งหมด</a></p>' : '')
+            + (['work','review'].includes(task.kind) && validId(task.project_id) && validId(task.stage_id)
+              ? '<p><button type="button" data-inline-project="' + esc(task.project_id) + '" data-inline-stage="'
+                + esc(task.stage_id) + '" data-inline-kind="' + esc(task.kind) + '">ทำงานตรงนี้</button></p>' : '')
             + (pending ? '<p class="muted">รอผู้ตรวจ ' + pending + ' คน</p>' : '') + '</li>';
         });
         const notices = notifications.map(notice => {
@@ -104,6 +160,18 @@
         busy = false;
       }
     }
+    items.onclick = event => {
+      const button = event.target.closest('button[data-inline-project]');
+      if (!button || !currentTasks.length || current !== session) return;
+      if (editor && !editor.hidden && editor.querySelector('form[aria-busy="true"]')) return;
+      if (editor && !editor.hidden && (unsaved())
+          && !confirm('เปิดงานอื่นโดยไม่เก็บข้อความหรือไฟล์ที่ยังไม่ได้ส่งหรือไม่?')) return;
+      const task = currentTasks.find(t => t.project_id === button.dataset.inlineProject
+        && t.stage_id === button.dataset.inlineStage && t.kind === button.dataset.inlineKind);
+      if (task) void tryOpen(task, profile, button, async () => {
+        try {await refresh({destination:cursors});} catch {showError();}
+      });
+    };
     movePage = async advance => {
       if (advance ? !nextCursor : cursors.length === 1) return;
       const destination = advance ? [...cursors, nextCursor] : cursors.slice(0, -1);
