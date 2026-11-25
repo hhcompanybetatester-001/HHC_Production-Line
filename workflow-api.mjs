@@ -72,7 +72,7 @@ export const isWorkflowApi = pathname => pathname === prefix || pathname.startsW
 
 export function isWorkflowAsset(pathname) {
   try { pathname = decodeURIComponent(pathname); } catch { return false; }
-  return /^\/+(?:workflows(?:-templates)?(?:[/.]|$)|workflow-inbox\.js(?:\/|$))/.test(pathname);
+  return /^\/+(?:workflows(?:-templates)?(?:[/.]|$)|workflow-(?:inbox|task-inline)\.js(?:\/|$))/.test(pathname);
 }
 
 async function boundedBody(message, limit, sizeError) {
@@ -451,7 +451,17 @@ function renderReport(project, origin) {
 async function projectApi(request, db, url, segments) {
   const [rawId, route, ...rest] = segments;
   const id = asUuid(rawId);
-  if (!id || rest.length || (route && !['commands', 'report'].includes(route))) fail(404, 'not_found');
+  if (!id || rest.length || (route && !['commands', 'report', 'stage-draft'].includes(route))) fail(404, 'not_found');
+  if (route === 'stage-draft' && ['GET','POST'].includes(request.method)) {
+    const stage = asUuid(url.searchParams.get('stage'));
+    if (!stage) fail(400, 'workflow_invalid');
+    const scope = {target_project:id,target_stage:stage};
+    if (request.method === 'GET') return json(await db.rpc('stage_draft_read',scope));
+    const input=await inputJson(request);
+    if (!version(input.version) || typeof input.body!=='string' || new TextEncoder().encode(input.body).length>48000)
+      fail(400,'workflow_invalid');
+    return json(await db.rpc('stage_draft_save',{...scope,expected_version:input.version,draft_body:input.body}));
+  }
   if (request.method === 'POST' && route === 'commands') {
     const input = await inputJson(request);
     const request_id = asUuid(input.request_id);

@@ -314,7 +314,7 @@ function peopleOptions(people, current, placeholder) {
   return choices;
 }
 
-function stageFields(stage, index, count, people) {
+function stageFields(stage, index, count, people, predecessors = null) {
   const path = 'stages.' + index + '.';
   const disabled = condition => condition ? 'disabled' : '';
   const controls = '<div class="row" data-stage="' + esc(stage.id) + '">'
@@ -349,6 +349,10 @@ function stageFields(stage, index, count, people) {
     + field('ชื่อขั้นตอน', input(path + 'title', stage.title, 'text', 'aria-required="true"'), true)
     + field('บรีฟขั้นตอน', textarea(path + 'brief', stage.brief), true)
     + field('สิ่งที่ต้องส่ง', textarea(path + 'deliverable', stage.deliverable), true)
+    + (predecessors && index>0 ? '<fieldset class="wf-editor"><legend>เริ่มหลังอนุมัติงานใดบ้าง</legend>'
+      + predecessors.map((prior,i)=>'<label><input type="checkbox" data-graph-stage="'+esc(stage.id)
+        +'" data-graph-prior="'+esc(prior.id)+'" '+((stage.depends_on??[]).includes(prior.id)?'checked':'')+'> '
+        +esc(prior.title||'ขั้นตอน '+(i+1))+'</label>').join('')+'</fieldset>' : '')
     + '<div class="field-grid">'
     + field('ผู้รับมอบหมาย', select(path + 'assignee_id', peopleOptions(people, stage.assignee_id, 'เลือกผู้รับมอบหมาย'), stage.assignee_id), true)
     + field('รูปแบบการส่ง', select(path + 'submission_kind', Object.entries(kinds), stage.submission_kind))
@@ -648,8 +652,9 @@ function initialize() {
       + '</div>' + (context.can_settings ? policyFields(draft, 'wf-draft-holidays') : policySummary(draft))
       + '</section><section class="wf-panel wf-editor"><div class="wf-stage-header"><h2>จัดลำดับขั้นตอน</h2>'
       + button('+ เพิ่มขั้นตอน', 'add', draft.stages.length >= 20 ? 'disabled' : '') + '</div>'
-      + '<ol class="wf-stage-list wf-stack">' + draft.stages.map((stage, index) =>
-        stageFields(stage, index, draft.stages.length, context.people)).join('') + '</ol></section>'
+      + '<label><input type="checkbox" id="wf-graph-mode" '+(draft.stage_flow==='dependencies'?'checked':'')+'> เปิดงานพร้อมกันตามขั้นที่อนุมัติแล้ว</label>'
+      + '<ol class="wf-stage-list wf-stack">' + draft.stages.map((stage,index)=>
+        stageFields(stage,index,draft.stages.length,context.people,draft.stage_flow==='dependencies'?draft.stages.slice(0,index):null)).join('')+'</ol></section>'
       + '<section class="wf-panel wf-editor" aria-labelledby="wf-preview-heading">'
       + '<div class="wf-stage-header"><h2 id="wf-preview-heading">ตรวจแผนก่อนเริ่ม</h2>'
       + button('คำนวณใหม่', 'preview') + '</div>'
@@ -1048,6 +1053,12 @@ function initialize() {
       } else {
         const index = draft.stages.findIndex(stage => stage.id === stageId);
         editStageOrder(draft.stages, command, stageId);
+        if(draft.stage_flow==='dependencies') draft.stages.forEach((stage,i)=>{
+          const prior=new Set(draft.stages.slice(0,i).map(x=>x.id));
+          stage.depends_on=(stage.depends_on??[]).filter(id=>prior.has(id));
+          if(i>0 && command==='add' && i===draft.stages.length-1 && !stage.depends_on.length)
+            stage.depends_on=[draft.stages[i-1].id];
+        });
         if (command === 'add') focusStage = draft.stages.at(-1).id;
         if (command === 'remove') focusStage = draft.stages[Math.min(index, draft.stages.length - 1)].id;
       }
@@ -1373,7 +1384,18 @@ function initialize() {
     const target = event.target;
     const id = target.closest('form')?.id;
     const edited = id === 'wf-draft' ? draft : id === 'wf-settings' ? defaults : null;
-    if (edited && updateConfig(target, edited)) {
+    if (id==='wf-draft' && target.id==='wf-graph-mode') {
+      draft.stage_flow=target.checked?'dependencies':'linear';
+      if(target.checked) draft.stages.forEach((stage,i)=>{if(!Array.isArray(stage.depends_on)) stage.depends_on=i?[draft.stages[i-1].id]:[];});
+      dirty=true;render();byId('wf-graph-mode')?.focus();schedulePreview();
+    } else if (id==='wf-draft' && target.dataset.graphStage && target.dataset.graphPrior) {
+      const index=draft.stages.findIndex(x=>x.id===target.dataset.graphStage);
+      if(index>0 && draft.stages.slice(0,index).some(x=>x.id===target.dataset.graphPrior)) {
+        const deps=new Set(draft.stages[index].depends_on??[]);
+        target.checked?deps.add(target.dataset.graphPrior):deps.delete(target.dataset.graphPrior);
+        draft.stages[index].depends_on=[...deps];dirty=true;schedulePreview();
+      }
+    } else if (edited && updateConfig(target, edited)) {
       dirty = true;
       if (id === 'wf-draft') {
         if (target.matches('select[data-path*=".reviewers."], select[data-path$=".assignee_id"]')) refreshPeopleOptions(target);
@@ -1413,6 +1435,6 @@ function initialize() {
   boot();
 }
 
-if (typeof document !== 'undefined' && document.documentElement.dataset.appEnv !== 'PROD') {
+if (typeof document !== 'undefined' && document.getElementById('wf-dialog') && document.documentElement.dataset.appEnv !== 'PROD') {
   initialize();
 }
