@@ -1,4 +1,4 @@
-/* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V4 · macrostructure: Workbench · genre: atmospheric · tone: technical · theme: Midnight · anchor hue: purple-magenta · enrichment: real portrait video */
+/* Hallmark · macrostructure: Workbench · pre-emit critique: P4 H4 E4 S5 R5 V4 · genre: atmospheric · tone: technical · theme: Midnight · anchor hue: purple-magenta · enrichment: real portrait video · nav: N9 · footer: none · contrast: pass (40–41) · slop: pass (42–45) · honest: pass (46) · chrome: pass (47) · tokens: pass (48) · responsive: pass (49) · icons: pass (30) · mobile: pass (34, 49, 50–57) */
 :root {
   color-scheme: dark;
   --color-page: oklch(18% 0.013 280);
@@ -13,8 +13,8 @@
   --color-accent-ink: oklch(18% 0.042 316);
   --color-focus: oklch(88% 0.10 316);
   --color-clear: transparent;
-  --font-display: Geist, "Segoe UI", "Noto Sans Thai", Tahoma, sans-serif;
-  --font-body: "Noto Sans Thai", "Segoe UI", Tahoma, sans-serif;
+  --font-display: Montserrat, "Leelawadee UI", "Nirmala UI", "Segoe UI", sans-serif;
+  --font-body: "Leelawadee UI", "Nirmala UI", "Segoe UI", sans-serif;
   --font-clock: ui-monospace, Consolas, "Liberation Mono", monospace;
   --text-small: 0.8125rem;
   --text-body: 0.9375rem;
@@ -29,6 +29,7 @@
   --tracking-brand: -0.045em;
   --leading-body: 1.5;
   --leading-heading: 1.25;
+  --leading-control: 1;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -36,6 +37,7 @@
   --space-5: 1.5rem;
   --space-6: 2rem;
   --rule: 1px;
+  --focus-width: 2px;
   --radius: 0.375rem;
   --target: 44px;
   --dur-quick: 120ms;

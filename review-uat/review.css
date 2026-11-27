@@ -1,7 +1,9 @@
+/* Hallmark · macrostructure: Workbench · pre-emit critique: P4 H4 E4 S5 R5 V4 · genre: atmospheric · tone: technical · theme: Midnight · anchor hue: purple-magenta · enrichment: real portrait video · nav: N9 · footer: none · contrast: pass (40–41) · slop: pass (42–45) · honest: pass (46) · chrome: pass (47) · tokens: pass (48) · responsive: pass (49) · icons: pass (30) · mobile: pass (34, 49, 50–57) */
 @import url("/tokens.css");
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
+html, body { overflow-x: clip; }
 body {
   margin: 0;
   background: var(--color-page);
@@ -22,10 +24,15 @@ button {
   cursor: pointer;
   white-space: nowrap;
 }
-button:where(:hover, :focus-visible):enabled { border-color: var(--color-focus); }
-button:active:enabled { translate: 0 1px; }
-:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-button:disabled, [aria-disabled="true"] { color: var(--color-muted); cursor: default; }
+button, label, .utility, .clock, .state-label, .timeline-header, .composer-heading { line-height: var(--leading-control); }
+button:enabled:not([aria-disabled="true"]):hover { border-color: var(--color-focus); }
+button:enabled:not([aria-disabled="true"]):active { translate: 0 1px; }
+:focus-visible { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-width); }
+:is(button, input, textarea):is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.55;
+  cursor: not-allowed;
+  translate: none;
+}
 .sr-only {
   position: absolute;
   inset: 0 auto auto 0;
@@ -54,17 +61,19 @@ button:disabled, [aria-disabled="true"] { color: var(--color-muted); cursor: def
 }
 .stage {
   min-width: 0;
-  display: grid;
-  height: max(29rem, calc(100svh - 4rem));
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
+  min-height: max(29rem, calc(100svh - 4rem));
   gap: var(--space-4);
   padding: var(--space-4);
 }
-.asset-heading h1 { font-size: var(--text-heading); font-weight: var(--weight-semibold); line-height: var(--leading-heading); overflow-wrap: anywhere; }
+.asset-heading h1 { min-width: 0; font-size: var(--text-heading); font-weight: var(--weight-semibold); line-height: var(--leading-heading); overflow-wrap: anywhere; }
 .asset-heading p, .form-help, .reply-context { color: var(--color-muted); font-size: var(--text-small); }
 .asset-heading p { margin-top: var(--space-1); }
 .canvas {
   position: relative;
+  flex: 1 0 12rem;
+  contain: size;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
@@ -93,11 +102,11 @@ video {
 .clock, .count { color: var(--color-muted); font-size: var(--text-small); white-space: nowrap; }
 .count { margin-inline-start: var(--space-1); font-weight: var(--weight-normal); }
 .marker-scroll { max-height: 6rem; overflow-y: auto; padding: var(--space-1); }
-.marker-rail { position: relative; min-height: var(--target); margin-inline: calc(var(--target) / 2); }
+.marker-rail { position: relative; min-height: var(--target); margin-inline: var(--space-5); }
 .marker-rail::before {
   content: "";
   position: absolute;
-  inset: calc(var(--target) / 2) calc(var(--target) / -2) auto;
+  inset: calc(var(--target) / 2) calc(-1 * var(--space-5)) auto;
   border-top: var(--rule) solid var(--color-field-line);
 }
 .marker {
@@ -144,7 +153,7 @@ video {
   padding: var(--space-2) var(--space-4) 0;
   border-bottom: var(--rule) solid var(--color-line);
 }
-[role="tablist"] { display: flex; gap: var(--space-3); }
+[role="tablist"] { display: flex; align-items: center; gap: var(--space-3); }
 [role="tab"], .quiet, .time-link { background: var(--color-clear); border-color: var(--color-clear); }
 [role="tab"] { border-radius: 0; border-bottom: 2px solid var(--color-clear); padding-inline: var(--space-1); color: var(--color-muted); }
 [role="tab"][aria-selected="true"] { border-bottom-color: var(--color-accent); color: var(--color-ink); }
@@ -159,10 +168,14 @@ video {
 .time-link { padding-inline: var(--space-2); font-size: var(--text-small); background: var(--color-raised); }
 .thread-author, .reply-author { font-weight: var(--weight-semibold); }
 .thread-body, .reply-body { white-space: pre-wrap; }
+.thread-body, .reply-body, .notice p, .empty, .reply-context, .form-help {
+  min-width: 0;
+  max-width: 65ch;
+  overflow-wrap: anywhere;
+}
 .thread-body { margin-block: var(--space-2); }
 .actions { gap: var(--space-1); flex-wrap: wrap; }
 .quiet { color: var(--color-muted); font-size: var(--text-small); }
-.quiet:where(:hover, :focus-visible) { color: var(--color-ink); }
 .state-label { margin-inline-start: auto; color: var(--color-muted); font-size: var(--text-small); }
 .replies { border-inline-start: var(--rule) solid var(--color-line); padding-inline-start: var(--space-3); margin-inline-start: var(--space-2); }
 .replies li { margin-block-start: var(--space-3); }
@@ -184,12 +197,15 @@ input, textarea {
   min-height: var(--target);
   padding: var(--space-2) var(--space-3);
   border: var(--rule) solid var(--color-field-line);
+  outline: var(--focus-width) solid var(--color-clear);
+  outline-offset: var(--rule);
   border-radius: var(--radius);
   background: var(--color-page);
   font-size: var(--text-control);
 }
 textarea { resize: vertical; }
-input:where(:hover, :focus-visible), textarea:where(:hover, :focus-visible) { border-color: var(--color-focus); }
+:is(input, textarea):enabled:not([aria-disabled="true"]):is(:hover, :active) { border-color: var(--color-focus); }
+:is(input, textarea):focus-visible { outline-color: var(--color-focus); outline-offset: var(--rule); }
 input[readonly], textarea[readonly] { color: var(--color-muted); }
 input:user-invalid, textarea:user-invalid { border-color: var(--color-accent); }
 .form-help { min-height: 1.6em; margin-block: var(--space-2); }
@@ -228,5 +244,5 @@ dt { color: var(--color-muted); }
 @media (prefers-reduced-motion: reduce) {
   @keyframes fade-drawer { from { opacity: 0; } to { opacity: 1; } }
   .inspector.is-open { animation-name: fade-drawer; }
-  button:active:enabled { translate: none; }
+  button:enabled:not([aria-disabled="true"]):active { translate: none; }
 }

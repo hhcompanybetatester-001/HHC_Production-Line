@@ -3,7 +3,7 @@
   "scope": "review-uat/",
   "framework": "Standalone HTML, CSS and ES modules served by tools/serve-review-uat.mjs",
   "existingSystem": "public/tokens.css scopes the existing application tokens to .task-home-page.",
-  "fonts": "Local Geist display and Noto Sans Thai body with explicit system fallbacks. Monospace is reserved for timecodes.",
+  "fonts": "Windows installed-font registry: Montserrat Regular/Medium for Latin display text, Leelawadee UI for Thai and body text, followed by Nirmala UI and Segoe UI. The workbench loads these faces locally. Monospace is reserved for timecodes.",
   "palette": "Midnight OKLCH surfaces and one purple-magenta accent",
   "motion": "CSS only, with reduced-motion support",
   "spacing": "4px base with 44px interaction targets",

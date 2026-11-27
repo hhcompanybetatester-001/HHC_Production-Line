@@ -159,7 +159,6 @@ function syncMarkers() {
       const label = 'Seek to ' + clock(thread.atMs) + ' · ' + thread.body;
       const marker = button('', 'marker', () => seek(thread.atMs));
       marker.setAttribute('aria-label', label);
-      marker.title = label;
       rail.insertBefore(marker, nextMarker);
       markers.set(thread.id, marker);
     }
