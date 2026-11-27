@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video review · Hamhang</title>
+  <link rel="stylesheet" href="/review.css">
+  <script type="module" src="/review.js"></script>
+</head>
+<body>
+  <header class="utility">
+    <span class="brand">Hamhang<span aria-hidden="true">.</span></span>
+    <span class="utility-name">Video review</span>
+    <span class="environment">Local UAT</span>
+    <button type="button" id="drawer-trigger" aria-expanded="false" aria-controls="inspector">Review</button>
+  </header>
+  <main class="workbench">
+    <section class="stage" aria-label="Video review stage">
+      <header class="asset-heading">
+        <h1 id="filename">Review video</h1>
+        <p id="video-summary">Loading video details…</p>
+      </header>
+      <div class="canvas">
+        <video id="video" controls playsinline preload="metadata" src="/api/review/media" aria-label="Review video"></video>
+        <div id="media-error" class="notice media-error" hidden>
+          <p>Video playback is unavailable.</p>
+          <button id="retry-media" type="button">Retry video</button>
+        </div>
+      </div>
+      <section class="timeline" aria-labelledby="timeline-heading">
+        <div class="timeline-header">
+          <h2 id="timeline-heading">Open markers <span class="count" id="open-count">—</span></h2>
+          <div class="clock" aria-label="Playback time and duration">
+            <span id="current-time">00:00:00:00</span><span aria-hidden="true"> / </span><span id="duration">—</span>
+          </div>
+        </div>
+        <div id="marker-scroll" class="marker-scroll" aria-label="Unresolved comment markers">
+          <div class="marker-rail" id="marker-rail"></div>
+        </div>
+      </section>
+    </section>
+    <aside class="inspector" id="inspector" aria-label="Review inspector">
+      <div class="inspector-header">
+        <div role="tablist" aria-label="Review">
+          <button role="tab" type="button" id="comments-tab" aria-controls="comments-panel" aria-selected="true">Comments <span id="comment-count" class="count"></span></button>
+          <button role="tab" type="button" id="fields-tab" aria-controls="fields-panel" aria-selected="false" tabindex="-1">Fields</button>
+        </div>
+        <button type="button" id="drawer-close" aria-label="Close review drawer">Close</button>
+      </div>
+      <div class="inspector-scroll">
+        <div class="loading" id="loading" role="status">
+          <p>Loading review…</p><span></span><span></span>
+        </div>
+        <div class="notice" id="load-error" hidden>
+          <p id="load-message"></p><button type="button" id="retry-load">Retry review</button>
+        </div>
+        <section role="tabpanel" id="comments-panel" aria-labelledby="comments-tab" tabindex="0">
+          <p id="empty" class="empty" hidden>No comments yet. Pause the video where you want to leave the first comment.</p>
+          <ol id="threads" class="threads" aria-label="Review threads"></ol>
+          <form id="composer" hidden>
+            <div class="composer-heading">
+              <h2 id="compose-heading">Add a comment</h2>
+              <button type="button" id="cancel-reply" class="quiet" hidden>Cancel reply</button>
+            </div>
+            <p id="reply-context" class="reply-context" hidden></p>
+            <label for="author">Display name</label>
+            <input type="text" id="author" name="author" autocomplete="nickname" required>
+            <label for="body">Comment</label>
+            <textarea id="body" name="body" rows="3" required aria-describedby="compose-help"></textarea>
+            <p id="compose-help" class="form-help">Posts at the current playback time.</p>
+            <button type="submit" class="primary" id="post">Post at current time</button>
+          </form>
+        </section>
+        <section role="tabpanel" id="fields-panel" aria-labelledby="fields-tab" tabindex="0" hidden>
+          <h2>File details</h2>
+          <dl id="fields"></dl>
+        </section>
+      </div>
+    </aside>
+  </main>
+  <p id="status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+  <noscript>Enable JavaScript to load review comments and fields.</noscript>
+</body>
+</html>
