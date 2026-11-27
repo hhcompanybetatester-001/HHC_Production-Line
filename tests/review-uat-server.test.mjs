@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -93,6 +93,17 @@ test('startup requires a readable non-empty media file', async t => {
   await writeFile(empty, '');
   for (const mediaPath of [undefined, join(folder, 'missing.mp4'), folder, empty]) {
     await assert.rejects(start({ mediaPath }), /media file/i);
+  }
+});
+
+test('startup rejects object-form and out-of-range ports before creating a database', async t => {
+  const { start, folder } = await fixture(t);
+  const databaseFolder = join(folder, 'invalid-port');
+  const databasePath = join(databaseFolder, 'comments.sqlite');
+  const invalidPorts = [{ port: 0, host: '127.0.0.1' }, '0', -1, 65536, 0.5, NaN, Infinity, null];
+  for (const port of invalidPorts) {
+    await assert.rejects(start({ port, databasePath }), /port must be an integer between 0 and 65535/i);
+    await assert.rejects(access(databaseFolder), { code: 'ENOENT' });
   }
 });
 

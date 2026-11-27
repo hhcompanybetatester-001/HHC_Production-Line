@@ -223,6 +223,9 @@ async function serveStatic(req, res, [filename, contentType]) {
 }
 
 export async function createReviewServer({ mediaPath, databasePath = defaultDatabase, port = 8788, seed = true } = {}) {
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new RangeError('The review port must be an integer between 0 and 65535.');
+  }
   let mediaFile;
   let mediaStat;
   try {
@@ -315,7 +318,7 @@ export async function createReviewServer({ mediaPath, databasePath = defaultData
     comments = openComments(database, key, seed);
     await new Promise((resolve, reject) => {
       server.once('error', reject);
-      server.listen(port, host, () => {
+      server.listen({ port, host }, () => {
         server.removeListener('error', reject);
         authority = `${host}:${server.address().port}`;
         origin = `http://${authority}`;
