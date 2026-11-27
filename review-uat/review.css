@@ -1,4 +1,4 @@
-/* Hallmark · macrostructure: Workbench · pre-emit critique: P4 H4 E4 S5 R5 V4 · genre: atmospheric · tone: technical · theme: Midnight · anchor hue: purple-magenta · enrichment: real portrait video · nav: N9 · footer: none · contrast: pass (40–41) · slop: pass (42–45) · honest: pass (46) · chrome: pass (47) · tokens: pass (48) · responsive: pass (49) · icons: pass (30) · mobile: pass (34, 49, 50–57) */
+/* Hallmark · macrostructure: Workbench · pre-emit critique: P4 H4 E4 S5 R5 V4 · genre: atmospheric · tone: technical · theme: Midnight · anchor hue: purple-magenta · enrichment: real portrait video · nav: N9 · footer: none · contrast: pass (40–41) · disabled button text: 8.74:1 · slop: pass (42–45) · honest: pass (46) · chrome: pass (47) · tokens: pass (48) · responsive: pass (49) · icons: pass (30) · mobile: pass (34, 49, 50–57) */
 @import url("/tokens.css");
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -25,13 +25,18 @@ button {
   white-space: nowrap;
 }
 button, label, .utility, .clock, .state-label, .timeline-header, .composer-heading { line-height: var(--leading-control); }
-button:enabled:not([aria-disabled="true"]):hover { border-color: var(--color-focus); }
-button:enabled:not([aria-disabled="true"]):active { translate: 0 1px; }
+button:where(:enabled:not([aria-disabled="true"])):hover { border-color: var(--color-focus); }
+button:where(:enabled:not([aria-disabled="true"])):active { translate: 0 1px; }
 :focus-visible { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-width); }
 :is(button, input, textarea):is(:disabled, [aria-disabled="true"]) {
-  opacity: 0.55;
   cursor: not-allowed;
   translate: none;
+}
+:is(input, textarea):is(:disabled, [aria-disabled="true"]) { opacity: 0.55; }
+button:is(:disabled, [aria-disabled="true"]) {
+  color: var(--color-disabled-ink);
+  background: var(--color-disabled-surface);
+  border-color: var(--color-disabled-border);
 }
 .sr-only {
   position: absolute;
@@ -156,7 +161,8 @@ video {
 [role="tablist"] { display: flex; align-items: center; gap: var(--space-3); }
 [role="tab"], .quiet, .time-link { background: var(--color-clear); border-color: var(--color-clear); }
 [role="tab"] { border-radius: 0; border-bottom: 2px solid var(--color-clear); padding-inline: var(--space-1); color: var(--color-muted); }
-[role="tab"][aria-selected="true"] { border-bottom-color: var(--color-accent); color: var(--color-ink); }
+[role="tab"][aria-selected="true"] { border-bottom-color: var(--color-accent); }
+[role="tab"]:where([aria-selected="true"]) { color: var(--color-ink); }
 #drawer-close { margin-bottom: var(--space-1); }
 .inspector-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 [role="tabpanel"] { padding: var(--space-4); overflow-wrap: anywhere; }
@@ -204,14 +210,13 @@ input, textarea {
   font-size: var(--text-control);
 }
 textarea { resize: vertical; }
-:is(input, textarea):enabled:not([aria-disabled="true"]):is(:hover, :active) { border-color: var(--color-focus); }
+:is(input, textarea):where(:enabled:not([aria-disabled="true"])):is(:hover, :active) { border-color: var(--color-focus); }
 :is(input, textarea):focus-visible { outline-color: var(--color-focus); outline-offset: var(--rule); }
 input[readonly], textarea[readonly] { color: var(--color-muted); }
 input:user-invalid, textarea:user-invalid { border-color: var(--color-accent); }
 .form-help { min-height: 1.6em; margin-block: var(--space-2); }
 .form-help.is-error { color: var(--color-focus); }
 .primary { background: var(--color-accent); color: var(--color-accent-ink); font-weight: var(--weight-primary); border-color: var(--color-accent); }
-.primary[aria-disabled="true"] { color: var(--color-accent-ink); }
 #fields { margin-block-start: var(--space-4); }
 #fields div { display: grid; grid-template-columns: minmax(5rem, 0.65fr) minmax(0, 1fr); gap: var(--space-3); padding-block: var(--space-3); border-bottom: var(--rule) solid var(--color-line); }
 dt { color: var(--color-muted); }
@@ -244,5 +249,5 @@ dt { color: var(--color-muted); }
 @media (prefers-reduced-motion: reduce) {
   @keyframes fade-drawer { from { opacity: 0; } to { opacity: 1; } }
   .inspector.is-open { animation-name: fade-drawer; }
-  button:enabled:not([aria-disabled="true"]):active { translate: none; }
+  button:where(:enabled:not([aria-disabled="true"])):active { translate: none; }
 }

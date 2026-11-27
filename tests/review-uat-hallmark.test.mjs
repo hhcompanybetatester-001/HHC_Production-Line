@@ -47,3 +47,19 @@ test('toolbar controls use single-line leading independently of prose', () => {
   assert.ok(/--leading-control:\s*1\s*;/.test(tokens));
   assert.ok(/line-height:\s*var\(--leading-control\)/.test(css));
 });
+
+test('disabled buttons use opaque token colors for their text, fill and boundary', () => {
+  const rule = css.match(/button:is\(:disabled,\s*\[aria-disabled="true"\]\)\s*\{([^}]+)\}/)?.[1] ?? '';
+  assert.ok(/color:\s*var\(--color-disabled-ink\)/.test(rule));
+  assert.ok(/background:\s*var\(--color-disabled-surface\)/.test(rule));
+  assert.ok(/border-color:\s*var\(--color-disabled-border\)/.test(rule));
+  assert.ok(!/:is\(button,\s*input,\s*textarea\)[^{]*:disabled[^{}]*\{[^}]*opacity:\s*0\./.test(css));
+});
+
+test('enablement adds no specificity to button or field hover and press rules', () => {
+  for (const selector of [
+    'button:where(:enabled:not([aria-disabled="true"])):hover',
+    'button:where(:enabled:not([aria-disabled="true"])):active',
+    ':is(input, textarea):where(:enabled:not([aria-disabled="true"]))',
+  ]) assert.ok(css.includes(selector), selector);
+});
