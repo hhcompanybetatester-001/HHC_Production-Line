@@ -1,4 +1,4 @@
-import { formatTimecode, markerPercent, sortThreads, unresolvedThreads } from './review-model.js';
+import { formatTimecode, markerPercent, normalizeReply, normalizeReview, normalizeThread, sortThreads, unresolvedThreads } from './review-model.js';
 
 const byId = id => document.getElementById(id);
 const video = byId('video');
@@ -13,11 +13,11 @@ const inspector = byId('inspector');
 const tabs = [byId('comments-tab'), byId('fields-tab')];
 const wide = matchMedia('(min-width: 60rem)');
 const clock = ms => formatTimecode(ms, 60);
-const knownDuration = () => Number.isFinite(video.duration) && video.duration > 0;
+const mediaReady = () => !video.error && Number.isFinite(video.duration) && video.duration > 0;
 const commentsUrl = '/api/review/comments';
 const nameKey = 'hamhang.review.displayName';
-const threads = [];
-const views = new Map();
+let threads = [];
+let views = new Map();
 const markers = new Map();
 const drafts = new Map();
 let asset;
@@ -98,13 +98,13 @@ wide.addEventListener('change', () => {
 });
 
 function seek(atMs) {
-  if (knownDuration()) video.currentTime = Math.min(video.duration, atMs / 1000);
+  if (mediaReady()) video.currentTime = Math.min(video.duration, atMs / 1000);
 }
 
 function renderFields() {
   if (asset) byId('filename').textContent = asset.filename;
   const dimensions = video.videoWidth ? video.videoWidth + ' × ' + video.videoHeight : 'Awaiting video';
-  const duration = knownDuration() ? clock(video.duration * 1000) : '—';
+  const duration = mediaReady() ? clock(video.duration * 1000) : '—';
   byId('duration').textContent = duration;
   const summary = [];
   if (asset) summary.push(new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(asset.size / 1e6) + ' MB');
@@ -164,7 +164,7 @@ function syncMarkers() {
       markers.set(thread.id, marker);
     }
     nextMarker = markers.get(thread.id);
-    nextMarker.hidden = !knownDuration();
+    nextMarker.hidden = !mediaReady();
   }
   if (asset) {
     byId('open-count').textContent = String(open.length);
@@ -198,8 +198,9 @@ async function toggleResolved(thread) {
   view.notice.hidden = true;
   renderResolution(thread);
   try {
-    const saved = await request(commentsUrl + '/' + thread.id, 'PATCH', { resolved: thread.resolved });
-    thread.resolved = saved.resolved;
+    const resolved = thread.resolved;
+    const response = await request(commentsUrl + '/' + thread.id, 'PATCH', { resolved });
+    normalizeThread(response, asset.key, { id: thread.id, resolved });
     renderResolution(thread);
     announce(thread.resolved ? 'Thread resolved.' : 'Thread reopened.');
   } catch (error) {
@@ -214,17 +215,17 @@ async function toggleResolved(thread) {
   }
 }
 
-function mountThread(thread, before = null) {
+function createThreadView(thread) {
   const item = element('li', 'thread');
   const meta = element('div', 'thread-meta');
   const time = button(clock(thread.atMs), 'time-link', () => seek(thread.atMs));
   time.setAttribute('aria-label', 'Seek to ' + clock(thread.atMs));
-  time.disabled = !knownDuration();
+  time.disabled = !mediaReady();
   const state = element('span', 'state-label', thread.resolved ? 'Resolved' : '');
   meta.append(time, element('span', 'thread-author', thread.author), state);
   const replies = element('ol', 'replies');
   replies.setAttribute('aria-label', 'Replies');
-  replies.append(...thread.replies.map(reply => replyNode(reply)));
+  for (const saved of thread.replies) replies.append(replyNode(saved));
   const actions = element('div', 'actions');
   const reply = button('Reply', 'quiet', () => switchComposer(thread));
   const toggle = button(thread.resolved ? 'Reopen' : 'Resolve', 'quiet', () => toggleResolved(thread));
@@ -237,12 +238,11 @@ function mountThread(thread, before = null) {
     toggleResolved(thread);
   }));
   item.append(meta, element('p', 'thread-body', thread.body), replies, actions, notice);
-  views.set(thread.id, { item, time, state, replies, reply, toggle, notice });
-  list.insertBefore(item, before);
+  return { item, time, state, replies, reply, toggle, notice };
 }
 
 function syncComposer() {
-  const ready = replyTo || knownDuration();
+  const ready = replyTo || mediaReady();
   const retry = drafts.get(replyTo?.id)?.attempt;
   post.textContent = sending ? 'Sending…' : retry ? (replyTo ? 'Retry reply' : 'Retry comment')
     : replyTo ? 'Post reply' : 'Post at current time';
@@ -260,7 +260,8 @@ function syncComposer() {
   const help = byId('compose-help');
   const failure = drafts.get(replyTo?.id)?.error;
   help.classList.toggle('is-error', Boolean(failure));
-  help.textContent = failure || (replyTo ? 'Posts in this thread.' : ready ? 'Posts at the current playback time.' : 'Waiting for video metadata.');
+  help.textContent = failure || (replyTo ? 'Posts in this thread.' : ready ? 'Posts at the current playback time.'
+    : video.error ? 'Retry the video to post a timestamped comment.' : 'Waiting for video metadata.');
 }
 
 function switchComposer(thread) {
@@ -290,7 +291,7 @@ function clearChangedAttempt() {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (sending || !asset || (!replyTo && !knownDuration())) return;
+  if (sending || !asset || (!replyTo && !mediaReady())) return;
   for (const [field, maximum] of [[author, 80], [body, 2000]]) {
     const length = [...field.value.trim()].length;
     if (length < 1 || length > maximum) {
@@ -316,15 +317,19 @@ form.addEventListener('submit', async event => {
   if (parent) views.get(key).replies.append(pending);
   announce(parent ? 'Sending reply.' : 'Sending comment.');
   try {
-    const saved = await request(parent ? commentsUrl + '/' + key + '/replies' : commentsUrl, 'POST', attempt);
+    const response = await request(parent ? commentsUrl + '/' + key + '/replies' : commentsUrl, 'POST', attempt);
     if (parent) {
+      const saved = normalizeReply(response, attempt);
       parent.replies.push(saved);
       pending.replaceWith(replyNode(saved));
     } else {
+      const saved = normalizeThread(response, asset.key, attempt);
+      const view = createThreadView(saved);
       threads.push(saved);
       const ordered = sortThreads(threads);
       const next = ordered[ordered.indexOf(saved) + 1];
-      mountThread(saved, next ? views.get(next.id).item : null);
+      views.set(saved.id, view);
+      list.insertBefore(view.item, next ? views.get(next.id).item : null);
       syncMarkers();
     }
     drafts.delete(key);
@@ -345,7 +350,7 @@ form.addEventListener('submit', async event => {
 function syncMedia() {
   renderFields();
   syncMarkers();
-  for (const view of views.values()) view.time.disabled = !knownDuration();
+  for (const view of views.values()) view.time.disabled = !mediaReady();
   syncComposer();
 }
 video.addEventListener('loadedmetadata', () => {
@@ -355,6 +360,7 @@ video.addEventListener('loadedmetadata', () => {
 video.addEventListener('durationchange', syncMedia);
 video.addEventListener('error', () => {
   byId('media-error').hidden = false;
+  syncMedia();
   announce('Video playback is unavailable. Retry video.');
 });
 byId('retry-media').addEventListener('click', () => {
@@ -367,15 +373,28 @@ video.addEventListener('timeupdate', () => {
 });
 
 async function loadReview() {
+  const retrying = !byId('load-error').hidden;
   byId('loading').hidden = false;
   byId('load-error').hidden = true;
   try {
-    const data = await request('/api/review');
+    const data = normalizeReview(await request('/api/review'));
+    const rows = document.createDocumentFragment();
+    const nextViews = new Map();
+    for (const thread of data.threads) {
+      const view = createThreadView(thread);
+      nextViews.set(thread.id, view);
+      rows.append(view.item);
+    }
+    list.replaceChildren(rows);
     asset = data.asset;
-    threads.push(...data.threads);
-    for (const thread of sortThreads(threads)) mountThread(thread);
+    threads = data.threads;
+    views = nextViews;
+    markers.clear();
+    rail.replaceChildren();
     syncMedia();
     form.hidden = false;
+    byId('load-message').textContent = '';
+    if (retrying) announce('Review loaded.');
   } catch (error) {
     byId('load-message').textContent = 'Could not load the review. ' + error.message;
     byId('load-error').hidden = false;
