@@ -40,7 +40,7 @@ function sendJson(res, status, data, headers = {}) {
   res.end(body);
 }
 
-async function readJson(req, expectedKeys) {
+async function readReviewWrite(req, assetKey, fields) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
@@ -58,9 +58,16 @@ async function readJson(req, expectedKeys) {
   } catch {
     throw new ReviewError(400, 'invalid_json', 'The request body must be valid JSON.');
   }
+  const expectedKeys = ['assetKey', ...fields];
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).length !== expectedKeys.length || !expectedKeys.every(key => Object.hasOwn(value, key))) {
     throw new ReviewError(400, 'invalid_input', `Send exactly these fields: ${expectedKeys.join(', ')}.`);
+  }
+  if (typeof value.assetKey !== 'string') {
+    throw new ReviewError(400, 'invalid_input', 'The asset key must be a string.');
+  }
+  if (value.assetKey !== assetKey) {
+    throw new ReviewError(409, 'asset_changed', 'The review asset changed. Reload the page to review the current video.');
   }
   return value;
 }
@@ -177,7 +184,9 @@ function parseRange(header, size) {
 }
 
 async function serveMedia(req, res, asset, mediaFile, modifiedMs) {
-  const range = req.headers.range;
+  const etag = `"${asset.key}"`;
+  const ifRange = req.headers['if-range'];
+  const range = ifRange === undefined || ifRange === etag ? req.headers.range : undefined;
   const selected = range === undefined ? [0, asset.size - 1] : parseRange(range, asset.size);
   const headers = { 'Accept-Ranges': 'bytes' };
   if (!selected) {
@@ -191,7 +200,7 @@ async function serveMedia(req, res, asset, mediaFile, modifiedMs) {
   try {
     const current = await file.stat();
     if (!current.isFile() || current.size !== asset.size || current.mtimeMs !== modifiedMs) {
-      throw new ReviewError(409, 'media_changed', 'The media file changed. Restart the review server to load the new version.');
+      throw new ReviewError(409, 'media_changed', 'The proxy changed. Restart the local review service and reload the page.');
     }
     if (res.destroyed) return;
 
@@ -202,7 +211,7 @@ async function serveMedia(req, res, asset, mediaFile, modifiedMs) {
       'Content-Type': 'video/mp4',
       'Content-Length': end - start + 1,
       'Cache-Control': 'no-cache',
-      'ETag': `"${asset.key}"`,
+      'ETag': etag,
       'Last-Modified': new Date(asset.lastModified).toUTCString(),
       ...(partial ? { 'Content-Range': `bytes ${start}-${end}/${asset.size}` } : {}),
     });
@@ -280,7 +289,7 @@ export async function createReviewServer({ mediaPath, databasePath = defaultData
       throw new ReviewError(403, 'invalid_origin', 'Open the local review workbench to change comments.');
     }
     if (create) {
-      const input = await readJson(req, ['id', 'atMs', 'body', 'author']);
+      const input = await readReviewWrite(req, key, ['id', 'atMs', 'body', 'author']);
       if (!Number.isSafeInteger(input.atMs) || input.atMs < 0) {
         throw new ReviewError(400, 'invalid_input', 'The timecode must be a non-negative integer in milliseconds.');
       }
@@ -289,11 +298,11 @@ export async function createReviewServer({ mediaPath, databasePath = defaultData
     }
     const threadId = threadRoute[1].toLowerCase();
     if (reply) {
-      const input = await readJson(req, ['id', 'body', 'author']);
+      const input = await readReviewWrite(req, key, ['id', 'body', 'author']);
       sendJson(res, ...comments.create(input, threadId));
       return;
     }
-    const { resolved } = await readJson(req, ['resolved']);
+    const { resolved } = await readReviewWrite(req, key, ['resolved']);
     if (typeof resolved !== 'boolean') {
       throw new ReviewError(400, 'invalid_input', 'The resolved field must be a boolean.');
     }

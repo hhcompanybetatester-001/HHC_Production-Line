@@ -57,7 +57,8 @@ function rawRequest(server, path, { method = 'GET', headers = {}, body } = {}) {
 function mutate(server, path, payload, options = {}) {
   return rawRequest(server, path, {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? { assetKey: server.asset.key, ...payload } : payload),
     ...options,
     headers: { 'content-type': 'application/json', origin: new URL(server.url).origin, ...options.headers },
   });
@@ -119,20 +120,22 @@ test('static routes select only their allowlisted review asset and report absent
     ['/review.js', 'review.js', 'text/javascript'],
   ]) {
     const response = await rawRequest(server, path);
-    const expected = await readFile(new URL(`../review-uat/${filename}`, import.meta.url)).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (expected) {
-      assert.equal(response.status, 200, path);
-      assert.equal(response.headers['content-type'].split(';')[0], contentType);
-      assert.deepEqual(response.body, expected);
-    } else {
-      assertError(response, 404, 'not_found');
-    }
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers['content-type'].split(';')[0], contentType);
+    assert.deepEqual(response.body, await readFile(new URL(`../review-uat/${filename}`, import.meta.url)));
   }
   for (const path of ['/package.json', '/review-uat/index.html', '/INDEX.HTML', '/%69ndex.html', '/x/../index.html', '/api/review/']) {
     assertError(await rawRequest(server, path), 404, 'not_found');
   }
+});
+
+test('the media error offers a retry and explains how to recover after replacing the proxy', async t => {
+  const { start } = await fixture(t);
+  const page = await rawRequest(await start(), '/');
+  const notice = page.body.toString().match(/id="media-error"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? '';
+  assert.match(notice, /restart the local review service/i);
+  assert.match(notice, /reload (?:this|the) page/i);
+  assert.match(notice, /<button[^>]*>Retry video<\/button>/i);
 });
 
 test('review metadata exposes the asset version and filename', async t => {
@@ -191,6 +194,27 @@ test('closed, open-ended, and suffix ranges select exactly the requested bytes',
       assert.equal(response.headers['accept-ranges'], 'bytes');
       assert.equal(response.headers['content-type'], 'video/mp4');
       assert.equal(response.body.toString(), method === 'HEAD' ? '' : body, range);
+    }
+  }
+});
+
+test('If-Range selects partial media only for a matching strong validator', async t => {
+  const { start } = await fixture(t);
+  const server = await start();
+  const { etag } = (await rawRequest(server, mediaPath, { method: 'HEAD' })).headers;
+  for (const method of ['GET', 'HEAD']) {
+    for (const [validator, range, status, body] of [
+      [etag, 'bytes=2-4', 206, '234'],
+      ['"old"', 'bytes=2-4', 200, mediaBytes],
+      [`W/${etag}`, 'bytes=2-4', 200, mediaBytes],
+      ['invalid validator', 'bytes=999-', 200, mediaBytes],
+    ]) {
+      const res = await rawRequest(server, mediaPath, { method, headers: { range, 'if-range': validator } });
+      assert.equal(res.status, status, validator);
+      assert.equal(res.headers['content-length'], String(body.length));
+      assert.equal(res.headers['content-range'], status === 206 ? 'bytes 2-4/10' : undefined);
+      assert.equal(res.headers.etag, etag);
+      assert.equal(res.body.toString(), method === 'HEAD' ? '' : body);
     }
   }
 });
@@ -340,6 +364,49 @@ test('data persists across shutdown and stays scoped to the media version', asyn
   await utimes(mediaPath, new Date(modified), new Date(modified));
   const restored = await start();
   assert.deepEqual(json(await rawRequest(restored, reviewPath)), original);
+});
+
+test('only a tab loaded for the current asset can write after a same-origin restart', async t => {
+  const { start, folder } = await fixture(t);
+  const first = await start({ seed: true });
+  const a = json(await rawRequest(first, reviewPath));
+  const port = Number(new URL(first.url).port);
+  const threadPath = `${commentsPath}/${a.threads[0].id}`;
+  await first.close();
+
+  const otherMedia = join(folder, 'second.mp4');
+  await writeFile(otherMedia, 'another asset');
+  const second = await start({ port, mediaPath: otherMedia, seed: true });
+  assert.equal(second.url, first.url);
+  const before = await rawRequest(second, reviewPath);
+  const b = json(before);
+  assert.notEqual(b.asset.key, a.asset.key);
+  assert.equal(b.threads[0].id, a.threads[0].id);
+
+  const writes = [
+    [commentsPath, 'POST', comment(1)],
+    [`${threadPath}/replies`, 'POST', { id: uuid(2), body: 'A reply', author: 'Tester' }],
+    [threadPath, 'PATCH', { resolved: true }],
+  ];
+  for (const [path, method, data] of writes) {
+    const stale = await mutate(second, path, { ...data, assetKey: a.asset.key }, { method });
+    assert.match(assertError(stale, 409, 'asset_changed'), /reload/i);
+    for (const assetKey of [undefined, null, 42]) {
+      assertError(await mutate(second, path, { ...data, assetKey }, { method }), 400, 'invalid_input');
+    }
+    assert.deepEqual((await rawRequest(second, reviewPath)).body, before.body);
+  }
+
+  for (const [path, method, data] of writes) {
+    const payload = { ...data, assetKey: b.asset.key };
+    const saved = json(await mutate(second, path, payload, { method }), method === 'PATCH' ? 200 : 201);
+    assert.deepEqual(json(await mutate(second, path, payload, { method })), saved);
+  }
+  await second.close();
+  const back = await start({ port, seed: true });
+  const loaded = json(await rawRequest(back, reviewPath));
+  assert.deepEqual(loaded, a);
+  json(await mutate(back, commentsPath, comment(1, { assetKey: loaded.asset.key })), 201);
 });
 
 test('seeding creates three deterministic synthetic Thai threads for an empty asset', async t => {

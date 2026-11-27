@@ -46,7 +46,7 @@ async function request(url, method = 'GET', data) {
   const options = { method, signal: AbortSignal.timeout(15000) };
   if (data) {
     options.headers = { 'Content-Type': 'application/json' };
-    options.body = JSON.stringify(data);
+    options.body = JSON.stringify({ ...data, assetKey: asset.key });
   }
   const response = await fetch(url, options);
   const json = await response.json();
@@ -360,7 +360,7 @@ video.addEventListener('durationchange', syncMedia);
 video.addEventListener('error', () => {
   byId('media-error').hidden = false;
   syncMedia();
-  announce('Video playback is unavailable. Retry video.');
+  announce(byId('media-error-message').textContent);
 });
 byId('retry-media').addEventListener('click', () => {
   video.focus();

@@ -31,7 +31,7 @@ Build a functional, local-only video review UAT inspired by the observed Frame.i
 
 ## Runtime Boundary
 
-The UAT is a standalone Node process. It binds to `127.0.0.1` on port `8788` and serves only the review workbench, its API, and the configured media file. Existing Worker and Supabase application paths remain unchanged.
+The UAT runs on Node.js 24.2 or later with built-in SQLite. It binds to `127.0.0.1` on port `8788` and serves only the review workbench, its API, and the configured media file. Existing Worker and Supabase application paths remain unchanged.
 
 Default operator command:
 
@@ -85,20 +85,21 @@ Returns asset metadata plus nested threads sorted by `atMs`, then creation time.
 
 ### `POST /api/review/comments`
 
-Creates a top-level thread from `{ id, atMs, body, author }`. Valid responses are `201 Created` for a new thread or `200 OK` for an identical idempotent retry.
+Creates a top-level thread from `{ assetKey, id, atMs, body, author }`. Valid responses are `201 Created` for a new thread or `200 OK` for an identical idempotent retry.
 
 ### `POST /api/review/comments/:threadId/replies`
 
-Creates a one-level reply from `{ id, body, author }`, with the same idempotency rules. Missing or cross-asset parents return `404`.
+Creates a one-level reply from `{ assetKey, id, body, author }`, with the same idempotency rules. A parent missing from the current asset returns `404`.
 
 ### `PATCH /api/review/comments/:threadId`
 
-Accepts exactly `{ resolved: boolean }`. It resolves or reopens a top-level thread and returns the updated thread.
+Accepts exactly `{ assetKey, resolved: boolean }`. It resolves or reopens a top-level thread and returns the updated thread.
 
 ### `GET|HEAD /api/review/media`
 
 - Without `Range`: `200` with `Content-Length`, `Content-Type`, `Accept-Ranges: bytes`, and cache validators.
 - With one valid closed, open-ended, or suffix range: `206` with correct `Content-Range` and length.
+- With `If-Range`, only the current strong ETag enables range selection. Other validators select the full representation with `200`.
 - With a malformed, multiple, or unsatisfiable range: `416` with `Content-Range: bytes */<size>`.
 - `HEAD` mirrors the selected response headers and sends no body.
 
@@ -107,6 +108,7 @@ Accepts exactly `{ resolved: boolean }`. It resolves or reopens a top-level thre
 - The listener binds only to `127.0.0.1`.
 - Requests with an unexpected `Host` are rejected to reduce DNS-rebinding risk.
 - Mutations require an `Origin` equal to the request origin; no CORS headers are sent.
+- Every mutation includes the `assetKey` string from the review loaded by the tab. Before accessing SQLite for the request, the service compares it with the current asset key. A mismatch returns `409 asset_changed` and asks the reviewer to reload.
 - JSON bodies have a small fixed upper bound and reject malformed JSON or unknown shapes.
 - Static files use an exact allowlist; path traversal cannot select arbitrary files.
 - User content is rendered with DOM `textContent`, never HTML interpolation.

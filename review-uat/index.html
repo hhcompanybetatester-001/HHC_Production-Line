@@ -23,7 +23,7 @@
       <div class="canvas">
         <video id="video" controls playsinline preload="metadata" src="/api/review/media" aria-label="Review video"></video>
         <div id="media-error" class="notice media-error" hidden>
-          <p>Video playback is unavailable.</p>
+          <p id="media-error-message">Video playback is unavailable. If the proxy changed, restart the local review service and reload the page.</p>
           <button id="retry-media" type="button">Retry video</button>
         </div>
       </div>
