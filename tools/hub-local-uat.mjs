@@ -77,6 +77,7 @@ export function workerConfig({ projectId }) {
     assets: { directory: join(root, 'public'), binding: 'ASSETS', run_worker_first: true },
     vars: {
       APP_ENV: 'UAT', APP_MODULES: 'planner', HUB_SOURCE_API_ENABLED: 'true', HUB_UI_ORIGIN: 'http://localhost:56419',
+      ACCOUNT_ACTIVATION_ENABLED: 'false',
     },
   };
 }

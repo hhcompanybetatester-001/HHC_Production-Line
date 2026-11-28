@@ -144,6 +144,7 @@ test('Hub Local UAT runs the real Worker entry with the Planner Durable Object a
   assert.deepEqual(config.ratelimits?.map(binding => binding.name), ['SETUP_RATE_LIMIT', 'LOGIN_RATE_LIMIT']);
   assert.deepEqual(config.vars, {
     APP_ENV: 'UAT', APP_MODULES: 'planner', HUB_SOURCE_API_ENABLED: 'true', HUB_UI_ORIGIN: 'http://localhost:56419',
+    ACCOUNT_ACTIVATION_ENABLED: 'false',
   });
   assert.equal(config.workers_dev, false);
 });
