@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "wrangler dev --ip 127.0.0.1 --port 8787",
     "dev:review": "node --disable-warning=ExperimentalWarning tools/serve-review-uat.mjs",
+    "dev:review-media": "node --env-file-if-exists=.dev.vars tools/review-media-agent.mjs",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs",
     "vendor:exports": "node tools/vendor-export-library.mjs",
     "deploy:uat": "wrangler deploy --config wrangler.planner-uat.jsonc"

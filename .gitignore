@@ -6,4 +6,5 @@ supabase/.temp/
 supabase/.branches/
 uat-accounts*.local.txt
 .env*
+review-media-data/
 
