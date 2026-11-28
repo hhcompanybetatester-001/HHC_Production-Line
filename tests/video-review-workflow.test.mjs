@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { createWorkflowFixture, configuration, setupKey, users } from './helpers/project-workflow-fixture.mjs';
-import { reviewDeepLink, uploadReviewVideo } from '../public/workflows.js';
+import { reviewDeepLink, reviewVideoKey, uploadReviewVideo } from '../public/workflows.js';
 
 let db;
 let command;
@@ -76,6 +76,16 @@ test('a video-review stage accepts exactly one committed LAN MP4 and rejects mis
   });
   assert.equal(project.runtime.stages[0].submissions.at(-1).artifact_ids[0], video.id);
   assert.equal((await db.query('select count(*)::int as count from uat_private.review_scope where artifact_id=$1', [video.id])).rows[0].count, 1);
+
+  const returnedStage = project.runtime.stages[0];
+  const returnedRound = returnedStage.rounds.at(-1);
+  project = await command(users.reviewA, project.id, project.version, 'decide', {
+    stage_id: returnedStage.id, round_id: returnedRound.id, slot_id: returnedRound.slots[0].id,
+    decision: 'return', reason: 'new revision required',
+  });
+  await assert.rejects(command(users.author, project.id, project.version, 'submit', {
+    stage_id: stageId, body: 'must not reuse old media', artifact_ids: [video.id], review_artifact_id: video.id,
+  }), error => invalid(error) || error?.code === '23505' || error?.code === 'PT409');
 });
 
 test('video upload sequencing reuses its reservation after a lost response and never accepts WebM or a second file', async () => {
@@ -108,10 +118,71 @@ test('video upload sequencing reuses its reservation after a lost response and n
     new File(['x'], 'draft.webm', { type: 'video/webm' })), /MP4/);
 });
 
+test('the same file receives a distinct durable artifact identity for each workflow revision', () => {
+  const file = new File(['same-cut'], 'draft.mp4', { type: 'video/mp4', lastModified: 42 });
+  const projectId = randomUUID();
+  const stageId = randomUUID();
+  assert.notEqual(reviewVideoKey(projectId, stageId, file, 'revision-1'), reviewVideoKey(projectId, stageId, file, 'revision-2'));
+  assert.equal(reviewVideoKey(projectId, stageId, file, 'revision-1'), reviewVideoKey(projectId, stageId, file, 'revision-1'));
+});
+
+test('a definitively expired Agent reservation is discarded before the upload is retried', async () => {
+  const file = new File(['same-cut'], 'draft.mp4', { type: 'video/mp4', lastModified: 42 });
+  const uploads = new Map();
+  const persisted = new Map();
+  const persistence = { getItem: key => persisted.get(key), setItem: (key, value) => persisted.set(key, value), removeItem: key => persisted.delete(key) };
+  const ids = [randomUUID(), randomUUID()];
+  const reservedIds = [];
+  const projectId = randomUUID();
+  const stageId = randomUUID();
+  const request = async (_path, _method, body) => {
+    reservedIds.push(body.id);
+    return { artifact: { id: body.id, media_state: 'reserved' }, agent_origin: 'https://media.test', ticket: 'ticket' };
+  };
+  let attempt = 0;
+  await assert.rejects(uploadReviewVideo(request, uploads, projectId, stageId, file, {
+    makeId: () => ids.shift(), persistence, transfer: async () => ({ state: attempt++ === 0 ? 'expired' : 'committed' }),
+  }), /reservation/);
+  await uploadReviewVideo(request, uploads, projectId, stageId, file, {
+    makeId: () => ids.shift(), persistence, transfer: async () => ({ state: 'committed' }),
+  });
+  assert.notEqual(reservedIds[0], reservedIds[1]);
+});
+
+test('a 202 upload that expires in the background rotates its persisted UUID after a page refresh', async () => {
+  const file = new File(['background-expiry'], 'draft.mp4', { type: 'video/mp4', lastModified: 84 });
+  const projectId = randomUUID(); const stageId = randomUUID();
+  const firstId = randomUUID(); const replacementId = randomUUID(); const ids = [firstId, replacementId];
+  const persisted = new Map();
+  const persistence = { getItem: key => persisted.get(key), setItem: (key, value) => persisted.set(key, value), removeItem: key => persisted.delete(key) };
+  let expired = false;
+  const request = async (_path, _method, body) => {
+    if (body.id === firstId && expired) return {
+      artifact: { id: firstId, media_state: 'expired', uploaded: false }, expired: true,
+    };
+    return { artifact: { id: body.id, media_state: 'reserved' }, agent_origin: 'https://media.test', ticket: 'ticket' };
+  };
+  await assert.rejects(uploadReviewVideo(request, new Map(), projectId, stageId, file, {
+    makeId: () => ids.shift(), persistence, transfer: async () => ({ state: 'commit_pending' }),
+  }), /กำลังรอ/);
+  expired = true;
+  const refreshedUploads = new Map();
+  await assert.rejects(uploadReviewVideo(request, refreshedUploads, projectId, stageId, file, {
+    makeId: () => ids.shift(), persistence, transfer: async () => { throw new Error('expired reservation must not upload'); },
+  }), /หมดอายุ/);
+  const replacement = await uploadReviewVideo(request, refreshedUploads, projectId, stageId, file, {
+    makeId: () => ids.shift(), persistence, transfer: async () => ({ state: 'committed' }),
+  });
+  assert.equal(replacement, replacementId);
+});
+
 test('workflow UI exposes review-video configuration, progress, and canonical review deep links', async () => {
   const source = await readFile(new URL('../public/workflows.js', import.meta.url), 'utf8');
   assert.match(source, /name="review_video"/);
   assert.match(source, /wf-video-progress/);
+  assert.match(source, /stage\.submission_kind !== 'text' && !stage\.review_video/);
+  assert.match(source, /attemptKey:\s*String\(live\.submissions\?\.length/);
+  assert.match(source, /reserved\.expired === true/);
   assert.equal(reviewDeepLink('10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002'),
     '/review.html?project=10000000-0000-4000-8000-000000000001&submission=10000000-0000-4000-8000-000000000002');
   assert.equal(reviewDeepLink('../escape', 'bad'), '');

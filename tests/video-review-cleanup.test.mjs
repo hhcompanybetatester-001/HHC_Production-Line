@@ -96,8 +96,8 @@ test('a storage failure is recorded for retry while successful candidates still 
   const response = await invoke();
   assert.equal(response.status, 503);
   assert.deepEqual(marks, [
-    { target_attachment: first, deletion_succeeded: false, failure_code: 'storage_503' },
-    { target_attachment: second, deletion_succeeded: true, failure_code: null },
+    { target_attachment: first, deletion_succeeded: false, cleanup_failure_code: 'storage_503' },
+    { target_attachment: second, deletion_succeeded: true, cleanup_failure_code: null },
   ]);
   assert.deepEqual(await response.json(), { selected: 2, deleted: 1, failed: 1, remaining: true });
 });

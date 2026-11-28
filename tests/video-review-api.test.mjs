@@ -207,6 +207,20 @@ test('retrying the same LAN reservation returns authoritative committed state wi
   assert.equal(result.ticket, undefined);
 });
 
+test('an asynchronously expired reservation returns a terminal state without minting another upload ticket', async t => {
+  const metadata = {
+    id: artifact, project_id: project, stage_id: stage, owner_id: project,
+    path: 'lan/' + project + '/' + artifact, filename: 'draft-v2.mp4', mime_type: 'video/mp4',
+    byte_size: 4096, sha256_hex: sha256, storage_kind: 'lan', media_state: 'expired', uploaded: false,
+  };
+  mock(t, { uat_review_media_reserve: metadata });
+  const response = await request('/api/review/media/reservations', 'POST', {
+    project_id: project, stage_id: stage, id: artifact, filename: metadata.filename, byte_size: metadata.byte_size,
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { artifact: metadata, expired: true });
+});
+
 test('stream and download tickets are minted only from the authoritative scoped snapshot', async t => {
   const calls = mock(t, { uat_review_snapshot: scopeSnapshot });
   for (const action of ['stream', 'download']) {
@@ -310,6 +324,20 @@ test('comment attachment reservation is scope-bound and exposes only a same-orig
   });
 });
 
+test('a committed matching attachment reservation is an idempotent completed retry', async t => {
+  const metadata = {
+    id: attachment, scope_id: scope, comment_id: comment, owner_id: project,
+    path: scope + '/' + attachment, filename: 'reference.png', mime_type: 'image/png',
+    byte_size: 128, sha256_hex: sha256, state: 'committed',
+  };
+  mock(t, { uat_review_attachment_reserve: metadata });
+  const response = await request('/api/review/scopes/' + scope + '/comments/' + comment + '/attachments', 'POST', {
+    id: attachment, filename: metadata.filename, mime_type: metadata.mime_type, byte_size: metadata.byte_size, sha256_hex: sha256,
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { attachment: metadata, committed: true });
+});
+
 test('attachment upload retries attest retained private bytes before completion and scoped download', async t => {
   const bytes = new TextEncoder().encode('review attachment bytes');
   const attachmentDigest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), value => value.toString(16).padStart(2, '0')).join('');
@@ -340,6 +368,11 @@ test('attachment upload retries attest retained private bytes before completion 
     '/rest/v1/rpc/uat_review_attachment_read', uploadPath, readPath, '/rest/v1/rpc/uat_review_attachment_complete',
   ]);
   replies.uat_review_attachment_read = { ...metadata, state: 'committed' };
+  calls.length = 0;
+  response = await request('/api/review/attachments/' + attachment, 'PUT', bytes, {}, { ...baseHeaders, 'content-type': 'text/plain' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls.map(call => call.path), ['/rest/v1/rpc/uat_review_attachment_read', readPath]);
+  calls.length = 0;
   response = await request('/api/review/attachments/' + attachment);
   assert.equal(response.status, 200);
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
@@ -406,18 +439,26 @@ test('Agent commit callbacks accept only a signed bounded envelope and replay by
   assert.equal(calls.length, 2);
 });
 
-test('expired signed Agent callbacks receive deletion authority without committing database state', async t => {
-  const calls = mock(t, {});
+test('expired signed Agent callbacks atomically confirm cloud state before granting deletion authority', async t => {
   const now = Math.floor(Date.now() / 1000);
   const envelope = await signAgentMessage(env, {
     kind: 'media_inspection', artifact_id: artifact, commit_id: commitId, sha256, byte_size: 1, probe: {},
     issued_at: now - 120, expires_at: now - 1,
   });
+  const calls = mock(t, { uat_review_media_expire: { id: artifact, media_state: 'expired', media_commit_id: commitId } });
   const response = await request('/api/internal/review-media/commit', 'POST', envelope, {}, {});
   assert.equal(response.status, 200);
   const acknowledgement = (await response.json()).acknowledgement;
   assert.equal((await verifyAgentMessage(env, acknowledgement, { now })).state, 'expired');
-  assert.equal(calls.length, 0);
+  assert.deepEqual(calls.map(call => call.name), ['uat_review_media_expire']);
+
+  const committed = { id: artifact, media_state: 'committed', media_commit_id: commitId, media_committed_at: '2026-11-28T04:00:00Z' };
+  calls.length = 0;
+  globalThis.fetch.mock.mockImplementationOnce(async () => Response.json(committed));
+  const retry = await request('/api/internal/review-media/commit', 'POST', envelope, {}, {});
+  const retriedAck = await verifyAgentMessage(env, (await retry.json()).acknowledgement, { now });
+  assert.equal(retriedAck.state, 'committed');
+  assert.equal(retriedAck.committed_at, committed.media_committed_at);
 });
 
 test('oversized upstream snapshots fail closed before entering Worker memory without exposing private details', async t => {

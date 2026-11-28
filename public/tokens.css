@@ -55,4 +55,10 @@
   --review-warn: #e4b64f;
   --review-danger: #ff8a91;
   --review-danger-soft: #4b232a;
+  --review-media: #05050a;
+  --review-on-accent: #fdfcff;
+  --review-overlay: rgb(12 13 20 / .78);
+  --review-shadow: rgb(3 3 8 / .45);
+  --review-marker-edge: #151620;
+  --review-timecode-surface: #0a0b10;
 }

@@ -1,6 +1,6 @@
 import {
-  appendRootPage, commentTypeMatches, createMutationKeyer, createReviewModel, frameForMilliseconds, markerPosition,
-  mergeHydratedComments, millisecondsForFrame, smpteTimecode,
+  appendRootPage, blockingDelta, commentTypeMatches, createMutationKeyer, createReviewModel, frameForMilliseconds, markerPosition,
+  mergeHydratedComments, millisecondsForFrame, secondsForFrame, smpteTimecode,
 } from './review-model.js';
 import { annotationToSvg, normalizedVideoPoint, videoContentRect } from './review-annotations.js';
 
@@ -25,6 +25,12 @@ let composerMode = { operation: 'root', commentId: null };
 let annotationTool = null;
 let pendingAnnotation = null;
 let annotationStart = null;
+let composerAttempt = null;
+let mediaRefreshTimer = null;
+let mediaRenewal = null;
+let mediaGeneration = 0;
+let mediaFailureCount = 0;
+let mediaRetryTimer = null;
 const mutationKeys = createMutationKeyer();
 
 function probe() { return model?.scope?.media?.media_probe ?? {}; }
@@ -45,7 +51,7 @@ function showError(error) {
 }
 
 function setFrame(frame, play = false) {
-  video.currentTime = millisecondsForFrame(frame, probe()) / 1000;
+  video.currentTime = secondsForFrame(frame, probe());
   if (play) video.play().catch(() => {});
   updatePlayback();
 }
@@ -129,6 +135,16 @@ function smallButton(label, action, commentId, extra = {}) {
   return button;
 }
 
+function appendAttachments(container, attachments) {
+  if (!attachments?.length) return;
+  const list = document.createElement('div'); list.className = 'review-thread-attachments';
+  for (const attachment of attachments) {
+    const link = document.createElement('a'); link.href = `/api/review/attachments/${encodeURIComponent(attachment.id)}`;
+    link.textContent = attachment.filename; link.rel = 'noopener'; list.append(link);
+  }
+  container.append(list);
+}
+
 function commentItem(comment) {
   const item = document.createElement('li');
   item.className = 'review-thread'; item.dataset.commentId = comment.id;
@@ -149,14 +165,7 @@ function commentItem(comment) {
     actions.append(smallButton(comment.completed_at ? 'เปิดอีกครั้ง' : 'ทำเสร็จแล้ว', comment.completed_at ? 'reopen' : 'complete', comment.id));
   }
   item.append(header, body);
-  if (comment.attachments?.length) {
-    const attachments = document.createElement('div'); attachments.className = 'review-thread-attachments';
-    for (const attachment of comment.attachments) {
-      const link = document.createElement('a'); link.href = `/api/review/attachments/${encodeURIComponent(attachment.id)}`;
-      link.textContent = attachment.filename; link.rel = 'noopener'; attachments.append(link);
-    }
-    item.append(attachments);
-  }
+  appendAttachments(item, comment.attachments);
   item.append(actions);
   if (comment.replies?.length) {
     const replies = document.createElement('ol'); replies.className = 'review-replies';
@@ -165,6 +174,7 @@ function commentItem(comment) {
       const strong = document.createElement('strong'); strong.textContent = reply.author_name || 'สมาชิก';
       const text = document.createElement('p'); text.textContent = reply.deleted_at ? 'ข้อความนี้ถูกลบแล้ว' : reply.body || '';
       li.append(strong, text);
+      appendAttachments(li, reply.attachments);
       if (reply.can_edit) {
         const replyActions = document.createElement('div'); replyActions.className = 'review-thread-actions';
         replyActions.append(smallButton('แก้ไข', 'edit', reply.id), smallButton('ลบ', 'delete', reply.id)); li.append(replyActions);
@@ -251,32 +261,86 @@ async function exchangeMedia(action) {
   });
   if (!response.ok) throw new Error('LAN Media Agent ไม่พร้อมใช้งาน');
   const session = await response.json();
-  if (typeof session.url !== 'string' || !session.url.startsWith(ticket.agent_origin + '/v1/playback/')) throw new Error('Media session ไม่ถูกต้อง');
-  return session.url;
+  if (typeof session.url !== 'string' || !session.url.startsWith(ticket.agent_origin + '/v1/playback/') ||
+      !Number.isSafeInteger(session.expires_at) || session.expires_at * 1000 <= Date.now()) throw new Error('Media session ไม่ถูกต้อง');
+  return { url: session.url, expiresAt: session.expires_at };
 }
 
-async function loadMedia() {
-  video.src = await exchangeMedia('stream');
+function scheduleMediaRefresh(expiresAt) {
+  clearTimeout(mediaRefreshTimer);
+  const delay = Math.max(1000, expiresAt * 1000 - Date.now() - 30_000);
+  mediaRefreshTimer = setTimeout(() => renewMedia(true).catch(handleMediaFailure), delay);
+}
+
+async function loadMedia({ preserve = false } = {}) {
+  const generation = ++mediaGeneration;
+  const position = preserve && Number.isFinite(video.currentTime) ? video.currentTime : 0;
+  const resume = preserve && !video.paused;
+  const session = await exchangeMedia('stream');
+  if (generation !== mediaGeneration) return;
+  video.src = session.url;
+  if (preserve) video.addEventListener('loadedmetadata', () => {
+    video.currentTime = Math.min(position, video.duration || position);
+    if (resume) video.play().catch(() => {});
+  }, { once: true });
   video.load();
+  scheduleMediaRefresh(session.expiresAt);
+}
+
+function renewMedia(preserve = true) {
+  if (mediaRenewal) return mediaRenewal;
+  mediaRenewal = loadMedia({ preserve }).finally(() => { mediaRenewal = null; });
+  return mediaRenewal;
+}
+
+function handleMediaFailure(error = new Error('เปิดวิดีโอจาก LAN Media Agent ไม่สำเร็จ')) {
+  if (mediaFailureCount >= 3) { showError(error); return; }
+  const delay = [0, 1000, 3000][mediaFailureCount++];
+  clearTimeout(mediaRetryTimer);
+  mediaRetryTimer = setTimeout(() => renewMedia(true).catch(handleMediaFailure), delay);
 }
 
 async function mutate(operation, payload) {
   if (mutating) return;
+  const before = findComment(payload.comment_id ?? payload.id);
   mutating = true; renderComments();
   try {
-    const requestId = mutationKeys.for(operation, payload);
+    const envelope = mutationKeys.envelope(operation, payload, model.version);
     const result = await request(`/review/scopes/${model.scope.id}/mutations`, 'POST', {
-      version: model.version, operation, payload, request_id: requestId,
+      version: envelope.version, operation, payload, request_id: envelope.requestId,
     });
+    if (operation === 'cursor') {
+      model.readCursor = Math.max(model.readCursor, Number(result.result?.event_cursor ?? payload.event_cursor ?? 0));
+      model.unreadCount = Math.max(0, model.cursor - model.readCursor);
+    } else {
+      const historicalReplay = Number(result.event_cursor) <= model.cursor;
+      let changed = result.result?.comment;
+      if (historicalReplay && changed?.id) {
+        const current = await request(`/review/scopes/${model.scope.id}/hydrate`, 'POST', { ids: [changed.id] });
+        changed = current.comments?.[0];
+      }
+      if (!changed && result.result?.comment_id) {
+        const hydrated = await request(`/review/scopes/${model.scope.id}/hydrate`, 'POST', { ids: [result.result.comment_id] });
+        changed = hydrated.comments?.[0];
+      }
+      const nextVersion = Math.max(model.version, Number(result.scope_version));
+      const nextCursor = Math.max(model.cursor, Number(result.event_cursor));
+      if (changed) {
+        model = mergeHydratedComments(model, [changed], nextVersion, nextCursor);
+        if (model.decision && !historicalReplay) model.decision = {
+          ...model.decision,
+          blocking_count: Math.max(0, Number(model.decision.blocking_count ?? 0) + blockingDelta(before, changed)),
+        };
+      } else {
+        model.version = nextVersion;
+        model.cursor = nextCursor;
+      }
+    }
     mutationKeys.acknowledge(operation, payload);
-    model.version = result.scope_version;
-    model.cursor = result.event_cursor;
-    if (operation === 'cursor') { model.readCursor = Number(result.result?.event_cursor ?? model.cursor); model.unreadCount = 0; }
-    if (result.result?.comment) model = mergeHydratedComments(model, [result.result.comment], result.scope_version, result.event_cursor);
     render(); return result;
   } catch (error) {
     if (Number(error?.status) >= 400 && Number(error?.status) < 500) mutationKeys.acknowledge(operation, payload);
-    if (error.status === 409) await reloadSnapshot();
+    if (error.status === 409 && operation !== 'cursor') await reloadSnapshot();
     throw error;
   } finally { mutating = false; renderComments(); }
 }
@@ -287,12 +351,15 @@ async function digestFile(file) {
   return [...digest].map(value => value.toString(16).padStart(2, '0')).join('');
 }
 
-async function uploadAttachments(commentId, files) {
-  for (const file of files) {
+async function uploadAttachments(commentId, attachments) {
+  for (const attachment of attachments) {
+    const { id, file } = attachment;
     if (file.size < 1 || file.size > 20 * 1024 * 1024) throw new Error(`${file.name}: ไฟล์ต้องไม่เกิน 20 MiB`);
     const reserved = await request(`/review/scopes/${model.scope.id}/comments/${commentId}/attachments`, 'POST', {
-      id: crypto.randomUUID(), filename: file.name, mime_type: file.type, byte_size: file.size, sha256_hex: await digestFile(file),
+      id, filename: file.name, mime_type: file.type, byte_size: file.size, sha256_hex: await digestFile(file),
     });
+    if (reserved.committed === true && reserved.attachment?.id === id) continue;
+    if (typeof reserved.upload_url !== 'string') throw new Error(`${file.name}: ระบบไม่ยืนยันจุดอัปโหลด`);
     const response = await fetch(reserved.upload_url, { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': file.type }, body: file });
     if (!response.ok) throw new Error(`${file.name}: อัปโหลดไม่สำเร็จ`);
   }
@@ -340,18 +407,23 @@ async function refreshDelta({ signal } = {}) {
   while (hasMore) {
     const delta = await request(`/review/scopes/${model.scope.id}/delta?after=${model.cursor}&limit=100`, 'GET', undefined, { signal });
     const events = delta.events ?? [];
+    const caughtUp = delta.has_more !== true && Number(delta.next_cursor) === Number(delta.event_cursor);
+    const appliedVersion = caughtUp ? Number(delta.scope_version) : model.version;
     if (events.some(event => event.type === 'fields_changed')) { await reloadSnapshot(); return true; }
     const ids = [...new Set(events.map(event => event.comment_id).filter(Boolean))];
     if (ids.length) {
       const hydrated = await request(`/review/scopes/${model.scope.id}/hydrate`, 'POST', { ids }, { signal });
-      model = mergeHydratedComments(model, hydrated.comments, hydrated.scope_version, hydrated.event_cursor);
+      model = mergeHydratedComments(model, hydrated.comments, appliedVersion, delta.next_cursor);
+      if (model.decision) {
+        const state = await request(`/review/scopes/${model.scope.id}?limit=1&replies=0`, 'GET', undefined, { signal });
+        if (state.decision) model.decision = { ...model.decision, blocking_count: Number(state.decision.blocking_count ?? 0) };
+      }
       applied = true;
     } else {
-      model.version = delta.scope_version;
+      model.version = appliedVersion;
       model.cursor = delta.next_cursor;
     }
     hasMore = delta.has_more === true;
-    if (!hasMore) model.cursor = Math.max(model.cursor, delta.event_cursor ?? model.cursor);
   }
   if (applied) render();
   if (model.cursor > model.readCursor && !mutating) mutate('cursor', { event_cursor: model.cursor }).catch(() => {});
@@ -404,7 +476,7 @@ function bind() {
   byId('review-speed').addEventListener('change', event => { video.playbackRate = Number(event.target.value); });
   byId('review-fullscreen').addEventListener('click', () => stage.requestFullscreen?.());
   byId('review-download').addEventListener('click', async () => {
-    try { window.location.assign(await exchangeMedia('download')); } catch (error) { showError(error); }
+    try { window.location.assign((await exchangeMedia('download')).url); } catch (error) { showError(error); }
   });
   timeline.addEventListener('pointerdown', seekFromTimeline);
   timeline.addEventListener('keydown', event => {
@@ -430,15 +502,31 @@ function bind() {
     const body = byId('review-comment-body').value.trim(); if (!body) return;
     const root = selectedRoot();
     const operation = composerMode.operation;
-    const commentId = operation === 'edit' ? composerMode.commentId : crypto.randomUUID();
-    const payload = operation === 'root'
-      ? { id: commentId, body, frame_ms: Math.round(video.currentTime * 1000), frame_index: currentFrame(), blocking: true, annotation: pendingAnnotation }
-      : operation === 'reply' ? { id: commentId, parent_id: root?.id, body } : { comment_id: commentId, body };
     const files = [...byId('review-attachment-input').files];
+    const signature = JSON.stringify([operation, composerMode.commentId, body, files.map(file => [file.name, file.size, file.lastModified])]);
+    if (!composerAttempt || composerAttempt.signature !== signature) {
+      const commentId = operation === 'edit' ? composerMode.commentId : crypto.randomUUID();
+      composerAttempt = {
+        signature,
+        commentId,
+        payload: operation === 'root'
+          ? { id: commentId, body, frame_ms: Math.round(video.currentTime * 1000), frame_index: currentFrame(), blocking: true, annotation: pendingAnnotation }
+          : operation === 'reply' ? { id: commentId, parent_id: root?.id, body } : { comment_id: commentId, body },
+        attachments: files.map(file => ({ id: crypto.randomUUID(), file })),
+        posted: false,
+      };
+    }
     try {
-      await mutate(operation, payload);
-      if (files.length) { await uploadAttachments(commentId, files); await reloadSnapshot(); }
+      if (!composerAttempt.posted) {
+        await mutate(operation, composerAttempt.payload);
+        composerAttempt.posted = true;
+      }
+      if (composerAttempt.attachments.length) {
+        await uploadAttachments(composerAttempt.commentId, composerAttempt.attachments);
+        await reloadSnapshot();
+      }
       byId('review-comment-body').value = ''; byId('review-attachment-input').value = ''; pendingAnnotation = null;
+      composerAttempt = null;
       composerMode = { operation: model.capabilities.create_root ? 'root' : 'reply', commentId: model.selectedId };
       byId('review-composer-feedback').textContent = 'บันทึกแล้ว'; render();
     }
@@ -457,11 +545,16 @@ function bind() {
   byId('review-fields-form').addEventListener('submit', async event => {
     event.preventDefault();
     const fields = Object.fromEntries([...new FormData(event.currentTarget)].filter(([, value]) => String(value).trim()).map(([key, value]) => [key, String(value).trim()]));
-    const payload = { version: model.version, fields };
-    const requestId = mutationKeys.for('fields', payload);
+    const payload = { fields };
+    const envelope = mutationKeys.envelope('fields', payload, model.version);
     try {
-      const result = await request(`/review/scopes/${model.scope.id}/fields`, 'POST', { ...payload, request_id: requestId });
-      mutationKeys.acknowledge('fields', payload); model.version = result.scope_version; model.cursor = result.event_cursor; model.scope.fields = result.result.fields;
+      const result = await request(`/review/scopes/${model.scope.id}/fields`, 'POST', {
+        version: envelope.version, fields, request_id: envelope.requestId,
+      });
+      mutationKeys.acknowledge('fields', payload);
+      if (Number(result.event_cursor) > model.cursor) {
+        model.version = result.scope_version; model.cursor = result.event_cursor; model.scope.fields = result.result.fields;
+      }
       byId('review-fields-feedback').textContent = 'บันทึกแล้ว'; renderFields();
     } catch (error) { if (Number(error?.status) >= 400 && Number(error?.status) < 500) mutationKeys.acknowledge('fields', payload); byId('review-fields-feedback').textContent = error.message; }
   });
@@ -469,8 +562,11 @@ function bind() {
   byId('review-return').addEventListener('click', () => submitDecision('return'));
   for (const event of ['timeupdate', 'play', 'pause', 'seeked', 'loadedmetadata']) video.addEventListener(event, updatePlayback);
   window.addEventListener('resize', renderAnnotation);
-  video.addEventListener('canplay', () => { stage.dataset.ready = 'true'; byId('review-download').disabled = false; });
-  video.addEventListener('error', () => showError(new Error('เปิดวิดีโอจาก LAN Media Agent ไม่สำเร็จ')));
+  video.addEventListener('canplay', () => {
+    mediaFailureCount = 0; clearTimeout(mediaRetryTimer);
+    stage.dataset.ready = 'true'; byId('review-download').disabled = false;
+  });
+  video.addEventListener('error', () => handleMediaFailure());
   document.addEventListener('keydown', event => {
     if (event.target.matches('input, textarea, select, button')) return;
     if (event.code === 'Space') { event.preventDefault(); toggle(); }
@@ -509,7 +605,7 @@ async function boot() {
     refresh: refreshDelta,
     onError(error) { setConnection('ขาดการเชื่อมต่อ · กำลังลองใหม่', 'offline'); if (!navigator.onLine) return; console.warn(error); },
   });
-  loadMedia().catch(showError);
+  renewMedia(false).catch(handleMediaFailure);
 }
 
 boot().catch(error => { byId('review-app').setAttribute('aria-busy', 'false'); setConnection('เปิดไม่สำเร็จ', 'offline'); showError(error); });

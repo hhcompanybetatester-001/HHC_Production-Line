@@ -199,8 +199,8 @@ export async function uploadArtifact(request, uploads, projectId, stageId, file,
   return reservation.id;
 }
 
-function reviewVideoKey(projectId, stageId, file) {
-  return ['hamhang-review-video', projectId, stageId, file.name, file.size, file.lastModified].join(':');
+export function reviewVideoKey(projectId, stageId, file, attemptKey = '') {
+  return ['hamhang-review-video', projectId, stageId, attemptKey, file.name, file.size, file.lastModified].join(':');
 }
 
 function xhrMediaTransfer({ url, token, body, onProgress = () => {} }) {
@@ -226,12 +226,13 @@ export async function uploadReviewVideo(request, uploads, projectId, stageId, fi
   transfer = xhrMediaTransfer,
   onProgress = () => {},
   persistence,
+  attemptKey = '',
 } = {}) {
   if (!(file instanceof Blob) || file.type !== 'video/mp4' || !/\.mp4$/i.test(file.name ?? '') ||
       !Number.isSafeInteger(file.size) || file.size < 1 || file.size > REVIEW_VIDEO_LIMIT) {
     throw new Error('เลือกวิดีโอ MP4/H.264 ขนาดมากกว่า 0 และไม่เกิน 2 GiB');
   }
-  const key = reviewVideoKey(projectId, stageId, file);
+  const key = reviewVideoKey(projectId, stageId, file, attemptKey);
   let upload = uploads.get(key);
   const persisted = persistence?.getItem(key);
   if (!upload) {
@@ -244,6 +245,11 @@ export async function uploadReviewVideo(request, uploads, projectId, stageId, fi
     id: upload.id, project_id: projectId, stage_id: stageId, filename: file.name, byte_size: file.size,
   });
   if (reserved.committed === true && reserved.artifact?.id === upload.id && reserved.artifact.uploaded === true) return upload.id;
+  if (reserved.expired === true && reserved.artifact?.id === upload.id && reserved.artifact.media_state === 'expired') {
+    uploads.delete(key);
+    try { persistence?.removeItem(key); } catch {}
+    throw new Error('Media Agent reservation หมดอายุแล้ว กรุณาลองส่งอีกครั้งเพื่อสร้างรายการใหม่');
+  }
   if (reserved.artifact?.id !== upload.id || reserved.artifact?.media_state !== 'reserved' ||
       typeof reserved.agent_origin !== 'string' || typeof reserved.ticket !== 'string') {
     throw new Error('Media Agent reservation ไม่ถูกต้อง');
@@ -252,6 +258,11 @@ export async function uploadReviewVideo(request, uploads, projectId, stageId, fi
     url: reserved.agent_origin + '/v1/media/' + encodeURIComponent(upload.id), token: reserved.ticket,
     body: file, onProgress,
   });
+  if (['deleted', 'expired'].includes(result?.state)) {
+    uploads.delete(key);
+    try { persistence?.removeItem(key); } catch {}
+    throw new Error('Media Agent ยกเลิก reservation นี้แล้ว กรุณาลองส่งอีกครั้งเพื่อสร้างรายการใหม่');
+  }
   if (result?.state !== 'committed') throw new Error('วิดีโอกำลังรอ Media Agent ยืนยัน กรุณาลองส่งอีกครั้ง');
   return upload.id;
 }
@@ -1283,7 +1294,7 @@ function initialize() {
           '<input type="file" name="artifacts" multiple accept="'
           + (stage.review_video ? MIME.filter(type => !type.startsWith('video/')) : MIME).join(',')
           + '" aria-describedby="wf-file-limit"'
-          + (stage.submission_kind === 'text' ? '' : ' required') + '>', stage.submission_kind !== 'text')
+          + (stage.submission_kind === 'text' || stage.review_video ? '' : ' required') + '>', stage.submission_kind !== 'text' && !stage.review_video)
         + '<p class="muted" id="wf-file-limit">' + fileHelp + '</p>';
     } else if (['approve', 'return'].includes(type) && detail.capabilities.review && slot) {
       title = type === 'approve' ? 'อนุมัติฉบับที่ส่ง' : 'ส่งฉบับกลับแก้ไข';
@@ -1355,14 +1366,14 @@ function initialize() {
         throw new Error('กรุณากรอกเหตุผลหรือรายละเอียด');
       }
       if (type === 'submit') {
-        const stage = currentStage(detail).stage;
+        const { stage, live } = currentStage(detail);
         const body = String(data.get('body') ?? '').trim();
         const link = String(data.get('link') ?? '').trim();
         const selected = [...dialogForm.elements.artifacts.files];
         const reviewFile = stage.review_video ? dialogForm.elements.review_video.files[0] : null;
         if (stage.submission_kind === 'text' && !body) throw new Error('กรุณากรอกข้อความที่ต้องส่ง');
         if ((link || stage.submission_kind === 'link') && !webLink(link)) throw new Error('กรุณาระบุลิงก์ http หรือ https');
-        if (stage.submission_kind !== 'text' && !selected.length) throw new Error('กรุณาแนบไฟล์หลักฐาน');
+        if (stage.submission_kind !== 'text' && !stage.review_video && !selected.length) throw new Error('กรุณาแนบไฟล์หลักฐาน');
         if (selected.length > 20) throw new Error('แนบไฟล์ได้สูงสุด 20 ไฟล์ต่อฉบับ');
         if (stage.review_video && !reviewFile) throw new Error('กรุณาเลือกวิดีโอ MP4 สำหรับ Review');
         if (stage.review_video && selected.some(file => file.type.startsWith('video/'))) {
@@ -1376,6 +1387,7 @@ function initialize() {
           setFeedback('กำลังส่งวิดีโอไปยัง LAN Media Agent…', false, dialogFeedback);
           reviewArtifactId = await uploadReviewVideo(request, videoUploads, projectId, stageId, reviewFile, {
             persistence: window.sessionStorage,
+            attemptKey: String(live.submissions?.length ?? 0),
             onProgress(loaded, total) {
               if (progress) { progress.max = total || 1; progress.value = loaded; }
               if (label) label.textContent = 'อัปโหลด ' + Math.floor(loaded / (total || 1) * 100) + '%';

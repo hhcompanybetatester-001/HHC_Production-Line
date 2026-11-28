@@ -73,7 +73,7 @@ Deno.serve(async request => {
       const failureCode = succeeded ? null : 'storage_' + String(removal.status).slice(0, 3);
       const marked = await call('/rest/v1/rpc/uat_review_cleanup_mark', {
         method: 'POST',
-        body: JSON.stringify({ target_attachment: item.id, deletion_succeeded: succeeded, failure_code: failureCode }),
+        body: JSON.stringify({ target_attachment: item.id, deletion_succeeded: succeeded, cleanup_failure_code: failureCode }),
       });
       await marked.body?.cancel();
       if (succeeded && marked.ok) deleted += 1;

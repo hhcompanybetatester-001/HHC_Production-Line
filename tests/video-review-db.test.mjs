@@ -149,6 +149,29 @@ test('a committed LAN MP4 materializes one immutable actor-scoped review scope',
   );
 });
 
+test('expiry and commit callbacks serialize so a lost committed acknowledgement can never delete the video', async () => {
+  const project = await startVideoProject();
+  const stageId = active(project).id;
+  const reserve = async suffix => {
+    const id = randomUUID(); const bytes = 2048; const digest = suffix.repeat(64); const commitId = randomUUID();
+    await reviewRpc(users.author, 'media_reserve', [project.id, stageId, id, `race-${suffix}.mp4`, bytes, null]);
+    return { id, bytes, digest, commitId };
+  };
+  const expired = await reserve('7');
+  const expiredRow = await internalReviewRpc('media_expire', [expired.id, expired.commitId, expired.digest, expired.bytes], { 'x-review-media-key': setupKey });
+  assert.equal(expiredRow.media_state, 'expired');
+  const expiredRetry = await reviewRpc(users.author, 'media_reserve', [project.id, stageId, expired.id, 'race-7.mp4', expired.bytes, null]);
+  assert.equal(expiredRetry.media_state, 'expired');
+  await assert.rejects(internalReviewRpc('media_commit', [expired.id, expired.commitId, expired.digest, expired.bytes, validProbe], { 'x-review-media-key': setupKey }), conflict);
+
+  const won = await reserve('8');
+  const committed = await internalReviewRpc('media_commit', [won.id, won.commitId, won.digest, won.bytes, validProbe], { 'x-review-media-key': setupKey });
+  const retried = await internalReviewRpc('media_expire', [won.id, won.commitId, won.digest, won.bytes], { 'x-review-media-key': setupKey });
+  assert.equal(retried.media_state, 'committed');
+  assert.equal(retried.media_commit_id, committed.media_commit_id);
+  assert.equal(retried.sha256_hex, committed.sha256_hex);
+});
+
 test('root, reply, completion, edit, delete, reaction, cursor and receipts preserve role boundaries and event order', async () => {
   let project = await startVideoProject();
   project = await submitVideo(project, await commitVideo(project, 'b'));
@@ -289,13 +312,39 @@ test('current blocking roots serialize approval while an old returned revision n
   assert.equal(scope.scope.returned_owner_id, users.reviewB);
   assert.equal(scope.capabilities.complete_root, true);
 
+  const ownEdit = await reviewRpc(users.reviewA, 'mutate', [scope.scope.id, scope.scope.version, 'edit', {
+    comment_id: blockingId, body: 'แก้ข้อความเดิมของตัวเองได้ แต่ไม่มีสิทธิ์คุมรอบแล้ว',
+  }, randomUUID()]);
+  for (const [operation, payload] of [
+    ['root', { id: randomUUID(), body: 'ห้ามสร้าง root หลัง Return', frame_ms: 1, frame_index: 0, blocking: true }],
+    ['reply', { id: randomUUID(), parent_id: blockingId, body: 'อดีต reviewer ต้อง view-only' }],
+    ['react', { comment_id: blockingId, emoji: '👍', active: true }],
+    ['complete', { comment_id: blockingId }],
+  ]) await assert.rejects(reviewRpc(users.reviewA, 'mutate', [scope.scope.id, ownEdit.scope_version, operation, payload, randomUUID()]), forbidden);
+  await assert.rejects(reviewRpc(users.reviewA, 'attachment_reserve', [
+    scope.scope.id, blockingId, randomUUID(), 'late-evidence.png', 'image/png', 1, '6'.repeat(64),
+  ]), forbidden);
+  const editorReply = await reviewRpc(users.author, 'mutate', [scope.scope.id, ownEdit.scope_version, 'reply', {
+    id: randomUUID(), parent_id: blockingId, body: 'Editor ยังตอบกลับในช่วงแก้ไขได้',
+  }, randomUUID()]);
+  const returnedComplete = await reviewRpc(users.reviewB, 'mutate', [scope.scope.id, editorReply.scope_version, 'complete', { comment_id: blockingId }, randomUUID()]);
+  assert.equal(returnedComplete.result.comment.completed_by, users.reviewB);
+
   project = await submitVideo(project, await commitVideo(project, 'f'));
   const replacementScope = await scopeFor(users.reviewA, project);
   assert.equal(replacementScope.scope.status, 'pending');
   const oldScope = await reviewRpc(users.reviewA, 'resolve', [project.id, active(project).submissions[0].id]);
   assert.equal(oldScope.scope.status, 'superseded');
   assert.equal(oldScope.roots[0].id, blockingId);
-  assert.equal(oldScope.roots[0].completed_at, null);
+  assert.equal(oldScope.roots[0].completed_at !== null, true);
+  await assert.rejects(reviewRpc(users.reviewA, 'mutate', [oldScope.scope.id, oldScope.scope.version, 'edit', {
+    comment_id: blockingId, body: 'ห้ามแก้ scope ที่ superseded แล้ว',
+  }, randomUUID()]), forbidden);
+  const archivedPlannerView = await reviewRpc(users.planner, 'snapshot', [oldScope.scope.id, 0, 1, 0]);
+  assert.equal(archivedPlannerView.capabilities.edit_fields, false);
+  await assert.rejects(reviewRpc(users.planner, 'fields_update', [
+    oldScope.scope.id, oldScope.scope.version, { campaign: 'late edit' }, randomUUID(),
+  ]), forbidden);
 
   project = await command(users.reviewA, project.id, project.version, 'decide', votePayload(project, 0));
   project = await command(users.reviewB, project.id, project.version, 'decide', votePayload(project, 1));
@@ -331,6 +380,9 @@ test('private comment attachments reserve, attest and read only inside their aut
   const bucket = 'uat-review-attachments';
   await assert.rejects(as(users.author, tx => tx.query('insert into storage.objects values($1,$2)', [bucket, reserved.path])), forbidden);
   await as(users.reviewA, tx => tx.query('insert into storage.objects values($1,$2)', [bucket, reserved.path]));
+  assert.equal((await as(users.reviewA, tx => tx.query(
+    'select count(*)::integer as count from storage.objects where bucket_id=$1 and name=$2', [bucket, reserved.path],
+  ))).rows[0].count, 1);
   await assert.rejects(reviewRpc(users.reviewA, 'attachment_complete', [attachmentId, digest, 128]), forbidden);
   const committed = await reviewRpc(users.reviewA, 'attachment_complete', [attachmentId, digest, 128], { 'x-review-media-key': setupKey });
   assert.equal(committed.state, 'committed');
@@ -346,6 +398,18 @@ test('private comment attachments reserve, attest and read only inside their aut
     await reviewRpc(users.reviewA, 'attachment_reserve', [scopeId, rootId, randomUUID(), `reference-${index}.png`, 'image/png', 1, String(index + 1).repeat(64)]);
   }
   await assert.rejects(reviewRpc(users.reviewA, 'attachment_reserve', [scopeId, rootId, randomUUID(), 'sixth.png', 'image/png', 1, '8'.repeat(64)]), invalid);
+
+  const beforeDelete = await reviewRpc(users.reviewA, 'snapshot', [scopeId, 0, 50, 20]);
+  await reviewRpc(users.reviewA, 'mutate', [scopeId, beforeDelete.scope.version, 'delete', { comment_id: rootId }, randomUUID()]);
+  const attachmentRows = (await db.query('select state from uat_private.review_attachment where comment_id=$1 order by id', [rootId])).rows;
+  assert.equal(attachmentRows.every(row => row.state === 'abandoned'), true);
+  const afterDelete = await reviewRpc(users.reviewA, 'snapshot', [scopeId, 0, 50, 20]);
+  assert.deepEqual(afterDelete.roots[0].attachments, []);
+  await assert.rejects(reviewRpc(users.reviewA, 'attachment_read', [attachmentId]), forbidden);
+  assert.equal((await as(users.reviewA, tx => tx.query(
+    'select count(*)::integer as count from storage.objects where bucket_id=$1 and name=$2', [bucket, reserved.path],
+  ))).rows[0].count, 0);
+  await db.query("update uat_private.review_attachment set state='deleted' where comment_id=$1", [rootId]);
 });
 
 test('planner-owned Fields metadata is versioned, idempotent, actor-scoped, and emits realtime cursor state', async () => {

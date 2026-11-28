@@ -49,7 +49,7 @@ export async function createMediaAgentStore(dataDirectory) {
     mediaDirectory,
     temporaryDirectory,
     mediaPath: artifactId => join(mediaDirectory, artifactId + '.mp4'),
-    temporaryPath: artifactId => join(temporaryDirectory, artifactId + '.' + crypto.randomUUID() + '.part'),
+    temporaryPath: artifactId => join(temporaryDirectory, artifactId + '.part'),
     get: async artifactId => copy(records.get(artifactId)),
     list: async () => [...records.values()].map(copy),
     create: async record => {
@@ -63,6 +63,13 @@ export async function createMediaAgentStore(dataDirectory) {
     },
     removeBytes: async artifactId => {
       await rm(join(mediaDirectory, artifactId + '.mp4'), { force: true });
+    },
+    removeTemporary: async artifactId => {
+      for (const name of await readdir(temporaryDirectory)) {
+        if (name === artifactId + '.part' || name.startsWith(artifactId + '.') && name.endsWith('.part')) {
+          await rm(join(temporaryDirectory, name), { force: true });
+        }
+      }
     },
     exclusive: async (artifactId, operation) => {
       const previous = locks.get(artifactId) ?? Promise.resolve();

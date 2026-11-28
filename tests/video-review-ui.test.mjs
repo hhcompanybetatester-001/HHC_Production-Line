@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
-  appendRootPage, commentTypeMatches, createGenerationGuard, createMutationKeyer, createReviewModel, frameForMilliseconds,
-  markerPosition, mergeHydratedComments, millisecondsForFrame, smpteTimecode,
+  appendRootPage, blockingDelta, commentTypeMatches, createGenerationGuard, createMutationKeyer, createReviewModel, frameForMilliseconds,
+  markerPosition, mergeHydratedComments, millisecondsForFrame, secondsForFrame, smpteTimecode,
 } from '../public/review-model.js';
 import { annotationToSvg, normalizeAnnotation, normalizedVideoPoint, videoContentRect } from '../public/review-annotations.js';
 
@@ -21,6 +21,23 @@ test('SMPTE conversion, exact frame seeking, and marker positions use the author
   assert.equal(smpteTimecode(30, probe), '00:00:01:00');
   assert.equal(smpteTimecode(1798, probe), '00:00:59:28');
   assert.equal(markerPosition(900, probe), 50.05);
+  for (const frameRate of [30, 60]) {
+    const exact = { fps_num: frameRate, fps_den: 1 };
+    let seconds = 0;
+    for (let expected = 1; expected <= 4; expected += 1) {
+      seconds = Math.floor(secondsForFrame(frameForMilliseconds(seconds * 1000, exact) + 1, exact) * 1_000_000) / 1_000_000;
+      assert.equal(frameForMilliseconds(seconds * 1000, exact), expected);
+    }
+  }
+});
+
+test('blocking count deltas follow root completion, reopening, creation, and deletion', () => {
+  const open = { ...root(1), blocking: true, deleted_at: null };
+  assert.equal(blockingDelta(null, open), 1);
+  assert.equal(blockingDelta(open, { ...open, completed_at: '2026-11-28T00:00:00Z' }), -1);
+  assert.equal(blockingDelta({ ...open, completed_at: '2026-11-28T00:00:00Z' }, open), 1);
+  assert.equal(blockingDelta(open, { ...open, deleted_at: '2026-11-28T00:00:00Z' }), -1);
+  assert.equal(blockingDelta(open, { ...open, body: 'edited' }), 0);
 });
 
 test('root pagination de-duplicates comments and hydration preserves the active selection', () => {
@@ -56,6 +73,9 @@ test('mutation keys survive ambiguous retries and rotate only after a definitive
   assert.notEqual(keys.for('root', { body: 'changed' }), first);
   keys.acknowledge('root', { body: 'same' });
   assert.notEqual(keys.for('root', { body: 'same' }), first);
+  const envelope = keys.envelope('reply', { body: 'durable' }, 7);
+  assert.deepEqual(keys.envelope('reply', { body: 'durable' }, 9), envelope);
+  assert.equal(envelope.version, 7);
 });
 
 test('person/type/status filters recognize mentions, hashtags, attachments, annotations, and reactions', () => {
@@ -99,6 +119,14 @@ test('review shell is semantic, accessible, responsive, and obtains all private 
   assert.match(js, /\/attachments/);
   assert.match(js, /operation: 'edit'|mutate\('edit'/);
   assert.match(js, /operation: 'delete'|mutate\('delete'/);
+  assert.match(js, /delta\.next_cursor/);
+  assert.doesNotMatch(js, /mergeHydratedComments\(model, hydrated\.comments, hydrated\.scope_version, hydrated\.event_cursor\)/);
+  assert.match(js, /mediaRefreshTimer/);
+  assert.match(js, /mediaFailureCount >= 3/);
+  assert.match(js, /composerAttempt/);
+  assert.match(js, /historicalReplay/);
+  assert.match(js, /reserved\.committed/);
+  assert.match(js, /appendAttachments\(li, reply\.attachments/);
   assert.doesNotMatch(js, /localStorage/);
   assert.doesNotMatch(js, /SUPABASE|service_role|REVIEW_MEDIA_TICKET_KEY/);
 });

@@ -20,6 +20,7 @@
   "vars": {
     "APP_ENV": "UAT",
     "APP_MODULES": "planner",
+    "REVIEW_MEDIA_AGENT_ORIGIN": "https://media.uat.hamhang.local:9443",
     "GOOGLE_CALENDAR_ORIGIN": "https://hhc-production-line.hhcompanybetatester.workers.dev"
   }
 }

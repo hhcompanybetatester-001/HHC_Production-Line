@@ -4,13 +4,22 @@ SETUP_WORKER_KEY=use-a-random-64-character-hex-secret-for-local-activation
 REVIEW_MEDIA_TICKET_KEY=use-a-different-random-secret-with-at-least-32-characters
 REVIEW_AGENT_MESSAGE_KEY=use-another-different-random-secret-with-at-least-32-characters
 REVIEW_MEDIA_AGENT_ORIGIN=https://media.uat.hamhang.local:9443
+REVIEW_UAT_ORIGIN=https://uat.hamhang.local:8787
 REVIEW_CLEANUP_TOKEN=use-a-random-64-character-hex-secret-shared-with-the-cleanup-edge-function
 
 # LAN Media Agent process (use a trusted office-DNS HTTPS certificate)
-REVIEW_WORKER_ORIGIN=https://uat.hamhang.local
+REVIEW_WORKER_ORIGIN=https://uat.hamhang.local:8787
+REVIEW_WORKER_TLS_KEY=C:/secure/hamhang-uat.key
+REVIEW_WORKER_TLS_CERT=C:/secure/hamhang-uat.crt
 REVIEW_MEDIA_DATA_DIR=./review-media-data
 REVIEW_MEDIA_BIND_HOST=0.0.0.0
 REVIEW_MEDIA_TLS_KEY=C:/secure/hamhang-media-agent.key
 REVIEW_MEDIA_TLS_CERT=C:/secure/hamhang-media-agent.crt
 FFPROBE_PATH=ffprobe
+
+# Optional authenticated smoke (copy the signed-in Cookie header only on the UAT host)
+# REVIEW_UAT_SCOPE_ID=00000000-0000-4000-8000-000000000000
+# REVIEW_UAT_COOKIE=__Host-hamhang_session=...
+# REVIEW_UAT_OBSERVER_COOKIE=__Host-hamhang_session=...
+# REVIEW_UAT_SMOKE_MUTATE=false
 

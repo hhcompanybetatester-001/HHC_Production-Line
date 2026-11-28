@@ -62,7 +62,7 @@ export const isReviewApi = pathname => pathname === prefix || pathname.startsWit
 
 export function isReviewAsset(pathname) {
   try { pathname = decodeURIComponent(pathname); } catch { return false; }
-  return /^\/+review(?:[/.]|$)/.test(pathname);
+  return /^\/+review(?:[./-]|$)/.test(pathname);
 }
 
 async function boundedBody(message, limit, sizeError = new ReviewError(413, 'body_too_large')) {
@@ -184,9 +184,10 @@ async function snapshot(db, scopeId, url) {
 function reservation(value, input) {
   if (!object(value) || value.id !== input.artifact_id || value.project_id !== input.target_project || value.stage_id !== input.target_stage ||
       value.filename !== input.filename || value.mime_type !== 'video/mp4' || value.byte_size !== input.byte_size ||
-      value.storage_kind !== 'lan' || !['reserved', 'committed'].includes(value.media_state) ||
+      value.storage_kind !== 'lan' || !['reserved', 'committed', 'expired'].includes(value.media_state) ||
       (value.media_state === 'reserved' && (value.sha256_hex !== null || value.uploaded !== false)) ||
-      (value.media_state === 'committed' && (!digestPattern.test(value.sha256_hex ?? '') || value.uploaded !== true))) {
+      (value.media_state === 'committed' && (!digestPattern.test(value.sha256_hex ?? '') || value.uploaded !== true)) ||
+      (value.media_state === 'expired' && (!digestPattern.test(value.sha256_hex ?? '') || value.uploaded !== false))) {
     fail(502, 'review_invalid_response');
   }
   return value;
@@ -202,6 +203,7 @@ async function mediaReservation(request, env, db) {
   const args = { target_project, target_stage, artifact_id, filename: input.filename, byte_size: input.byte_size, sha256_hex: null };
   const artifact = reservation(await db.rpc('media_reserve', args), args);
   if (artifact.media_state === 'committed') return json({ artifact, committed: true });
+  if (artifact.media_state === 'expired') return json({ artifact, expired: true });
   const now = Math.floor(Date.now() / 1000);
   const ticket = await signMediaTicket(env, {
     artifact_id,
@@ -302,8 +304,9 @@ async function attachmentReservation(request, db, scopeId, commentId) {
   const value = await db.rpc('attachment_reserve', args);
   if (value.id !== attachment_id || value.scope_id !== scopeId || value.comment_id !== commentId || value.path !== scopeId + '/' + attachment_id ||
       value.filename !== input.filename || value.mime_type !== input.mime_type || value.byte_size !== input.byte_size ||
-      value.sha256_hex !== input.sha256_hex || value.state !== 'reserved') fail(502, 'review_invalid_response');
-  return json({ attachment: value, upload_url: prefix + '/attachments/' + attachment_id }, 201);
+      value.sha256_hex !== input.sha256_hex || !['reserved', 'committed'].includes(value.state)) fail(502, 'review_invalid_response');
+  if (value.state === 'committed') return json({ attachment: value, committed: true });
+  return json({ attachment: value, upload_url: prefix + '/attachments/' + attachment_id, committed: false }, 201);
 }
 
 async function sha256(bytes) {
@@ -329,18 +332,21 @@ async function attachmentBytes(request, env, db, id) {
   const metadata = validateAttachment(await db.rpc('attachment_read', { target_attachment: id }), id);
   const storagePath = '/storage/v1/object/' + (request.method === 'GET' ? 'authenticated/' : '') + attachmentBucket + '/' + metadata.path;
   if (request.method === 'PUT') {
-    if (metadata.state !== 'reserved' || request.headers.get('content-type')?.split(';', 1)[0].toLowerCase() !== metadata.mime_type) fail(400, 'review_invalid');
+    if (request.headers.get('content-type')?.split(';', 1)[0].toLowerCase() !== metadata.mime_type) fail(400, 'review_invalid');
     const bytes = await boundedBody(request, metadata.byte_size);
     if (bytes.byteLength !== metadata.byte_size || await sha256(bytes) !== metadata.sha256_hex) fail(400, 'review_invalid');
-    const stored = await db.call(storagePath, { method: 'POST', headers: { 'content-type': metadata.mime_type, 'x-upsert': 'false' }, body: bytes });
-    if (!stored.ok && stored.status !== 409) { await stored.body?.cancel(); fail(502, 'review_unavailable'); }
-    await stored.body?.cancel();
+    if (metadata.state === 'reserved') {
+      const stored = await db.call(storagePath, { method: 'POST', headers: { 'content-type': metadata.mime_type, 'x-upsert': 'false' }, body: bytes });
+      if (!stored.ok && stored.status !== 409) { await stored.body?.cancel(); fail(502, 'review_unavailable'); }
+      await stored.body?.cancel();
+    }
     const retained = await db.call('/storage/v1/object/authenticated/' + attachmentBucket + '/' + metadata.path);
     if (!retained.ok) { await retained.body?.cancel(); fail(retained.status === 404 ? 409 : 502, retained.status === 404 ? 'review_conflict' : 'review_unavailable'); }
     const retainedType = retained.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
     if (retainedType !== metadata.mime_type) { await retained.body?.cancel(); fail(409, 'review_conflict'); }
     const retainedBytes = await boundedBody(retained, metadata.byte_size, new ReviewError(409, 'review_conflict'));
     if (retainedBytes.byteLength !== metadata.byte_size || await sha256(retainedBytes) !== metadata.sha256_hex) fail(409, 'review_conflict');
+    if (metadata.state === 'committed') return json(metadata);
     const complete = validateAttachment(await db.rpc('attachment_complete', {
       target_attachment: id, verified_sha256_hex: metadata.sha256_hex, verified_byte_size: metadata.byte_size,
     }, { headers: { 'x-review-media-key': env.SETUP_WORKER_KEY } }), id);
@@ -377,8 +383,17 @@ async function internalCommit(request, env) {
   if (!validAgentCommit(body)) fail(400, 'media_callback_invalid');
   const now = Math.floor(Date.now() / 1000);
   if (now > body.expires_at) {
+    const state = await database(env, null).rpc('media_expire', {
+      target_artifact: body.artifact_id, commit_id: body.commit_id,
+      verified_sha256_hex: body.sha256, verified_byte_size: body.byte_size,
+    }, { headers: { 'x-review-media-key': env.SETUP_WORKER_KEY } });
+    if (state.id !== body.artifact_id || state.media_commit_id !== body.commit_id || !['committed', 'expired'].includes(state.media_state)) {
+      fail(502, 'review_invalid_response');
+    }
+    const committed = state.media_state === 'committed';
     return json({ acknowledgement: await signAgentMessage(env, {
-      kind: 'media_commit_ack', state: 'expired', artifact_id: body.artifact_id, commit_id: body.commit_id,
+      kind: 'media_commit_ack', state: committed ? 'committed' : 'expired', artifact_id: body.artifact_id, commit_id: body.commit_id,
+      ...(committed ? { committed_at: state.media_committed_at } : {}),
     }) });
   }
   const committed = await database(env, null).rpc('media_commit', {

@@ -19,7 +19,8 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
   const runtime = new Miniflare(convertV4MiniflareOptions({ workers: ['PROD', 'UAT'].map(environment => ({
     name: environment,
     modulesRoot: directory,
-    modules: ['worker.mjs', 'calendar-feed.mjs', 'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs'].map(file => ({ type: 'ESModule', path: join(directory, file) })),
+    modules: ['worker.mjs', 'calendar-feed.mjs', 'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
+      'review-api.mjs', 'review-media-protocol.mjs'].map(file => ({ type: 'ESModule', path: join(directory, file) })),
     durableObjects: { PLANNER_SYNC: { className: 'PlannerSyncHub', useSQLite: true } },
     compatibilityDate: '2026-11-15',
     bindings: { APP_ENV: environment, APP_MODULES: 'planner' }
@@ -65,6 +66,12 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
       assert.equal((await fetchPage(production, path)).status, 404, path);
     }
     for (const file of ['workflows.html', 'workflows.css', 'workflows.js', 'workflow-inbox.js']) {
+      const response = await fetchPage(uat, '/' + file);
+      assert.equal(response.status, 200, file);
+      assert.equal(await response.text(), await readFile(new URL('../public/' + file, import.meta.url), 'utf8'));
+      assert.equal((await fetchPage(production, '/' + file)).status, 404, file);
+    }
+    for (const file of ['review.html', 'review.css', 'review.js', 'review-model.js', 'review-annotations.js']) {
       const response = await fetchPage(uat, '/' + file);
       assert.equal(response.status, 200, file);
       assert.equal(await response.text(), await readFile(new URL('../public/' + file, import.meta.url), 'utf8'));

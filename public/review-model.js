@@ -11,12 +11,25 @@ function rational(probe) {
 
 export function frameForMilliseconds(milliseconds, probe) {
   const { numerator, denominator } = rational(probe);
-  return Math.max(0, Math.floor(Number(milliseconds || 0) * numerator / denominator / 1000 + 1e-7));
+  return Math.max(0, Math.floor(Number(milliseconds || 0) * numerator / denominator / 1000 + 1e-3));
 }
 
 export function millisecondsForFrame(frame, probe) {
   const { numerator, denominator } = rational(probe);
   return Math.max(0, Math.round(Number(frame || 0) * denominator / numerator * 1000));
+}
+
+export function secondsForFrame(frame, probe) {
+  const { numerator, denominator } = rational(probe);
+  return Math.max(0, Number(frame || 0) * denominator / numerator);
+}
+
+function isOutstandingBlocker(comment) {
+  return Boolean(comment && !comment.parent_id && comment.blocking && !comment.completed_at && !comment.deleted_at);
+}
+
+export function blockingDelta(before, after) {
+  return Number(isOutstandingBlocker(after)) - Number(isOutstandingBlocker(before));
 }
 
 export function smpteTimecode(frame, probe) {
@@ -68,10 +81,15 @@ export function createMutationKeyer(makeId = () => crypto.randomUUID()) {
   const pending = new Map();
   const signature = (operation, payload) => `${operation}:${JSON.stringify(stableValue(payload))}`;
   return {
+    envelope(operation, payload, version) {
+      const key = signature(operation, payload);
+      if (!pending.has(key)) pending.set(key, { requestId: makeId(), version: Number(version) });
+      return pending.get(key);
+    },
     for(operation, payload) {
       const key = signature(operation, payload);
-      if (!pending.has(key)) pending.set(key, makeId());
-      return pending.get(key);
+      if (!pending.has(key)) pending.set(key, { requestId: makeId(), version: undefined });
+      return pending.get(key).requestId;
     },
     acknowledge(operation, payload) { pending.delete(signature(operation, payload)); },
   };

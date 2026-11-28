@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
+import { mergeEnvFile } from './dev-vars.mjs';
 
 const origin = process.env.UAT_LOCAL_URL || 'http://127.0.0.1:55321';
 const key = process.env.UAT_LOCAL_SERVICE_ROLE;
@@ -59,7 +60,14 @@ if (planner.version === 0 && !planner.state.t.length) {
   await call('/rest/v1/uat_planner?id=eq.true&version=eq.0', 'PATCH', { state }, 'return=minimal');
 }
 await writeFile(credentials, records.join('\n') + '\n', { mode: 0o600 });
-await writeFile(new URL('../.dev.vars', import.meta.url),
-  'SUPABASE_URL=' + origin + '\nSUPABASE_PUBLISHABLE_KEY=' + process.env.UAT_LOCAL_PUBLISHABLE_KEY + '\n');
+const devVars = new URL('../.dev.vars', import.meta.url);
+const currentDevVars = await readFile(devVars, 'utf8').catch(error => {
+  if (error.code !== 'ENOENT') throw error;
+  return '';
+});
+await writeFile(devVars, mergeEnvFile(currentDevVars, {
+  SUPABASE_URL: origin,
+  SUPABASE_PUBLISHABLE_KEY: process.env.UAT_LOCAL_PUBLISHABLE_KEY,
+}), { mode: 0o600 });
 console.log('Created or refreshed four local test accounts. See uat-accounts.local.txt.');
 

@@ -22,6 +22,7 @@
     "motion": "Only functional 120-180ms state transitions; honors prefers-reduced-motion",
     "components": ["identity bar", "media stage", "transport cluster", "marker timeline", "thread inspector", "frame composer", "annotation tools", "private attachment picker", "Fields editor", "blocking decision footer", "responsive drawer"],
     "parity_controls": "Reviewer-only point/rectangle/freehand annotation, person/type/status/search/sort filters, replies/reactions/edit/delete/complete, private attachments, planner Fields, authoritative blocking count, and root-linked Return",
+    "final_handoff": "Desktop and 390×844 drawer inspected; controls remain subordinate to media, all Thai labels wrap inside bounded panels, keyboard focus and reduced-motion rules retained",
     "avoid": ["Frame.io logos or proprietary copy", "dashboard card grid", "oversized headings", "decorative gradients", "media cropping"]
   }
 ]

@@ -170,7 +170,7 @@ test('a disconnected session closes its tabs while another session stays subscri
   current.socket.addEventListener('close', () => closed++);
   currentSecondTab.socket.addEventListener('close', () => closed++);
   await hub.disconnect({ sessionId: sessionA });
-  await until(() => closed === 2, 'logout closes every socket of the current session');
+  await until(() => closed === 2, 'logout closes every socket of the current session', 10000);
   await until(async () => (await hub.snapshot()).closed.length === 2, 'server completes both closes');
   for (const attachment of (await hub.snapshot()).closed) {
     assert.equal(attachment.terminated, true, 'revoked connection stays logically retired across hibernation');

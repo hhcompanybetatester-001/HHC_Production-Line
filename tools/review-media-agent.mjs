@@ -3,6 +3,7 @@ import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
 import { createServer as createHttpsServer } from 'node:https';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -172,6 +173,7 @@ export async function createMediaAgent(options) {
   const inspect = options.probe ?? (path => ffprobe(path, options.ffprobePath));
   const playbackSessions = new Map();
   let server;
+  let listeningReady = false;
 
   async function authenticate(request, artifactId, expectedAction) {
     const value = request.headers.get('authorization');
@@ -240,7 +242,7 @@ export async function createMediaAgent(options) {
         const commitEnvelope = await signAgentMessage(protocolEnv, {
           kind: 'media_inspection', artifact_id: artifactId, commit_id: commitId,
           sha256: streamed.sha256, byte_size: streamed.byteSize, probe: inspected,
-          issued_at: issuedAt, expires_at: Math.max(issuedAt, claims.exp),
+          issued_at: issuedAt, expires_at: Math.max(issuedAt + 15 * 60, claims.exp),
         });
         const pending = await store.update(artifactId, {
           state: 'commit_pending', probe: inspected, commit_id: commitId, commit_envelope: commitEnvelope,
@@ -315,6 +317,11 @@ export async function createMediaAgent(options) {
         'access-control-allow-headers': 'Authorization, Content-Type, Range, If-Range',
         'access-control-max-age': '600',
       } });
+      if (url.pathname === '/healthz' && ['GET', 'HEAD'].includes(request.method)) {
+        return request.method === 'HEAD'
+          ? new Response(null, { status: 200, headers: { 'cache-control': 'no-store', ...cors(options, request) } })
+          : json({ ok: true, service: 'hamhang-review-media-agent' }, 200, cors(options, request));
+      }
       const playback = /^\/v1\/playback\/([A-Za-z0-9_-]{43})$/.exec(url.pathname);
       if (playback && ['GET', 'HEAD'].includes(request.method)) {
         const session = playbackSessions.get(playback[1]);
@@ -357,10 +364,23 @@ export async function createMediaAgent(options) {
     }
   }
 
-  async function retryPending() {
-    const pending = (await store.list()).filter(record => record.state === 'commit_pending');
+  async function retryPending({ recoverInterrupted = false } = {}) {
+    const records = await store.list();
     const results = [];
-    for (const record of pending) {
+    for (const record of recoverInterrupted ? records.filter(item => ['receiving', 'inspecting', 'deleting', 'expired'].includes(item.state)) : []) {
+      try {
+        results.push(await store.exclusive(record.artifact_id, async () => {
+          const current = await store.get(record.artifact_id);
+          if (!current || !['receiving', 'inspecting', 'deleting', 'expired'].includes(current.state)) return current;
+          if (current.state !== 'deleting') await store.update(record.artifact_id, {
+            state: 'deleting', failure: ['receiving', 'inspecting'].includes(current.state) ? 'media_agent_interrupted' : current.failure,
+          });
+          await Promise.all([store.removeTemporary(record.artifact_id), store.removeBytes(record.artifact_id)]);
+          return store.update(record.artifact_id, { state: 'deleted' });
+        }));
+      } catch { results.push(null); }
+    }
+    for (const record of records.filter(item => item.state === 'commit_pending')) {
       try { results.push(await store.exclusive(record.artifact_id, async () => commit(await store.get(record.artifact_id)))); }
       catch { results.push(null); }
     }
@@ -374,28 +394,43 @@ export async function createMediaAgent(options) {
   }
 
   function listener(incoming, outgoing) {
+    if (!listeningReady) { outgoing.writeHead(503, { 'cache-control': 'no-store' }); outgoing.end(); return; }
     const request = new Request(options.advertisedOrigin + incoming.url, {
       method: incoming.method, headers: incoming.headers,
       body: ['GET', 'HEAD'].includes(incoming.method) ? undefined : Readable.toWeb(incoming),
       duplex: ['GET', 'HEAD'].includes(incoming.method) ? undefined : 'half',
     });
-    handle(request).then(async response => {
-      outgoing.writeHead(response.status, Object.fromEntries(response.headers));
-      if (response.body) for await (const chunk of Readable.fromWeb(response.body)) outgoing.write(chunk);
-      outgoing.end();
-    }).catch(() => { outgoing.writeHead(500); outgoing.end(); });
+    handle(request).then(response => pipeAgentResponse(outgoing, response)).catch(() => {
+      if (!outgoing.headersSent) { outgoing.writeHead(500); outgoing.end(); }
+      else outgoing.destroy();
+    });
   }
 
   function listen(tls) {
     if (!tls?.key || !tls?.cert) throw new Error('media_agent_tls_required');
     server = createHttpsServer(tls, listener);
+    server.requestTimeout = 4 * 60 * 60 * 1000;
     return new Promise((resolve, reject) => {
       server.once('error', reject);
-      server.listen(options.port ?? 9443, options.bindHost, () => resolve(server.address()));
+      server.listen(options.port ?? 9443, options.bindHost, async () => {
+        try {
+          await retryPending({ recoverInterrupted: true });
+          listeningReady = true;
+          resolve(server.address());
+        } catch (error) {
+          server.close(() => reject(error));
+        }
+      });
     });
   }
 
   return { store, handle, retryPending, listen, close };
+}
+
+export async function pipeAgentResponse(outgoing, response) {
+  outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+  if (!response.body) { outgoing.end(); return; }
+  await pipeline(Readable.fromWeb(response.body), outgoing);
 }
 
 async function main() {
@@ -410,9 +445,8 @@ async function main() {
     ticketSecret: process.env.REVIEW_MEDIA_TICKET_KEY, agentMessageSecret: process.env.REVIEW_AGENT_MESSAGE_KEY,
     ffprobePath: process.env.FFPROBE_PATH ?? 'ffprobe',
   });
-  await agent.retryPending();
-  setInterval(() => { agent.retryPending().catch(() => {}); }, 5000).unref();
   await agent.listen({ key: readFileSync(process.env.REVIEW_MEDIA_TLS_KEY), cert: readFileSync(process.env.REVIEW_MEDIA_TLS_CERT) });
+  setInterval(() => { agent.retryPending().catch(() => {}); }, 5000).unref();
   process.stdout.write(`Hamhang LAN Media Agent listening at ${origin.origin}\n`);
 }
 

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { Writable } from 'node:stream';
 import { signAgentMessage, signMediaTicket, verifyAgentMessage } from '../review-media-protocol.mjs';
-import { createMediaAgent } from '../tools/review-media-agent.mjs';
+import { createMediaAgent, pipeAgentResponse } from '../tools/review-media-agent.mjs';
 
 const artifact = '20000000-0000-4000-8000-000000000001';
 const project = '20000000-0000-4000-8000-000000000002';
@@ -110,6 +111,32 @@ test('startup validation fails closed before binding or touching storage', async
   }), /media_agent_origin_invalid|media_agent_configuration_invalid/);
 });
 
+test('same-origin health probe exposes readiness without media or secret material', async t => {
+  const { agent } = await fixture(t);
+  const response = await agent.handle(request('/healthz'));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, service: 'hamhang-review-media-agent' });
+  assert.equal((await agent.handle(new Request('https://media.uat.test:9443/healthz', { headers: { origin: 'https://other.test' } }))).status, 403);
+});
+
+test('HTTPS response piping honors backpressure and cancels the source after a disconnected client', async () => {
+  let cancelled = false; let pulled = 0; const received = [];
+  const body = new ReadableStream({
+    pull(controller) { pulled++; controller.enqueue(new Uint8Array(1024)); if (pulled === 32) controller.close(); },
+    cancel() { cancelled = true; },
+  });
+  const output = new Writable({ highWaterMark: 1, write(chunk, _encoding, callback) { received.push(chunk.length); setTimeout(callback, 1); } });
+  output.writeHead = () => {};
+  await pipeAgentResponse(output, new Response(body));
+  assert.equal(received.length, 32);
+
+  const endless = new ReadableStream({ pull(controller) { controller.enqueue(new Uint8Array(1024)); }, cancel() { cancelled = true; } });
+  const disconnected = new Writable({ highWaterMark: 1, write(_chunk, _encoding, callback) { callback(new Error('client disconnected')); } });
+  disconnected.writeHead = () => {};
+  await assert.rejects(pipeAgentResponse(disconnected, new Response(endless)), /client disconnected/);
+  assert.equal(cancelled, true);
+});
+
 test('upload rejects missing/tampered tickets, wrong size, limits, and failed inspection without retaining bytes', async t => {
   const { agent, directory } = await fixture(t, { probe: async () => ({ ...probe, video_codec: 'vp9' }) });
   assert.equal((await agent.handle(request(`/v1/media/${artifact}`, { method: 'PUT', body: bytes }))).status, 401);
@@ -156,6 +183,43 @@ test('lost acknowledgement remains commit_pending and restart recovery replays t
   await restarted.retryPending();
   assert.equal(attempts, 2);
   assert.equal((await restarted.store.get(artifact)).state, 'committed');
+});
+
+test('startup recovery clears interrupted receiving and inspection records so the same reservation can resume', async t => {
+  for (const interruptedState of ['receiving', 'inspecting']) {
+    const { agent } = await fixture(t);
+    await agent.store.create({
+      artifact_id: artifact, state: interruptedState, project_id: project, stage_id: stage,
+      scope: null, reserved_expires_at: now + 600, created_at: now,
+      byte_size: interruptedState === 'inspecting' ? bytes.length : null,
+      sha256: null, probe: null, commit_id: null, commit_envelope: null,
+      acknowledgement: null, committed_at: null, deleted_at: null, failure: null,
+    });
+    await writeFile(interruptedState === 'receiving' ? agent.store.temporaryPath(artifact) : agent.store.mediaPath(artifact), bytes);
+    await agent.retryPending({ recoverInterrupted: true });
+    assert.equal((await agent.store.get(artifact)).state, 'deleted');
+    const response = await agent.handle(request(`/v1/media/${artifact}`, { method: 'PUT', token: await uploadTicket(), body: bytes }));
+    assert.equal(response.status, 201);
+    assert.equal((await agent.store.get(artifact)).state, 'committed');
+    await agent.close();
+  }
+});
+
+test('startup recovery finishes interrupted deletion and expired acknowledgement cleanup', async t => {
+  for (const interruptedState of ['deleting', 'expired']) {
+    const { agent, directory } = await fixture(t);
+    await agent.store.create({
+      artifact_id: artifact, state: interruptedState, project_id: project, stage_id: stage,
+      scope: null, reserved_expires_at: now, created_at: now, byte_size: bytes.length,
+      sha256: 'a'.repeat(64), probe, commit_id: null, commit_envelope: null,
+      acknowledgement: null, committed_at: null, deleted_at: null, failure: null,
+    });
+    await writeFile(agent.store.mediaPath(artifact), bytes);
+    await agent.retryPending({ recoverInterrupted: true });
+    assert.equal((await agent.store.get(artifact)).state, 'deleted');
+    await assert.rejects(readFile(join(directory, 'media', artifact + '.mp4')));
+    await agent.close();
+  }
 });
 
 test('committed media supports HEAD, a single byte range, If-Range, download disposition, and 416', async t => {
