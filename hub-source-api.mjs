@@ -329,8 +329,19 @@ async function launchTarget(rpc, token, id, workflowEnabled, actorId) {
 async function requireEmptyBody(request) {
   if (request.body === null) return;
   if (Number(request.headers.get('content-length')) > 64) fail(400, 'invalid_request');
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength !== 0) fail(400, 'invalid_request');
+  const reader = request.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      if (value.byteLength) {
+        void reader.cancel().catch(() => {});
+        fail(400, 'invalid_request');
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 function bearer(request) {
@@ -379,7 +390,6 @@ export async function hubSourceApi(request, env, deps) {
       const encoded = launch ? suffix.slice(0, -'/launch'.length) : suffix;
       let decoded;
       try { decoded = decodeURIComponent(encoded); } catch { fail(400, 'invalid_request'); }
-      if (launch) await requireEmptyBody(request);
       operation = { kind: launch ? 'launch' : 'detail', id: requestedId(decoded) };
     }
     const token = bearer(request);
@@ -388,6 +398,7 @@ export async function hubSourceApi(request, env, deps) {
     const workflowEnabled = Array.isArray(profile.planner_tabs) && profile.planner_tabs.includes('w');
     if (operation.kind === 'list') return json(await list(deps.rpc, token, operation.view, operation.page, workflowEnabled));
     if (operation.kind === 'detail') return json(await detail(deps.rpc, token, operation.id, workflowEnabled));
+    await requireEmptyBody(request);
     if (typeof deps.issueLaunch !== 'function') fail(503, 'launch_unavailable');
     const target = await launchTarget(deps.rpc, token, operation.id, workflowEnabled, profile.user_id);
     const launch = await deps.issueLaunch({ actorId: profile.user_id.toLowerCase(), taskId: operation.id, href: target.href });

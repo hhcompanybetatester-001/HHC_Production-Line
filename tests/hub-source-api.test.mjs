@@ -80,7 +80,8 @@ function dependencies(overrides = {}) {
 }
 
 function request(path, { method = 'GET', authorization = `Bearer ${token}`, body } = {}) {
-  return new Request(origin + path, { method, headers: authorization ? { authorization } : {}, body });
+  return new Request(origin + path, { method, headers: authorization ? { authorization } : {}, body,
+    ...(body instanceof ReadableStream ? { duplex: 'half' } : {}) });
 }
 
 test('Hub active projection uses current native and actionable workflow tasks without notifications', async () => {
@@ -184,6 +185,59 @@ test('Hub launch opens authorized native completed detail but rejects a non-empt
   const body = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch', { method: 'POST', body: '{}' }), env, deps);
   assert.equal(body.status, 400);
   assert.equal(issued.length, 1);
+});
+
+test('Hub launch authenticates a missing or rejected bearer without reading its unknown-length body', async () => {
+  const path = '/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch';
+  for (const authorization of ['', 'Bearer rejected.token']) {
+    const { deps, calls } = dependencies({ replies: { profile: null } });
+    let reads = 0;
+    const body = new ReadableStream({ pull(controller) {
+      reads++;
+      controller.enqueue(Uint8Array.of(1));
+      controller.close();
+    } }, { highWaterMark: 0 });
+    const input = request(path, { method: 'POST', authorization, body });
+    assert.equal(input.headers.has('content-length'), false);
+    const response = await hubSourceApi(input, env, deps);
+    assert.equal(response.status, 401);
+    assert.deepEqual(await response.json(), { error: 'sign_in_required' });
+    assert.equal(input.bodyUsed, false);
+    assert.equal(reads, 0);
+    assert.deepEqual(calls.map(call => call.name), authorization ? ['profile'] : []);
+  }
+});
+
+test('an authorized launch cancels an unknown-length stream at the first non-empty chunk', async () => {
+  let reads = 0;
+  let canceled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      reads++;
+      if (reads === 1) controller.enqueue(new Uint8Array(0));
+      else if (reads === 2) controller.enqueue(Uint8Array.of(1));
+      else controller.close();
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  const { deps, calls } = dependencies();
+  const response = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch',
+    { method: 'POST', body }), env, deps);
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: 'invalid_request' });
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
+  assert.deepEqual(calls.map(call => call.name), ['profile']);
+});
+
+test('an authorized launch accepts an empty unknown-length stream', async () => {
+  const { deps } = dependencies({ deps: {
+    issueLaunch() { return { code: 'C'.repeat(43), expiresAt: Date.now() + 60_000 }; },
+  } });
+  const body = new ReadableStream({ start(controller) { controller.close(); } });
+  const response = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch',
+    { method: 'POST', body }), env, deps);
+  assert.equal(response.status, 200);
 });
 
 test('Hub launch rejects a stale review list after the latest detail reassigns the slot', async () => {
