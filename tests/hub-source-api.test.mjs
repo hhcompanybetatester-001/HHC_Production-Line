@@ -155,6 +155,39 @@ test('Hub pagination is stable and pages beyond the range are empty with the tru
   assert.deepEqual(beyondBody.items, []);
 });
 
+test('Hub projection deduplicates identical source rows and rejects conflicting exact IDs', async () => {
+  const identical = dependencies({ replies: {
+    tasks: { tasks: [native[0], structuredClone(native[0])] },
+    workflow_list: { ...workflowPage, tasks: [] },
+  } });
+  const accepted = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, identical.deps);
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).total, 1);
+
+  const conflicting = dependencies({ replies: {
+    tasks: { tasks: [native[0], { ...native[0], title: 'อีกชื่อหนึ่ง' }] },
+    workflow_list: { ...workflowPage, tasks: [] },
+  } });
+  const rejected = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, conflicting.deps);
+  assert.equal(rejected.status, 503);
+  assert.deepEqual(await rejected.json(), { error: 'source_conflict' });
+});
+
+test('Hub page keeps all twenty valid Thai descriptors inside the 64 KiB envelope', async () => {
+  const tasks = Array.from({ length: 20 }, (_, index) => ({
+    ...native[0], id: `task:thai-${index}`, title: 'ช'.repeat(240), description: 'ก'.repeat(2048),
+  }));
+  const { deps } = dependencies({ replies: { tasks: { tasks }, workflow_list: { ...workflowPage, tasks: [] } } });
+  const response = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, deps);
+  assert.equal(response.status, 200);
+  const bytes = new Uint8Array(await response.clone().arrayBuffer());
+  assert(bytes.byteLength <= 64 * 1024);
+  const page = await response.json();
+  assert.equal(page.items.length, 20);
+  assert.equal(page.total, 20);
+  assert(page.items.every(item => item.description.length > 0));
+});
+
 test('Hub routes reject bad auth and query input before source reads', async () => {
   for (const [path, options, expected] of [
     ['/api/hub/tasks?view=active&page=1', { authorization: '' }, 401],

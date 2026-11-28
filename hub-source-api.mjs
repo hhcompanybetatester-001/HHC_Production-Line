@@ -137,7 +137,15 @@ function workflowDescriptor(task) {
 async function currentNative(rpc, token) {
   const result = await rpc(token, 'tasks');
   if (!result || !Array.isArray(result.tasks)) fail(503, 'source_invalid_response');
-  return result.tasks;
+  const rows = new Map();
+  for (const task of result.tasks) {
+    const id = requiredId(task?.id);
+    const fingerprint = JSON.stringify(task);
+    const existing = rows.get(id);
+    if (existing && existing.fingerprint !== fingerprint) fail(503, 'source_conflict');
+    if (!existing) rows.set(id, { task, fingerprint });
+  }
+  return [...rows.values()].map(row => row.task);
 }
 
 async function completedHistory(rpc, token) {
@@ -171,8 +179,10 @@ async function workflowTasks(rpc, token) {
 function unique(items) {
   const result = new Map();
   for (const item of items) {
-    const key = item.source + '\0' + item.id;
-    if (!result.has(key)) result.set(key, item);
+    const key = item.id;
+    const existing = result.get(key);
+    if (existing && JSON.stringify(existing) !== JSON.stringify(item)) fail(503, 'source_conflict');
+    if (!existing) result.set(key, item);
   }
   return [...result.values()];
 }
@@ -229,7 +239,7 @@ async function detail(rpc, token, id) {
     return nativeDescriptor(nativeTask, 'completed', history.get(id));
   }
   if (id.startsWith('workflow:')) {
-    const task = (await workflowTasks(rpc, token)).map(workflowDescriptor).find(item => item.id === id);
+    const task = unique((await workflowTasks(rpc, token)).map(workflowDescriptor)).find(item => item.id === id);
     if (task) return task;
   }
   fail(404, 'not_found');
