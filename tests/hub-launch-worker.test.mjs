@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import worker from '../worker.mjs';
+
+const origin = 'http://127.0.0.1:56420';
+const actorA = '10000000-0000-4000-8000-000000000001';
+const actorB = '10000000-0000-4000-8000-000000000002';
+const code = 'C'.repeat(43);
+const active = { id: 'task:current', source: 'general', title: 'งานปัจจุบัน', description: '',
+  assigned_by: 'หัวหน้า', assigned_at: '2026-11-28T01:00:00Z', due_at: null, done: false,
+  planned_on: null, my_checked: null, my_checked_at: null };
+
+function fixture(t) {
+  let record = null;
+  let task = active;
+  let consumed = 0;
+  const hub = {
+    issueHubLaunch(value) {
+      record = structuredClone(value);
+      return { code, expiresAt: Date.now() + 60_000 };
+    },
+    peekHubLaunch({ code: received }) { return received === code && record ? structuredClone(record) : null; },
+    consumeHubLaunch({ code: received, actorId, taskId }) {
+      if (received !== code || !record) return { ok: false, reason: 'not_found' };
+      if (record.actorId !== actorId) return { ok: false, reason: 'identity_mismatch' };
+      if (record.taskId !== taskId) return { ok: false, reason: 'task_mismatch' };
+      consumed++;
+      const href = record.href;
+      record = null;
+      return { ok: true, href };
+    },
+  };
+  t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
+    const url = new URL(input);
+    const name = url.pathname.split('/').at(-1).replace(/^uat_/, '');
+    const authorization = options.headers.authorization;
+    if (name === 'profile') return Response.json({ user_id: authorization === 'Bearer token-b' ? actorB : actorA });
+    if (name === 'tasks') return Response.json({ tasks: [task] });
+    if (name === 'tasks_completed') return Response.json({ page: 1, page_size: 50, total: task.my_checked ? 1 : 0,
+      tasks: task.my_checked ? [{ ...task, completed_at: task.my_checked_at, can_reopen: true }] : [] });
+    if (name === 'workflow_list') return Response.json({ projects: [], tasks: [], notifications: [], has_more: false, next_cursor: null });
+    return Response.json({ message: 'unexpected' }, { status: 500 });
+  });
+  const env = {
+    APP_ENV: 'UAT', APP_MODULES: 'planner', HUB_SOURCE_API_ENABLED: 'true',
+    SUPABASE_URL: 'http://127.0.0.1:56421', SUPABASE_PUBLISHABLE_KEY: 'local-publishable-key',
+    PLANNER_SYNC: { getByName() { return hub; } },
+  };
+  const call = (path, init = {}) => worker.fetch(new Request(origin + path, init), env);
+  return { call, get record() { return record; }, get consumed() { return consumed; },
+    complete() { task = { ...task, my_checked: true, my_checked_at: '2026-11-28T04:00:00Z' }; } };
+}
+
+test('Hub launch issuance stores no bearer and an anonymous redeem returns through normal login', async t => {
+  const state = fixture(t);
+  const issued = await state.call('/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch', {
+    method: 'POST', headers: { authorization: 'Bearer token-a' },
+  });
+  assert.equal(issued.status, 200);
+  assert.deepEqual(await issued.json(), { url: origin + '/hub/task/launch/' + code });
+  assert.deepEqual(state.record, { actorId: actorA, taskId: 'task:current', href: '/?task=task%3Acurrent' });
+  const anonymous = await state.call('/hub/task/launch/' + code, { redirect: 'manual' });
+  assert.equal(anonymous.status, 303);
+  assert.equal(anonymous.headers.get('location'), origin + '/?hubLaunch=' + code);
+  assert.equal(state.consumed, 0);
+});
+
+test('Hub redeem denies a different signed-in identity without switching or consuming it', async t => {
+  const state = fixture(t);
+  await state.call('/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch', {
+    method: 'POST', headers: { authorization: 'Bearer token-a' },
+  });
+  const response = await state.call('/hub/task/launch/' + code, { headers: { cookie: 'hamhang_dev_session=token-b' } });
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: 'launch_identity_mismatch' });
+  assert.equal(state.consumed, 0);
+  assert(state.record);
+});
+
+test('Hub redeem revalidates current state, consumes once, and opens the exact source detail', async t => {
+  const state = fixture(t);
+  await state.call('/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch', {
+    method: 'POST', headers: { authorization: 'Bearer token-a' },
+  });
+  const response = await state.call('/hub/task/launch/' + code, { redirect: 'manual', headers: { cookie: 'hamhang_dev_session=token-a' } });
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get('location'), origin + '/?task=task%3Acurrent');
+  assert.equal(state.consumed, 1);
+  assert.equal((await state.call('/hub/task/launch/' + code)).status, 404);
+});
+
+test('Hub redeem leaves a code unconsumed when assignment status changed after issuance', async t => {
+  const state = fixture(t);
+  await state.call('/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch', {
+    method: 'POST', headers: { authorization: 'Bearer token-a' },
+  });
+  state.complete();
+  const response = await state.call('/hub/task/launch/' + code, { headers: { cookie: 'hamhang_dev_session=token-a' } });
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: 'launch_stale' });
+  assert.equal(state.consumed, 0);
+  assert(state.record);
+});

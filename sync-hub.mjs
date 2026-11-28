@@ -5,6 +5,27 @@ const ALLOWED_AREAS = new Set(['planner', 'tasks']);
 const MAX_ROOM_SOCKETS = 256;
 const MAX_USER_SOCKETS = 16;
 const MAX_SESSION_SOCKETS = 8;
+const HUB_LAUNCH_PREFIX = 'hub-launch:';
+const HUB_LAUNCH_TTL_MS = 60_000;
+const MAX_HUB_LAUNCHES = 1000;
+const HUB_TASK_ID = /^[A-Za-z0-9:._-]{1,256}$/;
+const HUB_LAUNCH_CODE = /^[A-Za-z0-9_-]{43}$/;
+
+function launchHref(value) {
+  if (typeof value !== 'string' || value.length < 2 || value.length > 2048 || !value.startsWith('/') || value.startsWith('//')) {
+    throw new TypeError('Invalid Hub launch destination');
+  }
+  const parsed = new URL(value, 'https://production-line.local');
+  if (parsed.origin !== 'https://production-line.local' || parsed.username || parsed.password || parsed.hash) {
+    throw new TypeError('Invalid Hub launch destination');
+  }
+  return parsed.pathname + parsed.search;
+}
+
+function launchCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
 
 function userScope(value) {
   if (value === undefined) return null;
@@ -121,6 +142,57 @@ export class PlannerSyncHub extends DurableObject {
     return { closed };
   }
 
+  async issueHubLaunch({ actorId, taskId, href } = {}) {
+    if (typeof actorId !== 'string' || !UUID.test(actorId) || typeof taskId !== 'string' || !HUB_TASK_ID.test(taskId)) {
+      throw new TypeError('Invalid Hub launch scope');
+    }
+    const destination = launchHref(href);
+    const now = Date.now();
+    const active = await this.#purgeHubLaunches(now);
+    if (active.count >= MAX_HUB_LAUNCHES) throw new TypeError('Too many Hub launch records');
+    let code;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const candidate = launchCode();
+      if (!await this.ctx.storage.get(HUB_LAUNCH_PREFIX + candidate)) { code = candidate; break; }
+    }
+    if (!code) throw new Error('Hub launch code unavailable');
+    const expiresAt = now + HUB_LAUNCH_TTL_MS;
+    await this.ctx.storage.put(HUB_LAUNCH_PREFIX + code, {
+      actorId: actorId.toLowerCase(), taskId, href: destination, expiresAt,
+    });
+    await this.#scheduleExpiry();
+    return { code, expiresAt };
+  }
+
+  async peekHubLaunch({ code } = {}) {
+    if (typeof code !== 'string' || !HUB_LAUNCH_CODE.test(code)) throw new TypeError('Invalid Hub launch code');
+    const key = HUB_LAUNCH_PREFIX + code;
+    const value = await this.ctx.storage.get(key);
+    if (!this.#validHubLaunch(value) || value.expiresAt <= Date.now()) {
+      if (value !== undefined) await this.ctx.storage.delete(key);
+      await this.#scheduleExpiry();
+      return null;
+    }
+    return value;
+  }
+
+  async consumeHubLaunch({ code, actorId, taskId } = {}) {
+    if (typeof code !== 'string' || !HUB_LAUNCH_CODE.test(code) || typeof actorId !== 'string' || !UUID.test(actorId) ||
+        typeof taskId !== 'string' || !HUB_TASK_ID.test(taskId)) throw new TypeError('Invalid Hub launch redemption');
+    const key = HUB_LAUNCH_PREFIX + code;
+    const value = await this.ctx.storage.get(key);
+    if (!this.#validHubLaunch(value) || value.expiresAt <= Date.now()) {
+      if (value !== undefined) await this.ctx.storage.delete(key);
+      await this.#scheduleExpiry();
+      return { ok: false, reason: 'not_found' };
+    }
+    if (value.actorId !== actorId.toLowerCase()) return { ok: false, reason: 'identity_mismatch' };
+    if (value.taskId !== taskId) return { ok: false, reason: 'task_mismatch' };
+    await this.ctx.storage.delete(key);
+    await this.#scheduleExpiry();
+    return { ok: true, href: value.href };
+  }
+
   async alarm() {
     // Scan hibernation attachments rather than in-memory maps so this works
     // after the runtime evicts and reconstructs the object.
@@ -177,8 +249,33 @@ export class PlannerSyncHub extends DurableObject {
     return result;
   }
 
+  #validHubLaunch(value) {
+    return value && typeof value === 'object' && UUID.test(value.actorId || '') && HUB_TASK_ID.test(value.taskId || '') &&
+      Number.isSafeInteger(value.expiresAt) && value.expiresAt > 0 && (() => {
+        try { return launchHref(value.href) === value.href; } catch { return false; }
+      })();
+  }
+
+  async #purgeHubLaunches(now = Date.now()) {
+    const records = await this.ctx.storage.list({ prefix: HUB_LAUNCH_PREFIX, limit: MAX_HUB_LAUNCHES });
+    let count = 0;
+    let next = null;
+    const expired = [];
+    for (const [key, value] of records) {
+      if (!this.#validHubLaunch(value) || value.expiresAt <= now) expired.push(key);
+      else {
+        count++;
+        next = next === null ? value.expiresAt : Math.min(next, value.expiresAt);
+      }
+    }
+    if (expired.length) await this.ctx.storage.delete(expired);
+    return { count, next };
+  }
+
   async #scheduleExpiry() {
     const expires = this.#liveSockets().map(({ identity }) => identity.expiresAt);
+    const launches = await this.#purgeHubLaunches();
+    if (launches.next !== null) expires.push(launches.next);
     const next = expires.length ? Math.min(...expires) : null;
     const current = await this.ctx.storage.getAlarm();
     if (next === current) return;

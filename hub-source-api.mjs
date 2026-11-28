@@ -229,20 +229,82 @@ async function list(rpc, token, view, page) {
   return envelope;
 }
 
-async function detail(rpc, token, id) {
+async function resolvedTask(rpc, token, id) {
   const native = await currentNative(rpc, token);
   const nativeTask = native.find(task => task?.id === id);
   if (nativeTask) {
     const completed = nativeTask.my_checked ?? nativeTask.done;
-    if (!completed) return nativeDescriptor(nativeTask, 'active');
+    if (!completed) return { descriptor: nativeDescriptor(nativeTask, 'active'), task: nativeTask };
     const history = new Map((await completedHistory(rpc, token)).map(task => [requiredId(task.id), task]));
-    return nativeDescriptor(nativeTask, 'completed', history.get(id));
+    return { descriptor: nativeDescriptor(nativeTask, 'completed', history.get(id)), task: nativeTask };
   }
   if (id.startsWith('workflow:')) {
-    const task = unique((await workflowTasks(rpc, token)).map(workflowDescriptor)).find(item => item.id === id);
-    if (task) return task;
+    const rows = new Map();
+    for (const task of await workflowTasks(rpc, token)) {
+      const descriptor = workflowDescriptor(task);
+      const fingerprint = JSON.stringify(task);
+      const existing = rows.get(descriptor.id);
+      if (existing && (existing.fingerprint !== fingerprint || JSON.stringify(existing.descriptor) !== JSON.stringify(descriptor))) {
+        fail(503, 'source_conflict');
+      }
+      if (!existing) rows.set(descriptor.id, { descriptor, task, fingerprint });
+    }
+    const found = rows.get(id);
+    if (found) return { descriptor: found.descriptor, task: found.task };
   }
   fail(404, 'not_found');
+}
+
+async function detail(rpc, token, id) {
+  return (await resolvedTask(rpc, token, id)).descriptor;
+}
+
+function workflowPageHref(task, id) {
+  const query = new URLSearchParams({ project: requiredUuid(task.project_id), stage: requiredUuid(task.stage_id), task: id });
+  return '/workflows.html?' + query;
+}
+
+async function launchTarget(rpc, token, id) {
+  const resolved = await resolvedTask(rpc, token, id);
+  if (!id.startsWith('workflow:')) {
+    const query = new URLSearchParams({ task: id });
+    if (resolved.descriptor.status === 'completed') query.set('view', 'completed');
+    return { descriptor: resolved.descriptor, href: '/?' + query };
+  }
+  if (resolved.descriptor.status !== 'active') fail(409, 'task_not_active');
+  if (resolved.descriptor.source !== 'workflow_review') {
+    return { descriptor: resolved.descriptor, href: workflowPageHref(resolved.task, id) };
+  }
+  const project = requiredUuid(resolved.task.project_id);
+  const stageId = requiredUuid(resolved.task.stage_id);
+  const roundId = requiredUuid(resolved.task.round_id);
+  const slotId = requiredUuid(resolved.task.slot_id);
+  const revisionId = requiredUuid(resolved.task.revision_id);
+  const workflow = await rpc(token, 'workflow_detail', { target_project: project });
+  if (!workflow || requiredUuid(workflow.id) !== project || !Array.isArray(workflow.runtime?.stages) ||
+      !Array.isArray(workflow.plan?.stages)) fail(503, 'source_invalid_response');
+  const stage = workflow.runtime.stages.find(item => item?.id === stageId);
+  const config = workflow.plan.stages.find(item => item?.id === stageId);
+  const round = stage?.rounds?.find(item => item?.id === roundId && item?.revision_id === revisionId);
+  const slot = round?.slots?.find(item => item?.id === slotId && item?.status === 'pending');
+  const submission = stage?.submissions?.find(item => item?.id === revisionId);
+  if (!stage || !config || !round || !slot || !submission) fail(409, 'task_not_active');
+  if (config.review_video !== true) {
+    return { descriptor: resolved.descriptor, href: workflowPageHref(resolved.task, id) };
+  }
+  const artifactId = requiredUuid(submission.review_artifact_id);
+  if (!Array.isArray(submission.artifact_ids) || !submission.artifact_ids.includes(artifactId)) {
+    fail(503, 'source_invalid_response');
+  }
+  const query = new URLSearchParams({ project, stage: stageId, submission: revisionId, artifact: artifactId });
+  return { descriptor: resolved.descriptor, href: '/review.html?' + query };
+}
+
+async function requireEmptyBody(request) {
+  if (request.body === null) return;
+  if (Number(request.headers.get('content-length')) > 64) fail(400, 'invalid_request');
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength !== 0) fail(400, 'invalid_request');
 }
 
 function bearer(request) {
@@ -265,14 +327,18 @@ export function isHubSourceApi(pathname) {
   return pathname === '/api/hub/tasks' || pathname.startsWith('/api/hub/tasks/');
 }
 
+export async function resolveHubLaunchTarget(rpc, token, id) {
+  return launchTarget(rpc, token, requestedId(id));
+}
+
 export async function hubSourceApi(request, env, deps) {
   try {
     if (env.APP_ENV !== 'UAT' || env.HUB_SOURCE_API_ENABLED !== 'true') fail(404, 'not_found');
     const url = new URL(request.url);
     if (!isHubSourceApi(url.pathname)) fail(404, 'not_found');
-    if (request.method !== 'GET') fail(404, 'not_found');
     let operation;
     if (url.pathname === '/api/hub/tasks') {
+      if (request.method !== 'GET') fail(404, 'not_found');
       const view = url.searchParams.get('view');
       const inputPage = url.searchParams.get('page');
       if (!['active', 'completed'].includes(view) || !/^[1-9]\d*$/.test(inputPage ?? '') || Number(inputPage) > 2147483647) {
@@ -281,17 +347,28 @@ export async function hubSourceApi(request, env, deps) {
       operation = { kind: 'list', view, page: Number(inputPage) };
     } else {
       if (url.search) fail(400, 'invalid_request');
-      const encoded = url.pathname.slice('/api/hub/tasks/'.length);
+      const suffix = url.pathname.slice('/api/hub/tasks/'.length);
+      const launch = suffix.endsWith('/launch');
+      if (launch ? request.method !== 'POST' : request.method !== 'GET') fail(404, 'not_found');
+      const encoded = launch ? suffix.slice(0, -'/launch'.length) : suffix;
       let decoded;
       try { decoded = decodeURIComponent(encoded); } catch { fail(400, 'invalid_request'); }
-      operation = { kind: 'detail', id: requestedId(decoded) };
+      if (launch) await requireEmptyBody(request);
+      operation = { kind: launch ? 'launch' : 'detail', id: requestedId(decoded) };
     }
     const token = bearer(request);
     const profile = await deps.rpc(token, 'profile');
     if (!profile || !uuidPattern.test(profile.user_id ?? '')) fail(401, 'sign_in_required');
-    return json(operation.kind === 'list'
-      ? await list(deps.rpc, token, operation.view, operation.page)
-      : await detail(deps.rpc, token, operation.id));
+    if (operation.kind === 'list') return json(await list(deps.rpc, token, operation.view, operation.page));
+    if (operation.kind === 'detail') return json(await detail(deps.rpc, token, operation.id));
+    if (typeof deps.issueLaunch !== 'function') fail(503, 'launch_unavailable');
+    const target = await launchTarget(deps.rpc, token, operation.id);
+    const launch = await deps.issueLaunch({ actorId: profile.user_id.toLowerCase(), taskId: operation.id, href: target.href });
+    if (!launch || !/^[A-Za-z0-9_-]{32,128}$/.test(launch.code ?? '') ||
+        !Number.isSafeInteger(launch.expiresAt) || launch.expiresAt <= Date.now() || launch.expiresAt > Date.now() + 60_000) {
+      fail(503, 'launch_unavailable');
+    }
+    return json({ url: new URL('/hub/task/launch/' + launch.code, url.origin).href });
   } catch (error) {
     const failure = safeError(error);
     return json({ error: failure.message }, failure.status);

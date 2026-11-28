@@ -32,6 +32,13 @@ async function fixture(t) {
               stored: [...(await this.ctx.storage.list()).keys()]
             };
           }
+          async expireHubLaunch(code) {
+            const key = 'hub-launch:' + code;
+            const value = await this.ctx.storage.get(key);
+            if (!value) return false;
+            await this.ctx.storage.put(key, { ...value, expiresAt: Date.now() - 1 });
+            return true;
+          }
         }
         // Test-only gateway: production routes authenticate before this binding.
         export default {
@@ -67,7 +74,11 @@ async function fixture(t) {
         },
         invalidate: value => stub.invalidate(value),
         disconnect: value => stub.disconnect(value),
-        snapshot: () => stub.snapshot()
+        snapshot: () => stub.snapshot(),
+        issueHubLaunch: value => stub.issueHubLaunch(value),
+        peekHubLaunch: value => stub.peekHubLaunch(value),
+        consumeHubLaunch: value => stub.consumeHubLaunch(value),
+        expireHubLaunch: code => stub.expireHubLaunch(code)
       };
     }
   };
@@ -132,6 +143,32 @@ test('the hub sends only invalidation areas to selected users, never cross-envir
     assert.deepEqual(Object.keys(attachment).sort(), ['expiresAt', 'sessionId', 'userId']);
   }
   assert.ok(state.alarm > Date.now(), 'an expiry alarm exists for idle sockets');
+});
+
+test('one-time Hub launch records persist only task scope and consume after exact identity validation', async t => {
+  const { hub } = await fixture(t);
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const taskId = 'workflow:work:33333333-3333-4333-8333-333333333333:44444444-4444-4444-8444-444444444444';
+  const href = '/workflows.html?project=33333333-3333-4333-8333-333333333333&stage=44444444-4444-4444-8444-444444444444';
+  const issued = await hub.issueHubLaunch({ actorId: userA, taskId, href, bearer: 'must-not-be-stored' });
+  assert.match(issued.code, /^[A-Za-z0-9_-]{43}$/);
+  assert(issued.expiresAt > Date.now() && issued.expiresAt <= Date.now() + 60_000);
+  assert.deepEqual(plain(await hub.peekHubLaunch({ code: issued.code })), { actorId: userA, taskId, href, expiresAt: issued.expiresAt });
+  assert.deepEqual(plain(await hub.consumeHubLaunch({ code: issued.code, actorId: userB, taskId })), { ok: false, reason: 'identity_mismatch' });
+  assert((await hub.peekHubLaunch({ code: issued.code })) !== null, 'an identity mismatch must not burn the code');
+  assert.deepEqual(plain(await hub.consumeHubLaunch({ code: issued.code, actorId: userA, taskId: 'task:other' })), { ok: false, reason: 'task_mismatch' });
+  assert.deepEqual(plain(await hub.consumeHubLaunch({ code: issued.code, actorId: userA, taskId })), { ok: true, href });
+  assert.equal(await hub.peekHubLaunch({ code: issued.code }), null);
+  assert.deepEqual(plain(await hub.consumeHubLaunch({ code: issued.code, actorId: userA, taskId })), { ok: false, reason: 'not_found' });
+
+  const expired = await hub.issueHubLaunch({ actorId: userA, taskId: 'task:expires', href: '/?task=task%3Aexpires' });
+  assert.equal(await hub.expireHubLaunch(expired.code), true);
+  assert.equal(await hub.peekHubLaunch({ code: expired.code }), null);
+  assert.deepEqual((await hub.snapshot()).stored, []);
+
+  await assert.rejects(hub.issueHubLaunch({ actorId: 'not-a-user', taskId, href }));
+  await assert.rejects(hub.issueHubLaunch({ actorId: userA, taskId: 'contains space', href }));
+  await assert.rejects(hub.issueHubLaunch({ actorId: userA, taskId, href: 'https://evil.example/' }));
 });
 
 test('malformed and expired internal connection identities are rejected', async t => {

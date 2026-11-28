@@ -9,6 +9,8 @@ const stage = '20000000-0000-4000-8000-000000000002';
 const round = '20000000-0000-4000-8000-000000000003';
 const slot = '20000000-0000-4000-8000-000000000004';
 const extension = '20000000-0000-4000-8000-000000000005';
+const revision = '20000000-0000-4000-8000-000000000006';
+const artifact = '20000000-0000-4000-8000-000000000007';
 const token = 'synthetic.jwt.token';
 const env = { APP_ENV: 'UAT', HUB_SOURCE_API_ENABLED: 'true' };
 
@@ -27,7 +29,7 @@ const workflowPage = {
     { kind: 'work', id: `${project}:${stage}`, project_id: project, stage_id: stage,
       title: 'เรียบเรียง', brief: 'ทำงานตามบรีฟ', due_on: '2026-12-01', available_at: '2026-11-28T02:00:00Z' },
     { kind: 'review', id: `${round}:${slot}`, project_id: project, stage_id: stage, round_id: round, slot_id: slot,
-      revision_id: '20000000-0000-4000-8000-000000000006', title: 'ตรวจงาน', brief: 'ตรวจทุกเฟรม',
+      revision_id: revision, title: 'ตรวจงาน', brief: 'ตรวจทุกเฟรม',
       due_on: '2026-12-02', available_at: '2026-11-28T03:00:00Z' },
     { kind: 'extension', id: extension, extension_id: extension, project_id: project, stage_id: stage,
       title: 'อนุมัติขยายเวลา', brief: 'พิจารณาเหตุผล', due_on: '2026-12-03', available_at: '2026-11-28T04:00:00Z' },
@@ -49,6 +51,14 @@ function dependencies(overrides = {}) {
         my_checked: true, my_checked_at: '2026-11-26T03:00:00Z', completed_at: '2026-11-26T03:00:00Z', can_reopen: false },
     ] },
     workflow_list: workflowPage,
+    workflow_detail: {
+      id: project,
+      plan: { stages: [{ id: stage, review_video: true }] },
+      runtime: { stages: [{ id: stage,
+        rounds: [{ id: round, revision_id: revision, slots: [{ id: slot, status: 'pending' }] }],
+        submissions: [{ id: revision, review_artifact_id: artifact, artifact_ids: [artifact] }],
+      }] },
+    },
     ...overrides.replies,
   };
   return {
@@ -135,6 +145,41 @@ test('Hub detail rejects malformed task IDs before querying the source', async (
     assert.equal(response.status, 400, path);
     assert.equal(calls.length, 0, path);
   }
+});
+
+test('Hub launch stores only actor, exact active task and canonical deep link', async () => {
+  let issued;
+  const { deps, calls } = dependencies({ deps: {
+    async issueLaunch(record) {
+      issued = record;
+      return { code: 'A'.repeat(43), expiresAt: Date.now() + 60_000 };
+    },
+  } });
+  const id = `workflow:review:${round}:${slot}`;
+  const response = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent(id) + '/launch', { method: 'POST' }), env, deps);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { url: origin + '/hub/task/launch/' + 'A'.repeat(43) });
+  assert.deepEqual(issued, {
+    actorId: actor,
+    taskId: id,
+    href: `/review.html?project=${project}&stage=${stage}&submission=${revision}&artifact=${artifact}`,
+  });
+  assert(!Object.values(issued).includes(token));
+  assert(calls.some(call => call.name === 'workflow_detail'));
+});
+
+test('Hub launch opens authorized native completed detail but rejects a non-empty request body', async () => {
+  const issued = [];
+  const { deps } = dependencies({ deps: { issueLaunch(record) {
+    issued.push(record);
+    return { code: 'B'.repeat(43), expiresAt: Date.now() + 60_000 };
+  } } });
+  const completed = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent('work:completed') + '/launch', { method: 'POST' }), env, deps);
+  assert.equal(completed.status, 200);
+  assert.deepEqual(issued, [{ actorId: actor, taskId: 'work:completed', href: '/?task=work%3Acompleted&view=completed' }]);
+  const body = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch', { method: 'POST', body: '{}' }), env, deps);
+  assert.equal(body.status, 400);
+  assert.equal(issued.length, 1);
 });
 
 test('Hub pagination is stable and pages beyond the range are empty with the true total', async () => {

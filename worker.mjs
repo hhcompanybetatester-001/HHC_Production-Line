@@ -3,7 +3,7 @@ import { verifiedSyncIdentity, syncHub, needsSyncNotice, bestEffortSync, notifyC
 import { googleCalendarApi, googleCalendarCallback, kickCalendarSync, syncGoogleCalendars } from './google-calendar-sync.mjs';
 import { isWorkflowApi, isWorkflowAsset, workflowApi, workflowErrorResponse } from './workflow-api.mjs';
 import { isReviewApi, isReviewAsset, reviewApi } from './review-api.mjs';
-import { isHubSourceApi, hubSourceApi } from './hub-source-api.mjs';
+import { isHubSourceApi, hubSourceApi, resolveHubLaunchTarget } from './hub-source-api.mjs';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const username = /^[a-z0-9][a-z0-9._-]{2,49}$/i;
@@ -456,11 +456,77 @@ async function taskContext(env, token, id) {
   return { detail, row };
 }
 
+function hubLaunchRedirect(url, location, extras = {}) {
+  return new Response(null, { status: 303, headers: {
+    location: new URL(location, url.origin).href,
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    ...extras,
+  } });
+}
+
+async function redeemHubLaunch(request, env, url) {
+  if (env.APP_ENV !== 'UAT' || env.HUB_SOURCE_API_ENABLED !== 'true') return json({ error: 'not_found' }, 404);
+  if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { allow: 'GET' });
+  const match = /^\/hub\/task\/launch\/([A-Za-z0-9_-]{43})$/.exec(url.pathname);
+  if (!match) return json({ error: 'not_found' }, 404);
+  const code = match[1];
+  const hub = syncHub(env);
+  if (!hub) return json({ error: 'launch_unavailable' }, 503);
+  let launch;
+  try { launch = await hub.peekHubLaunch({ code }); }
+  catch { return json({ error: 'launch_unavailable' }, 503); }
+  if (!launch) return json({ error: 'not_found' }, 404);
+  const token = session(request, { optional: true });
+  const login = () => hubLaunchRedirect(url, '/?hubLaunch=' + encodeURIComponent(code));
+  if (!token) return login();
+  let profile;
+  try { profile = await rpc(env, token, 'profile'); }
+  catch (error) {
+    if (error instanceof Failure && error.status === 401) {
+      return hubLaunchRedirect(url, '/?hubLaunch=' + encodeURIComponent(code), {
+        'set-cookie': sessionCookie(request, '', 0),
+      });
+    }
+    return json({ error: 'source_unavailable' }, 503);
+  }
+  if (!profile?.user_id || profile.user_id.toLowerCase() !== launch.actorId) {
+    return json({ error: 'launch_identity_mismatch' }, 403);
+  }
+  let target;
+  try {
+    target = await resolveHubLaunchTarget((token, name, payload) => rpc(env, token, name, payload), token, launch.taskId);
+  } catch (error) {
+    if (error?.status === 404) return json({ error: 'not_found' }, 404);
+    if (error?.status === 409) return json({ error: 'launch_stale' }, 409);
+    return json({ error: 'source_unavailable' }, 503);
+  }
+  if (target.href !== launch.href) return json({ error: 'launch_stale' }, 409);
+  let consumed;
+  try { consumed = await hub.consumeHubLaunch({ code, actorId: profile.user_id, taskId: launch.taskId }); }
+  catch { return json({ error: 'launch_unavailable' }, 503); }
+  if (!consumed?.ok) {
+    if (consumed?.reason === 'identity_mismatch') return json({ error: 'launch_identity_mismatch' }, 403);
+    if (consumed?.reason === 'task_mismatch') return json({ error: 'launch_stale' }, 409);
+    return json({ error: 'not_found' }, 404);
+  }
+  if (consumed.href !== launch.href) return json({ error: 'launch_unavailable' }, 503);
+  return hubLaunchRedirect(url, consumed.href);
+}
+
 async function api(request, env, url, ctx) {
   const { pathname } = url;
   const { method } = request;
   if (isHubSourceApi(pathname)) {
-    return hubSourceApi(request, env, { rpc: (token, name, payload) => rpc(env, token, name, payload) });
+    return hubSourceApi(request, env, {
+      rpc: (token, name, payload) => rpc(env, token, name, payload),
+      issueLaunch(record) {
+        const hub = syncHub(env);
+        if (!hub) throw new Failure(503, 'launch_unavailable');
+        return hub.issueHubLaunch(record);
+      },
+    });
   }
   if (pathname === '/api/internal/review-media/commit') {
     return reviewApi(request, env, url, null, ctx);
@@ -724,6 +790,7 @@ export default {
     }
     if (url.pathname === '/calendar/google/callback') return googleCalendarCallback(request, env, url);
     if (url.pathname.startsWith(calendarPath)) return calendarFeed(request, env, url);
+    if (url.pathname.startsWith('/hub/task/launch/')) return redeemHubLaunch(request, env, url);
     if ((env.APP_MODULES === 'planner' || env.APP_ENV === 'PROD') &&
         (/^\/cash(?:\/|\.|$)/.test(url.pathname) || /^\/api\/cash(?:\/|$)/.test(url.pathname))) {
       return json({ error: 'not_found' }, 404);
@@ -772,10 +839,13 @@ export default {
     headers.set('referrer-policy', 'no-referrer');
     headers.set('x-frame-options', 'DENY');
     const socketOrigin = (url.protocol === 'https:' ? 'wss://' : 'ws://') + url.host;
-    const mediaOrigin = reviewMediaOrigin(env);
+    const reviewDocument = url.pathname === '/review.html';
+    const mediaOrigin = reviewDocument ? reviewMediaOrigin(env) : '';
     headers.set('content-security-policy', "default-src 'self'; connect-src 'self' " + socketOrigin + (mediaOrigin ? ' ' + mediaOrigin : '') +
-      "; media-src 'self'" + (mediaOrigin ? ' ' + mediaOrigin : '') +
-      "; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+      "; media-src 'self'" + (reviewDocument ? ' blob:' : '') + (mediaOrigin ? ' ' + mediaOrigin : '') +
+      "; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:"
+      + (reviewDocument ? ' blob:' : '') + (mediaOrigin ? ' ' + mediaOrigin : '') +
+      "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const response = new Response(asset.body, { status: asset.status, headers });
     if (env.APP_ENV !== 'PROD' || !response.body || !headers.get('content-type')?.startsWith('text/html')) {
       return response;

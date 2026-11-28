@@ -29,6 +29,9 @@
   const navigation = document.getElementById('workspace-navigation');
   const signIn = document.getElementById('sign-in');
   const logout = document.getElementById('logout');
+  const hubLaunchCode = new URLSearchParams(location.search).get('hubLaunch');
+  const hubLaunchReturn = /^[A-Za-z0-9_-]{43}$/.test(hubLaunchCode ?? '')
+    ? '/hub/task/launch/' + encodeURIComponent(hubLaunchCode) : '';
   let setupCredentials = null;
   let setupSubmitting = false;
   const settingPin = () => setupCredentials?.mode === 'pin';
@@ -99,6 +102,10 @@
   }
 
   function showProfile(profile) {
+    if (hubLaunchReturn) {
+      location.replace(hubLaunchReturn);
+      return;
+    }
     clearSetup();
     form.reset();
     activationForm.reset();
