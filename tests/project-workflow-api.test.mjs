@@ -285,6 +285,43 @@ test('report renders each retained revision as text and preserves links, dates a
  assert.doesNotMatch(html, /href="https:\/\/external.example|<script>/);
 });
 
+test('closeout evidence links send LAN video to its exact authorized Review and retain document links', async t => {
+ const video='10000000-0000-4000-8000-000000000006';
+ const unrelated='10000000-0000-4000-8000-000000000007';
+ const detail={
+  id:project,title:'Report <unsafe>',status:'closed',config:{timezone:'Asia/Bangkok'},
+  plan:{stages:[{id:stage,title:'Video <script>'}]},
+  runtime:{stages:[{id:stage,approved_revision_id:key,submissions:[
+   {id:key,revision:1,artifact_ids:[artifact,video],review_artifact_id:video}
+  ]}]},
+  history:[
+   {seq:1,type:'submitted',detail:{stage_id:stage,revision_id:key,artifact_ids:[artifact,video]}},
+   {seq:2,type:'submitted',detail:{stage_id:stage,revision_id:unrelated,artifact_ids:[unrelated,video]}}
+  ],
+ };
+ const route='/api/workflows/'+project+'/report';
+ const handlers={uat_workflow_detail:detail};
+ const calls=mock(t,handlers);
+ const response=await request(route);
+ assert.equal(response.status,200);
+ const html=await response.text();
+ const reviewLink=origin+'/review.html?project='+project+'&amp;stage='+stage+'&amp;submission='+key+'&amp;artifact='+video;
+ assert.equal(html.split('href="'+reviewLink+'">เปิด Review วิดีโอ').length-1,2);
+ assert(html.includes('href="'+origin+'/workflows.html?project='+project+'&amp;artifact='+artifact+'"'));
+ assert(!html.includes('/workflows.html?project='+project+'&amp;artifact='+video));
+ assert(!html.includes('&amp;artifact='+unrelated));
+ assert.match(html,/Report &lt;unsafe&gt;/);
+ assert.doesNotMatch(html,/<script>/);
+ assert.equal((await request(route,'GET',undefined,{},{})).status,401);
+ handlers.uat_workflow_detail=new Response(JSON.stringify({code:'42501',message:'workflow_forbidden'}),{status:403});
+ assert.equal((await request(route)).status,403);
+ handlers.uat_review_resolve=new Response(JSON.stringify({code:'42501',message:'review_forbidden'}),{status:403});
+ const reviewRoute='/api/review/resolve?project='+project+'&stage='+stage+'&submission='+key+'&artifact='+video;
+ assert.equal((await request(reviewRoute,'GET',undefined,{},{})).status,401);
+ assert.equal((await request(reviewRoute)).status,403);
+ assert.deepEqual(calls.map(call=>call.name),['uat_workflow_detail','uat_workflow_detail','uat_review_resolve']);
+});
+
 test('a stalled database acknowledgement hits a deadline and returns a retryable failure', async t => {
  const deadlines = [];
  const timeout = AbortSignal.timeout.bind(AbortSignal);

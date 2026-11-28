@@ -65,15 +65,19 @@
     return task.my_checked ?? task.done;
   }
 
-  async function resolveTaskLink(search) {
+  const taskLinkDenied = error => [401, 403, 404].includes(error?.status);
+
+  async function resolveTaskLink(search, signal) {
     const params = new URLSearchParams(search);
     const id = params.get('task');
     const view = params.get('view') ?? 'active';
-    if (!id || id.length > 300 || params.getAll('task').length !== 1 || params.getAll('view').length > 1 ||
+    if (!id || id.length > 256 || params.getAll('task').length !== 1 || params.getAll('view').length > 1 ||
         !['active', 'completed'].includes(view)) return null;
-    const { task } = await uatRequest('/tasks/detail?id=' + encodeURIComponent(id));
+    const { task } = await uatRequest('/tasks/detail?id=' + encodeURIComponent(id), 'GET', undefined, { signal });
     if (task?.id !== id || Boolean(isChecked(task)) !== (view === 'completed')) return null;
-    return { task, view };
+    // Like completed history, allow reopening only when the task is still in the actor's current projection.
+    const current = view === 'completed' ? { ...task, can_reopen: true, completed_at: task.my_checked_at } : task;
+    return { task: current, view };
   }
 
   function taskCard(task, { compact = false, completed = false } = {}) {
@@ -284,15 +288,29 @@
     if (!canRefreshTasks()) return false;
     const generation = taskRefreshGeneration;
     const requestedPage = finishedPage;
-    const [active, completed] = await Promise.all([
+    const linkedId = taskHome?.linkedTaskId();
+    const [active, completed, linked] = await Promise.allSettled([
       uatRequest('/tasks?active=1', 'GET', undefined, { signal }),
-      uatRequest('/tasks/completed?page=' + requestedPage, 'GET', undefined, { signal })
+      uatRequest('/tasks/completed?page=' + requestedPage, 'GET', undefined, { signal }),
+      linkedId ? resolveTaskLink(window.location.search, signal) : null
     ]);
     // A user may start editing, save a task, or change page while these reads
     // are in flight. Never apply their older response over the user's action.
     if (generation !== taskRefreshGeneration || requestedPage !== finishedPage || !canRefreshTasks()) return false;
-    applyActiveTasks(active);
-    applyCompletedTasks(completed);
+    const failed = [active, completed].find(result => result.status === 'rejected');
+    if (signal?.aborted) throw failed?.reason ?? linked.reason ?? signal.reason;
+    if (!failed) {
+      applyActiveTasks(active.value);
+      applyCompletedTasks(completed.value);
+    }
+    if (linkedId && taskHome.linkedTaskId() === linkedId) {
+      if (linked.status === 'fulfilled' || taskLinkDenied(linked.reason)) {
+        taskHome.updateLinkedTask(linked.value?.task ?? null, linkedId);
+      } else if (!failed) {
+        throw linked.reason;
+      }
+    }
+    if (failed) throw failed.reason;
     await taskHome?.refreshContext({ signal });
     if (syncStatus) {
       syncStatus.textContent = 'อัปเดตอัตโนมัติ · ตรวจล่าสุด ' + dateTime.format(new Date()) + ' น.';
@@ -500,8 +518,10 @@
         if (generation !== taskRefreshGeneration) return;
         if (linked) taskHome?.openLinkedTask(linked.task, linked.view);
         else taskHome?.showUnavailableLink();
-      } catch {
-        if (generation === taskRefreshGeneration) taskHome?.showUnavailableLink();
+      } catch (error) {
+        if (generation !== taskRefreshGeneration) return;
+        if (taskLinkDenied(error)) taskHome?.showUnavailableLink();
+        else updateMessage('เปิดงานไม่ได้ชั่วคราว กรุณาโหลดหน้าอีกครั้ง', true);
       }
     }).finally(() => {
       if (generation !== taskRefreshGeneration) return;

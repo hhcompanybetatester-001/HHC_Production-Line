@@ -345,9 +345,22 @@ function renderReport(project, origin) {
   const person = id => id ? people.get(id) ?? id : null;
   const stageName = id => stages.find(stage => stage.id === id)?.title ?? id;
   // A saved report first opens the app so the private download can use a same-site session.
-  const evidence = ids => list(ids).filter(asUuid).map(artifactId =>
-    '<a href="' + esc(origin + '/workflows.html?project=' + id + '&artifact=' + artifactId) + '">' + esc(artifactId) + '</a>'
-  ).join('<br>') || '–';
+  const evidence = (stageId, submission, ids = submission?.artifact_ids) => {
+    const stage = asUuid(stageId);
+    const revision = asUuid(submission?.id);
+    if (!stage || !revision) return '–';
+    const retained = new Set(list(submission.artifact_ids).map(asUuid).filter(Boolean));
+    const reviewArtifact = asUuid(submission.review_artifact_id);
+    return list(ids).map(asUuid).filter(artifact => artifact && retained.has(artifact)).map(artifact => {
+      const review = artifact === reviewArtifact;
+      const query = review
+        ? new URLSearchParams({ project: id, stage, submission: revision, artifact })
+        : new URLSearchParams({ project: id, artifact });
+      const path = review ? '/review.html' : '/workflows.html';
+      const label = review ? 'เปิด Review วิดีโอ · ' + artifact : artifact;
+      return '<a href="' + esc(origin + path + '?' + query) + '">' + esc(label) + '</a>';
+    }).join('<br>') || '–';
+  };
   const schedule = stages.map(stage => {
     const original = originals.get(stage.id);
     const timing = timings.get(stage.id);
@@ -378,7 +391,7 @@ function renderReport(project, origin) {
       const text = typeof submission.body === 'string' && submission.body.length
         ? '<tr class="revision-body"><th scope="row">ข้อความที่ส่ง</th><td colspan="11">' + esc(submission.body) + '</td></tr>'
         : '';
-      return '<tr>' + summary + '<td>' + evidence(submission.artifact_ids) + '</td></tr>' + text;
+      return '<tr>' + summary + '<td>' + evidence(stage.id, submission) + '</td></tr>' + text;
     });
   });
   const extensions = list(runtime?.extensions).map(extension => reportRow([
@@ -388,6 +401,7 @@ function renderReport(project, origin) {
   ]));
   const history = [...list(project.history)].sort((first, second) => first.seq - second.seq).map(event => {
     const data = event.detail ?? {};
+    const submission = list(states.get(data.stage_id)?.submissions).find(item => item.id === data.revision_id);
     const reason = data.reason ?? data.decision_reason;
     const changes = list(data.changes).map(change => change.stage_id
       ? [stageName(change.stage_id), change.old_work_due, change.new_work_due, change.old_review_due, change.new_review_due]
@@ -406,7 +420,7 @@ function renderReport(project, origin) {
     return '<tr>' + [event.seq, reportTime(event.created_at), event.actor_name || event.actor_id, event.type, reason]
       .map(value => '<td>' + esc(value) + '</td>').join('') + '<td>' + (references || '–') +
       (changes.length ? reportTable(['ขั้นตอน', 'ส่งงานเดิม', 'ส่งงานใหม่', 'ตรวจเดิม', 'ตรวจใหม่'], changes.map(reportRow)) : '') +
-      '</td><td>' + evidence(data.artifact_ids) + '</td></tr>';
+      '</td><td>' + evidence(data.stage_id, submission, list(data.artifact_ids)) + '</td></tr>';
   });
   const counts = [
     ['คำขอเลื่อนกำหนดที่รอพิจารณา', metrics?.extension_pending],

@@ -26,7 +26,7 @@
     const summary = document.getElementById('task-list-summary');
     let active = { today: '', tasks: [] }, completed = { tasks: [], total: 0 };
     let filter = 'today', selectedId = null, detailGeneration = 0, saving = false;
-    let linkedTask = null;
+    let linkedId = null, linkedTask = null;
     let selectedSnapshot = null, scrollPosition = 0;
     let contextSnapshot = null, contextTarget = null, selectedTask = null;
     let sourceFactsTarget = null, channelsTarget = null;
@@ -63,11 +63,13 @@
       return [active.today, next.toISOString().slice(0, 10)];
     }
     function rows() {
-      if (filter === 'completed') return completed.tasks;
+      const unavailable = linkedTask ? null : linkedId;
+      if (filter === 'completed') return completed.tasks.filter(task => task.id !== unavailable);
       const [today, tomorrow] = dates();
       return active.tasks.filter(task => {
         const category = group(task, today, tomorrow);
-        return filter === 'all' || filter === 'today' && ['overdue', 'today'].includes(category) || filter === 'tomorrow' && category === 'tomorrow';
+        return task.id !== unavailable && (filter === 'all' || filter === 'today' && ['overdue', 'today'].includes(category) ||
+          filter === 'tomorrow' && category === 'tomorrow');
       }).slice().sort((a, b) => (Date.parse(a.due_at) || Infinity) - (Date.parse(b.due_at) || Infinity));
     }
     function summaryCard(task) {
@@ -96,6 +98,7 @@
           return;
         }
         scrollPosition = window.scrollY;
+        if (linkedId !== task.id) linkedId = linkedTask = null;
         select(task, true);
         updateSelection();
       });
@@ -134,6 +137,7 @@
       }
       if (!tasks.length) nodes.push(element('p', filter === 'today' ? 'ไม่มีงานสำหรับวันนี้ เลือก “ทั้งหมด” เพื่อวางแผนงานถัดไป' : 'ยังไม่มีงานในรายการนี้', 'task-empty'));
       target.replaceChildren(...nodes);
+      if (linkedId && !linkedTask) { updateSelection(); return; }
       const selected = tasks.find(task => task.id === selectedId) || tasks[0];
       if (selected) {
         if (JSON.stringify(selected) !== selectedSnapshot || selected.id !== selectedId) select(selected, false);
@@ -320,35 +324,50 @@
     tabs.querySelectorAll('button').forEach(control => control.addEventListener('click', () => {
       if (saving || isChanging()) return;
       if (!canRefresh()) { notify('กรุณาบันทึกหรือคืนค่าข้อมูลก่อนเปลี่ยนรายการ'); return; }
-      linkedTask = null;
+      linkedId = linkedTask = null;
       filter = control.dataset.filter;
       selectedSnapshot = null;
       root.classList.remove('task-detail-open');
       render();
     }));
     window.addEventListener('beforeunload', event => { if (saving || detailBusy || hasDateDraft() || hasStatusDraft()) { event.preventDefault(); event.returnValue = ''; } });
+    function showUnavailableLink() {
+      linkedTask = null;
+      render();
+      selectedId = selectedSnapshot = selectedTask = contextTarget = contextSnapshot = sourceFactsTarget = channelsTarget = null;
+      detailGeneration++;
+      renderEmpty('งานในลิงก์นี้ไม่มีในรายการของบัญชีปัจจุบันแล้ว');
+      updateSelection();
+      root.classList.add('task-detail-open');
+      detail.setAttribute('tabindex', '-1');
+      detail.focus();
+    }
     return {
       renderActive(data) { active = data; render(); },
       renderCompleted(data) { completed = data; render(); },
       openLinkedTask(task, view) {
         filter = view === 'completed' ? 'completed' : 'all';
+        linkedId = task.id;
+        linkedTask = task;
         const current = rows().find(item => item.id === task.id);
-        linkedTask = current ? null : { ...task, can_reopen: false };
-        selectedId = task.id;
-        render();
         select(current ?? linkedTask, true);
+        render();
         updateSelection();
       },
-      showUnavailableLink() {
-        linkedTask = null;
-        selectedId = selectedSnapshot = selectedTask = contextTarget = contextSnapshot = sourceFactsTarget = channelsTarget = null;
-        detailGeneration++;
-        renderEmpty('งานในลิงก์นี้ไม่มีในรายการของบัญชีปัจจุบันแล้ว');
-        updateSelection();
-        root.classList.add('task-detail-open');
-        detail.setAttribute('tabindex', '-1');
-        detail.focus();
+      linkedTaskId() { return linkedId; },
+      updateLinkedTask(task, expectedId) {
+        if (linkedId !== expectedId) return;
+        if (!task) {
+          if (linkedTask) showUnavailableLink();
+          return;
+        }
+        if (JSON.stringify(task) !== JSON.stringify(linkedTask)) {
+          if (!linkedTask) selectedId = task.id;
+          linkedTask = task;
+          render();
+        }
       },
+      showUnavailableLink,
       canRefresh,
       hasStatusDraft, hasDateDraft, notify, setBusy,
       isBusy() { return saving || detailBusy; },
@@ -357,7 +376,7 @@
         active = { today: '', tasks: [] }; completed = { tasks: [], total: 0 };
         selectedId = selectedSnapshot = selectedTask = contextTarget = contextSnapshot = sourceFactsTarget = channelsTarget = null;
         setBusy(false); saving = false;
-        detailGeneration++; filter = 'today'; linkedTask = null;
+        detailGeneration++; filter = 'today'; linkedId = linkedTask = null;
         list.replaceChildren(); completedList.replaceChildren();
         renderEmpty('กำลังโหลดงานของคุณ…');
         root.classList.remove('task-detail-open');
