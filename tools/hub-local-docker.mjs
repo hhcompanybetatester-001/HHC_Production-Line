@@ -41,8 +41,19 @@ export function loopbackContainerRequest(local, name, payload) {
 function dockerSocket(endpoint) {
   const appliance = /^npipe:\/\/\/\/\.\/pipe\/([A-Za-z0-9_.-]+)$/.exec(endpoint);
   if (appliance) return '\\\\.\\pipe\\' + appliance[1];
-  if (endpoint.startsWith('unix:///')) return endpoint.slice('unix://'.length);
+  if (/^unix:\/\/\/(?!\/)[^\0\r\n]+$/.test(endpoint)) return endpoint.slice('unix://'.length);
   throw new Error('Hub Local UAT requires a local Docker socket.');
+}
+
+export async function withLocalDocker(environment, inspectContext, run) {
+  const discoveryEnv = Object.fromEntries(Object.entries(environment)
+    .filter(([key]) => !['DOCKER_CONTEXT', 'DOCKER_HOST'].includes(key.toUpperCase())));
+  const context = environment.DOCKER_CONTEXT;
+  const host = environment.DOCKER_HOST;
+  const selected = context || !host ? await inspectContext(context, discoveryEnv) : host;
+  const endpoint = typeof selected === 'string' ? selected.trim() : '';
+  dockerSocket(endpoint);
+  return run(endpoint, { ...discoveryEnv, DOCKER_HOST: endpoint });
 }
 
 // Docker Desktop does not always honor an implicit host IP from a bridge option.
@@ -54,6 +65,17 @@ export async function withLoopbackDocker(local, endpoint, start) {
   const directory = windows ? null : await mkdtemp(join(tmpdir(), 'hhc-docker-'));
   const proxyPath = windows ? '\\\\.\\pipe\\' + name : join(directory, 'proxy.sock');
   const proxyEndpoint = windows ? 'npipe:////./pipe/' + name : 'unix://' + proxyPath;
+  const sockets = new Set();
+  let closing = false;
+  function track(socket) {
+    if (sockets.has(socket)) return;
+    if (closing) {
+      socket.destroy();
+      return;
+    }
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  }
   const server = createServer(async (incoming, outgoing) => {
     const path = new URL(incoming.url, 'http://docker');
     const headers = { ...incoming.headers };
@@ -72,10 +94,11 @@ export async function withLoopbackDocker(local, endpoint, start) {
         return;
       }
     }
-    const upstream = dockerRequest({ socketPath: dockerPath, method: incoming.method, path: incoming.url, headers }, response => {
+    const upstream = dockerRequest({ socketPath: dockerPath, method: incoming.method, path: incoming.url, headers, agent: false }, response => {
       outgoing.writeHead(response.statusCode, response.headers);
       response.pipe(outgoing);
     });
+    upstream.on('socket', track);
     upstream.on('error', () => {
       if (!outgoing.headersSent) outgoing.writeHead(502);
       outgoing.end();
@@ -83,10 +106,15 @@ export async function withLoopbackDocker(local, endpoint, start) {
     if (json === undefined) incoming.pipe(upstream);
     else upstream.end(json);
   });
+  server.on('connection', track);
 
   server.on('upgrade', (incoming, client, clientHead) => {
-    const upstream = dockerRequest({ socketPath: dockerPath, method: incoming.method, path: incoming.url, headers: incoming.headers });
+    track(client);
+    const upstream = dockerRequest({ socketPath: dockerPath, method: incoming.method, path: incoming.url,
+      headers: incoming.headers, agent: false });
+    upstream.on('socket', track);
     upstream.on('upgrade', (response, engine, engineHead) => {
+      track(engine);
       const headers = [];
       for (let i = 0; i < response.rawHeaders.length; i += 2) headers.push(response.rawHeaders[i] + ': ' + response.rawHeaders[i + 1]);
       client.write('HTTP/1.1 ' + response.statusCode + ' ' + response.statusMessage + '\r\n' + headers.join('\r\n') + '\r\n\r\n');
@@ -111,7 +139,10 @@ export async function withLoopbackDocker(local, endpoint, start) {
     });
     return await start(proxyEndpoint);
   } finally {
-    await new Promise(accept => server.close(accept));
+    closing = true;
+    const closed = new Promise(accept => server.close(accept));
+    for (const socket of sockets) socket.destroy();
+    await closed;
     if (directory) await rmdir(directory);
   }
 }

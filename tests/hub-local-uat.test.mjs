@@ -1,8 +1,103 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, rmdir } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import { hubBindingsEnv, localUat, supabaseConfig, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
-import { assertLoopbackPublications, loopbackContainerRequest } from '../tools/hub-local-docker.mjs';
+import { assertLoopbackPublications, loopbackContainerRequest, withLocalDocker, withLoopbackDocker } from '../tools/hub-local-docker.mjs';
+
+test('rejects a remote Docker host before running discovery or an operation', async () => {
+  const commands = [];
+  await assert.rejects(withLocalDocker({ DOCKER_HOST: 'tcp://docker.example.test:2376' },
+    () => commands.push('context discovery'), () => commands.push('operation')), /local Docker socket/);
+  assert.deepEqual(commands, []);
+});
+
+test('a remote Docker context permits only local metadata discovery before rejection', async () => {
+  const commands = [];
+  await assert.rejects(withLocalDocker(
+    { DOCKER_CONTEXT: 'remote', DOCKER_HOST: 'unix:///var/run/docker.sock' },
+    (context, env) => {
+      assert.equal(context, 'remote');
+      assert.equal(env.DOCKER_HOST, undefined);
+      assert.equal(env.DOCKER_CONTEXT, undefined);
+      commands.push('context discovery');
+      return 'ssh://docker.example.test';
+    }, () => commands.push('operation')), /local Docker socket/);
+  assert.deepEqual(commands, ['context discovery']);
+});
+
+test('pins the resolved local socket and removes the Docker context override from subprocesses', async () => {
+  const endpoint = 'npipe:////./pipe/dockerDesktopLinuxEngine';
+  const result = await withLocalDocker({ DOCKER_CONTEXT: 'desktop', DOCKER_HOST: 'ssh://ignored.test' },
+    context => {
+      assert.equal(context, 'desktop');
+      return endpoint + '\n';
+    }, (host, environment) => ({ host, environment }));
+  assert.deepEqual(result, { host: endpoint, environment: { DOCKER_HOST: endpoint } });
+});
+
+test('bootstrap stop refuses a remote host before reaching its Supabase command', () => {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'DOCKER_CONTEXT'));
+  const script = fileURLToPath(new URL('../tools/hub-local-uat.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [script, 'stop-db'], {
+    env: { ...env, DOCKER_HOST: 'tcp://docker.example.test:2376', npm_execpath: '' }, encoding: 'utf8',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /requires a local Docker socket/);
+  assert.doesNotMatch(result.stderr, /Run a hub-local command through npm/);
+});
+
+test('Docker startup proxy closes both upgraded attach peers when startup returns', async t => {
+  const windows = process.platform === 'win32';
+  const directory = windows ? null : await mkdtemp(join(tmpdir(), 'hhc-docker-test-'));
+  const pipe = 'hhc-docker-test-' + randomUUID();
+  const enginePath = windows ? '\\\\.\\pipe\\' + pipe : join(directory, 'engine.sock');
+  const endpoint = windows ? 'npipe:////./pipe/' + pipe : 'unix://' + enginePath;
+  const engine = createServer();
+  let enginePeer;
+  let clientPeer;
+  let proxyClosed = false;
+  engine.on('upgrade', (_incoming, socket) => {
+    enginePeer = socket;
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n');
+    socket.once('end', () => socket.end());
+    socket.resume();
+  });
+  engine.listen(enginePath);
+  await once(engine, 'listening');
+  t.after(async () => {
+    for (const peer of [enginePeer, clientPeer]) peer?.destroy();
+    await new Promise(resolve => engine.close(resolve));
+    if (directory) await rmdir(directory);
+  });
+
+  const startup = withLoopbackDocker(localUat(), endpoint, async proxy => {
+    const socketPath = windows ? '\\\\.\\pipe\\' + proxy.split('/').at(-1) : proxy.slice('unix://'.length);
+    const client = request({ socketPath, path: '/v1.50/exec/mock/start', method: 'POST',
+      headers: { Connection: 'Upgrade', Upgrade: 'tcp' } });
+    client.end();
+    const [, socket] = await once(client, 'upgrade');
+    clientPeer = socket;
+    socket.resume();
+  });
+  const teardown = startup.then(() => {
+    proxyClosed = true;
+    return Promise.all([clientPeer, enginePeer].map(peer => peer.closed ? undefined : once(peer, 'close')));
+  });
+  const timeout = setTimeout(1500, undefined, { ref: false }).then(() => {
+    throw new Error('Docker proxy left an attach socket open. Proxy closed ' + proxyClosed +
+      ', client closed ' + clientPeer?.closed + ', engine closed ' + enginePeer?.closed);
+  });
+  await Promise.race([teardown, timeout]);
+});
 
 test('Supabase host publication is validated against actual Docker IPv4 and IPv6 bindings', () => {
   const local = localUat();

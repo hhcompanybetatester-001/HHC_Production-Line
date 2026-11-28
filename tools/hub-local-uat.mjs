@@ -5,7 +5,7 @@ import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
-import { assertLoopbackPublications, publishedServices, withLoopbackDocker } from './hub-local-docker.mjs';
+import { assertLoopbackPublications, publishedServices, withLocalDocker, withLoopbackDocker } from './hub-local-docker.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const loopback = '127.0.0.1';
@@ -127,14 +127,14 @@ async function command(binary, args, { capture = false, env = process.env, label
   return stdout;
 }
 
-function supabase(local, args, dockerHost) {
+function docker(local, args, options) {
+  return command('docker', ['--host', local.dockerHost, ...args], { ...options, env: local.dockerEnv });
+}
+
+function supabase(local, args, dockerHost = local.dockerHost) {
   const npm = process.env.npm_execpath;
   if (!npm) throw new Error('Run a hub-local command through npm.');
-  const env = { ...process.env, SUPABASE_EXPERIMENTAL_STACK: '0' };
-  if (dockerHost) {
-    env.DOCKER_HOST = dockerHost;
-    delete env.DOCKER_CONTEXT;
-  }
+  const env = { ...local.dockerEnv, DOCKER_HOST: dockerHost, SUPABASE_EXPERIMENTAL_STACK: '0' };
   return command(process.execPath, [join(dirname(npm), 'npx-cli.js'), '--yes', `supabase@${cliVersion}`, ...args, '--workdir', local.stateDir], {
     capture: true, label: 'Supabase ' + args[0], progress: args[0] === 'start', env,
   });
@@ -142,7 +142,7 @@ function supabase(local, args, dockerHost) {
 
 async function verifyPublications(local) {
   const names = publishedServices(local).map(service => service.name);
-  const data = await command('docker', ['inspect', '--format', '{{json .NetworkSettings.Ports}}', ...names], { capture: true });
+  const data = await docker(local, ['inspect', '--format', '{{json .NetworkSettings.Ports}}', ...names], { capture: true });
   const publications = data.trim().split(/\r?\n/).map(line => JSON.parse(line));
   assertLoopbackPublications(local, publications);
 }
@@ -153,12 +153,12 @@ async function stopDatabase(local) {
 
 async function dockerLoopbackNetwork(local) {
   const network = local.projectId + '-loopback';
-  const networks = await command('docker', ['network', 'ls', '--format', '{{.Name}}'], { capture: true });
+  const networks = await docker(local, ['network', 'ls', '--format', '{{.Name}}'], { capture: true });
   const binding = 'com.docker.network.bridge.host_binding_ipv4';
   if (!networks.split(/\r?\n/).includes(network)) {
-    await command('docker', ['network', 'create', '--driver', 'bridge', '--opt', binding + '=' + loopback, network], { capture: true });
+    await docker(local, ['network', 'create', '--driver', 'bridge', '--opt', binding + '=' + loopback, network], { capture: true });
   }
-  const address = await command('docker', ['network', 'inspect', '--format', `{{index .Options "${binding}"}}`, network], { capture: true });
+  const address = await docker(local, ['network', 'inspect', '--format', `{{index .Options "${binding}"}}`, network], { capture: true });
   if (address.trim() !== loopback) throw new Error('The isolated Docker network is missing its loopback default.');
   return network;
 }
@@ -227,7 +227,7 @@ $rotate$;
 ${credentialCalls.join('\n')}
 commit;`;
   const db = publishedServices(local)[1].name;
-  await command('docker', ['exec', '-i', db, 'psql', '-X', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+  await docker(local, ['exec', '-i', db, 'psql', '-X', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
     { capture: true, input, label: 'Managed fixture password rotation' });
 }
 
@@ -292,9 +292,8 @@ async function database(local, resetPasswords = false) {
     await Promise.all([local.base + 1, local.base + 2].map(assertPortFree));
     console.log('Starting isolated Supabase ' + local.projectId + ' at ' + local.supabaseOrigin);
     const network = await dockerLoopbackNetwork(local);
-    const endpoint = await command('docker', ['context', 'inspect', '--format', '{{(index .Endpoints "docker").Host}}'], { capture: true });
     try {
-      await withLoopbackDocker(local, endpoint.trim(), host => supabase(local, [
+      await withLoopbackDocker(local, local.dockerHost, host => supabase(local, [
         'start', '--network-id', network, '-x', 'imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor',
       ], host));
       await verifyPublications(local);
@@ -320,16 +319,26 @@ async function serve(local) {
   await command(process.execPath, [wrangler, 'dev', '--config', join(local.stateDir, 'wrangler.json'), '--local',
     '--ip', loopback, '--port', String(local.workerPort), '--inspector-port', String(local.workerPort + 11),
     '--env-file', envPath(local, 'worker'), '--persist-to', join(local.stateDir, 'worker-state')],
-  { env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  { env: { ...local.dockerEnv, WRANGLER_SEND_METRICS: 'false' } });
+}
+
+function inspectDockerContext(context, env) {
+  const args = ['context', 'inspect', '--format', '{{(index .Endpoints "docker").Host}}'];
+  if (context) args.push('--', context);
+  return command('docker', args, { capture: true, env });
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const local = localUat(process.env.HHC_HUB_LOCAL_PORT, process.env.HHC_HUB_LOCAL_WORKER_PORT);
+  const settings = localUat(process.env.HHC_HUB_LOCAL_PORT, process.env.HHC_HUB_LOCAL_WORKER_PORT);
   const action = process.argv[2] ?? 'start';
   if (!['prepare', 'db', 'worker', 'start', 'stop-db', 'reset-passwords'].includes(action)) throw new Error('Invalid Hub Local UAT command.');
-  if (action === 'start') await assertPortFree(local.workerPort);
-  if (action !== 'stop-db') await prepare(local);
-  if (action === 'stop-db') await stopDatabase(local);
-  if (['db', 'start', 'reset-passwords'].includes(action)) await database(local, action === 'reset-passwords');
-  if (['worker', 'start'].includes(action)) await serve(local);
+  if (action === 'prepare') await prepare(settings);
+  else await withLocalDocker(process.env, inspectDockerContext, async (dockerHost, dockerEnv) => {
+    const local = { ...settings, dockerHost, dockerEnv };
+    if (action === 'start') await assertPortFree(local.workerPort);
+    if (action !== 'stop-db') await prepare(local);
+    if (action === 'stop-db') await stopDatabase(local);
+    if (['db', 'start', 'reset-passwords'].includes(action)) await database(local, action === 'reset-passwords');
+    if (['worker', 'start'].includes(action)) await serve(local);
+  });
 }
