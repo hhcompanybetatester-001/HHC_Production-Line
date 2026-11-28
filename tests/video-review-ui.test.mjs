@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import {
+  appendRootPage, createGenerationGuard, createReviewModel, frameForMilliseconds,
+  markerPosition, mergeHydratedComments, millisecondsForFrame, smpteTimecode,
+} from '../public/review-model.js';
+import { annotationToSvg, normalizeAnnotation } from '../public/review-annotations.js';
+
+const id = suffix => '30000000-0000-4000-8000-' + String(suffix).padStart(12, '0');
+const probe = { fps_num: 30000, fps_den: 1001, duration_ms: 60_000, width: 1920, height: 1080 };
+const root = (suffix, frame = suffix * 10) => ({
+  id: id(suffix), parent_id: null, author_name: 'Reviewer ' + suffix, body: 'Comment ' + suffix,
+  frame_index: frame, frame_ms: millisecondsForFrame(frame, probe), completed_at: null, replies: [], reply_count: 0,
+});
+
+test('SMPTE conversion, exact frame seeking, and marker positions use the authoritative rational frame rate', () => {
+  assert.equal(frameForMilliseconds(1001, probe), 30);
+  assert.equal(millisecondsForFrame(30, probe), 1001);
+  assert.equal(smpteTimecode(0, probe), '00:00:00:00');
+  assert.equal(smpteTimecode(30, probe), '00:00:01:00');
+  assert.equal(smpteTimecode(1798, probe), '00:00:59:28');
+  assert.equal(markerPosition(900, probe), 50.05);
+});
+
+test('root pagination de-duplicates comments and hydration preserves the active selection', () => {
+  let model = createReviewModel({
+    scope: { id: id(90), version: 4, event_cursor: 8, media: { media_probe: probe } },
+    capabilities: { create_root: true }, roots: [root(1), root(2)], has_more_roots: true, next_root_after: 2,
+  });
+  model.selectedId = id(2);
+  model = appendRootPage(model, { roots: [root(2), root(3)], has_more_roots: false, next_root_after: 3 });
+  assert.deepEqual(model.roots.map(comment => comment.id), [id(1), id(2), id(3)]);
+  model = mergeHydratedComments(model, [{ ...root(2), body: 'Updated' }, { ...root(4), parent_id: id(1) }], 5, 12);
+  assert.equal(model.selectedId, id(2));
+  assert.equal(model.roots[1].body, 'Updated');
+  assert.equal(model.roots[0].replies[0].id, id(4));
+  assert.equal(model.version, 5);
+  assert.equal(model.cursor, 12);
+});
+
+test('generation guard discards stale reads without discarding the latest response', async () => {
+  const guard = createGenerationGuard();
+  const first = guard.begin();
+  const second = guard.begin();
+  assert.equal(first.publish('old'), false);
+  assert.equal(second.publish('new'), true);
+  assert.equal(guard.value(), 'new');
+});
+
+test('annotations are bounded normalized geometry and render without injecting markup', () => {
+  assert.deepEqual(normalizeAnnotation({ type: 'rect', x: .2, y: .3, width: .4, height: .2 }),
+    { type: 'rect', x: .2, y: .3, width: .4, height: .2 });
+  assert.equal(normalizeAnnotation({ type: 'rect', x: -1, y: 0, width: 2, height: 1 }), null);
+  assert.match(annotationToSvg({ type: 'point', x: .5, y: .25 }), /cx="50" cy="25"/);
+  assert.equal(annotationToSvg({ type: '<script>', x: .5, y: .5 }), '');
+});
+
+test('review shell is semantic, accessible, responsive, and obtains all private data through APIs', async () => {
+  const [html, css, js] = await Promise.all([
+    readFile(new URL('../public/review.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/review.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/review.js', import.meta.url), 'utf8'),
+  ]);
+  assert.match(html, /<video[^>]+id="review-video"/);
+  assert.match(html, /aria-label="ไทม์ไลน์คอมเมนต์"/);
+  assert.match(html, /aria-label="ความคิดเห็นตามเฟรม"/);
+  assert.match(html, /id="review-timecode"/);
+  assert.match(html, /id="review-connection"[^>]+role="status"/);
+  assert.match(css, /@media \(max-width: 900px\)/);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /prefers-reduced-motion/);
+  assert.match(js, /\/review\/resolve/);
+  assert.match(js, /\/media-ticket/);
+  assert.match(js, /startAutoRefresh/);
+  assert.doesNotMatch(js, /localStorage/);
+  assert.doesNotMatch(js, /SUPABASE|service_role|REVIEW_MEDIA_TICKET_KEY/);
+});

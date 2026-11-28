@@ -48,7 +48,13 @@ const uatErrors = {
   invalid_cash_transition: 'สถานะรายการเปลี่ยนแล้ว กรุณาเปิดรายการล่าสุด',
   not_configured: document.documentElement.dataset.appEnv === 'PROD'
     ? 'ยังไม่ได้เชื่อมต่อฐานข้อมูล' : 'ยังไม่ได้เชื่อมต่อฐานข้อมูล UAT',
-  try_again_later: 'กรุณารอสักครู่แล้วลองเข้าสู่ระบบอีกครั้ง'
+  try_again_later: 'กรุณารอสักครู่แล้วลองเข้าสู่ระบบอีกครั้ง',
+  review_invalid: 'กรุณาตรวจสอบข้อมูลรีวิว',
+  review_forbidden: 'บัญชีนี้ไม่มีสิทธิ์ในรีวิวนี้',
+  review_not_found: 'ไม่พบรีวิวหรือไฟล์นี้',
+  review_conflict: 'ข้อมูลรีวิวเปลี่ยนแล้ว กรุณาโหลดข้อมูลล่าสุด',
+  review_unavailable: 'ระบบรีวิวไม่พร้อมใช้งาน กรุณาลองใหม่',
+  media_not_configured: 'ยังไม่ได้เชื่อมต่อ LAN Media Agent'
 };
 
 window.uatRequest = async function uatRequest(path, method = 'GET', data, options = {}) {
@@ -65,7 +71,8 @@ window.uatRequest = async function uatRequest(path, method = 'GET', data, option
   }
   const retryAfter = response.headers.get('retry-after');
   const workflow = typeof path === 'string' && (path === '/workflows' || path.startsWith('/workflows/'));
-  const workflowMessage = workflow && typeof value.message === 'string' && value.message.length <= 300
+  const review = typeof path === 'string' && (path === '/review' || path.startsWith('/review/'));
+  const workflowMessage = (workflow || review) && typeof value.message === 'string' && value.message.length <= 300
     ? value.message : '';
   const message = value.error === 'try_again_later' && /^[1-9]\d{0,3}$/.test(retryAfter)
     ? `คำขอถี่เกินไป กรุณาลองใหม่ใน ${retryAfter} วินาที`

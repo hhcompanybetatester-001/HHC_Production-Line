@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
 import { createServer as createHttpsServer } from 'node:https';
@@ -170,6 +170,7 @@ export async function createMediaAgent(options) {
   const clock = options.now ?? (() => Math.floor(Date.now() / 1000));
   const fetcher = options.fetch ?? fetch;
   const inspect = options.probe ?? (path => ffprobe(path, options.ffprobePath));
+  const playbackSessions = new Map();
   let server;
 
   async function authenticate(request, artifactId, expectedAction) {
@@ -281,6 +282,7 @@ export async function createMediaAgent(options) {
       'content-length': String(end - start + 1),
       'content-disposition': `${claims.action === 'download' ? 'attachment' : 'inline'}; filename="${artifactId}.mp4"`,
       'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
       ...cors(options, request),
     };
     if (range) headers['content-range'] = `bytes ${start}-${end}/${record.byte_size}`;
@@ -309,10 +311,39 @@ export async function createMediaAgent(options) {
       if (request.headers.get('origin') && request.headers.get('origin') !== options.workerOrigin) fail(403, 'media_origin_forbidden');
       const url = new URL(request.url);
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: {
-        ...cors(options, request), 'access-control-allow-methods': 'GET, HEAD, PUT, DELETE, OPTIONS',
+        ...cors(options, request), 'access-control-allow-methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
         'access-control-allow-headers': 'Authorization, Content-Type, Range, If-Range',
         'access-control-max-age': '600',
       } });
+      const playback = /^\/v1\/playback\/([A-Za-z0-9_-]{43})$/.exec(url.pathname);
+      if (playback && ['GET', 'HEAD'].includes(request.method)) {
+        const session = playbackSessions.get(playback[1]);
+        if (!session || clock() > session.expires_at) {
+          playbackSessions.delete(playback[1]);
+          fail(401, 'media_session_expired');
+        }
+        const headers = new Headers({ authorization: `Bearer ${session.ticket}`, origin: options.workerOrigin });
+        for (const name of ['range', 'if-range']) if (request.headers.has(name)) headers.set(name, request.headers.get(name));
+        return read(new Request(options.advertisedOrigin + '/v1/media/' + session.artifact_id, {
+          method: request.method, headers,
+        }), session.artifact_id);
+      }
+      const exchange = /^\/v1\/media\/([^/]+)\/session$/.exec(url.pathname);
+      if (exchange && request.method === 'POST' && uuid.test(exchange[1])) {
+        const artifactId = exchange[1];
+        const authorization = request.headers.get('authorization');
+        const head = await read(new Request(options.advertisedOrigin + '/v1/media/' + artifactId, {
+          method: 'HEAD', headers: { authorization, origin: options.workerOrigin },
+        }), artifactId);
+        if (!head.ok) return head;
+        const claims = await authenticate(request, artifactId);
+        for (const [key, value] of playbackSessions) if (clock() > value.expires_at) playbackSessions.delete(key);
+        if (playbackSessions.size >= 2048) fail(503, 'media_sessions_busy');
+        const opaque = randomBytes(32).toString('base64url');
+        const expiresAt = Math.min(claims.exp, clock() + 5 * 60);
+        playbackSessions.set(opaque, { artifact_id: artifactId, ticket: authorization.slice(7), expires_at: expiresAt });
+        return json({ url: options.advertisedOrigin + '/v1/playback/' + opaque, expires_at: expiresAt }, 201, cors(options, request));
+      }
       const match = /^\/v1\/media\/([^/]+)$/.exec(url.pathname);
       if (!match || !uuid.test(match[1])) fail(404, 'media_not_found');
       const artifactId = match[1];

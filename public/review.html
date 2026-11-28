@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Review วิดีโอ · Hamhang</title>
+  <link rel="icon" href="/favicon.ico?v=20261123">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/review.css">
+  <script defer src="/api.js"></script>
+  <script defer src="/auto-refresh.js"></script>
+  <script type="module" src="/review.js"></script>
+</head>
+<body class="review-page">
+  <header class="review-header" data-uat-only>
+    <a class="review-back" id="review-back" href="/workflows.html" aria-label="กลับไปโครงการ">←</a>
+    <div class="review-identity">
+      <p id="review-project">Hamhang Production Line</p>
+      <h1 id="review-title">กำลังเปิดวิดีโอ…</h1>
+    </div>
+    <label class="review-revision">ฉบับ
+      <select id="review-revision-select" aria-label="เลือกฉบับวิดีโอ" disabled>
+        <option>—</option>
+      </select>
+    </label>
+    <span id="review-connection" class="review-connection" role="status" aria-live="polite" data-state="loading">กำลังเชื่อมต่อ</span>
+    <button id="review-download" type="button" disabled>ดาวน์โหลด</button>
+    <button id="review-inspector-toggle" class="review-inspector-toggle" type="button" aria-controls="review-inspector" aria-expanded="true">คอมเมนต์</button>
+  </header>
+
+  <main id="review-app" class="review-workbench" data-uat-only aria-busy="true">
+    <section class="review-media-column" aria-label="เครื่องเล่นวิดีโอสำหรับตรวจงาน">
+      <div id="review-alert" class="review-alert" role="alert" hidden></div>
+      <div id="review-stage" class="review-stage">
+        <video id="review-video" playsinline preload="metadata" crossorigin="anonymous" aria-label="วิดีโอฉบับที่กำลังตรวจ"></video>
+        <svg id="review-annotation-layer" class="review-annotation-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <button id="review-big-play" class="review-big-play" type="button" aria-label="เล่นวิดีโอ">▶</button>
+        <div id="review-media-state" class="review-media-state" role="status">กำลังขอสิทธิ์สตรีมจาก Media Agent…</div>
+      </div>
+
+      <div class="review-controls" aria-label="ปุ่มควบคุมวิดีโอ">
+        <button id="review-play" type="button" aria-label="เล่นวิดีโอ">▶</button>
+        <button id="review-frame-back" type="button" aria-label="ถอยหลังหนึ่งเฟรม">−1f</button>
+        <button id="review-frame-next" type="button" aria-label="เดินหน้าหนึ่งเฟรม">+1f</button>
+        <label class="review-volume"><span class="sr-only">ระดับเสียง</span><input id="review-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="ระดับเสียง"></label>
+        <select id="review-speed" aria-label="ความเร็วเล่น">
+          <option value="0.5">0.5×</option><option value="1" selected>1.0×</option>
+          <option value="1.5">1.5×</option><option value="2">2.0×</option>
+        </select>
+        <output id="review-timecode" class="review-timecode" aria-label="ไทม์โค้ดปัจจุบัน">00:00:00:00</output>
+        <span class="review-hd" aria-label="คุณภาพต้นฉบับ">HD</span>
+        <button id="review-fullscreen" type="button" aria-label="เต็มหน้าจอ">⛶</button>
+      </div>
+
+      <div class="review-timeline-wrap">
+        <div id="review-timeline" class="review-timeline" role="slider" tabindex="0" aria-label="ไทม์ไลน์คอมเมนต์"
+          aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="00:00:00:00">
+          <div class="review-track"></div>
+          <div id="review-markers" class="review-markers"></div>
+          <div id="review-playhead" class="review-playhead"></div>
+        </div>
+      </div>
+      <p class="review-shortcuts">Space เล่น/หยุด · ← → ขยับ 5 วินาที · , . ขยับทีละเฟรม</p>
+    </section>
+
+    <aside id="review-inspector" class="review-inspector" aria-label="ความคิดเห็นตามเฟรม">
+      <div class="review-tabs" role="tablist" aria-label="แผง Review">
+        <button id="review-comments-tab" type="button" role="tab" aria-selected="true" aria-controls="review-comments-panel">Comments</button>
+        <button id="review-fields-tab" type="button" role="tab" aria-selected="false" aria-controls="review-fields-panel">Fields</button>
+      </div>
+      <section id="review-comments-panel" class="review-panel" role="tabpanel" aria-labelledby="review-comments-tab">
+        <div class="review-toolbar">
+          <label><span class="sr-only">ค้นหาคอมเมนต์</span><input id="review-search" type="search" placeholder="ค้นหาคอมเมนต์" aria-label="ค้นหาคอมเมนต์"></label>
+          <select id="review-filter" aria-label="กรองคอมเมนต์">
+            <option value="all">ทั้งหมด</option><option value="open">ยังไม่เสร็จ</option><option value="completed">เสร็จแล้ว</option>
+          </select>
+          <select id="review-sort" aria-label="เรียงคอมเมนต์">
+            <option value="time">ตามเวลา</option><option value="newest">ใหม่ล่าสุด</option>
+          </select>
+        </div>
+        <div id="review-thread-state" class="review-thread-state" role="status">กำลังโหลดคอมเมนต์…</div>
+        <ol id="review-threads" class="review-threads"></ol>
+        <button id="review-load-more" class="review-load-more" type="button" hidden>โหลดคอมเมนต์เพิ่ม</button>
+        <form id="review-composer" class="review-composer">
+          <div class="review-composer-meta"><span id="review-composer-mode">คอมเมนต์ที่เฟรมปัจจุบัน</span><strong id="review-composer-time">00:00:00:00</strong></div>
+          <label><span class="sr-only">ข้อความคอมเมนต์</span><textarea id="review-comment-body" rows="3" maxlength="8000" placeholder="ใส่คอมเมนต์ที่เฟรมนี้…" required></textarea></label>
+          <div class="review-composer-actions">
+            <span id="review-composer-feedback" role="status" aria-live="polite"></span>
+            <button id="review-comment-submit" class="primary" type="submit">ส่งคอมเมนต์</button>
+          </div>
+        </form>
+      </section>
+      <section id="review-fields-panel" class="review-panel review-fields" role="tabpanel" aria-labelledby="review-fields-tab" hidden>
+        <h2>ข้อมูลฉบับ</h2>
+        <dl id="review-fields"></dl>
+      </section>
+    </aside>
+  </main>
+</body>
+</html>

@@ -32,3 +32,27 @@
   --task-badge-ink: #d7d6e5;
   --task-track-line: #646174;
 }
+
+.review-page {
+  color-scheme: dark;
+  --review-black: #050507;
+  --review-header: #12131c;
+  --review-surface: #171925;
+  --review-inset: #0f1018;
+  --review-control: #242633;
+  --review-control-hover: #303342;
+  --review-thread: #1d1f2c;
+  --review-selected: #29243c;
+  --review-ink: #f2f0f8;
+  --review-muted: #aaaabd;
+  --review-line: #333544;
+  --review-track: #565867;
+  --review-accent: #9a72f0;
+  --review-primary: #8050d9;
+  --review-focus: #d3bdff;
+  --review-marker: #ff735f;
+  --review-success: #66d57f;
+  --review-warn: #e4b64f;
+  --review-danger: #ff8a91;
+  --review-danger-soft: #4b232a;
+}

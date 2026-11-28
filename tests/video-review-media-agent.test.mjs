@@ -189,6 +189,23 @@ test('committed media supports HEAD, a single byte range, If-Range, download dis
   }))).status, 416);
 });
 
+test('a header-authenticated ticket exchanges for an opaque native-video session without exposing the ticket in the URL', async t => {
+  const { agent } = await fixture(t);
+  await agent.handle(request(`/v1/media/${artifact}`, { method: 'PUT', token: await uploadTicket(), body: bytes }));
+  const record = await agent.store.get(artifact);
+  const ticket = await mediaTicket('stream', record);
+  const exchanged = await agent.handle(request(`/v1/media/${artifact}/session`, { method: 'POST', token: ticket }));
+  assert.equal(exchanged.status, 201);
+  const session = await exchanged.json();
+  assert.match(session.url, /^https:\/\/media\.uat\.test:9443\/v1\/playback\/[A-Za-z0-9_-]{43}$/);
+  assert.equal(session.url.includes(ticket), false);
+  const playback = await agent.handle(new Request(session.url, {
+    headers: { origin: 'https://uat.hamhang.test', range: 'bytes=1-4' },
+  }));
+  assert.equal(playback.status, 206);
+  assert.deepEqual(Buffer.from(await playback.arrayBuffer()), bytes.subarray(1, 5));
+});
+
 test('only a verified expired acknowledgement or scoped delete ticket can remove durable media', async t => {
   const { agent, directory } = await fixture(t);
   await agent.handle(request(`/v1/media/${artifact}`, { method: 'PUT', token: await uploadTicket(), body: bytes }));
