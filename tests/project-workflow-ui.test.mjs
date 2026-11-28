@@ -18,6 +18,60 @@ const config = {
   ]
 };
 
+test('normal project opens its planner action while task links require a complete matching tuple', async () => {
+  const source = (await readFile(new URL('../public/workflows.js', import.meta.url), 'utf8'))
+    .replace(/^export /gm, '')
+    .replace(/  boot\(\);\s*\}\s*if \(typeof document[\s\S]*$/, '  return boot();\n}');
+  const projectId = id(30), stageId = id(31), reviewer = id(32), planner = id(33), slot = id(34), round = id(35);
+  const plan = { ...config, cutoff:'23:59', timezone:'Asia/Bangkok',
+    day_policy:{mode:'calendar',weekdays:[1,2,3,4,5],holidays:[]},
+    stages:[{...config.stages[0],id:stageId,assignee_id:id(36),reviewers:[{id:slot,reviewer_id:reviewer}]}] };
+  const detail = {id:projectId,title:'Planner review',status:'active',config:plan,plan,
+    capabilities:{plan:true,replace:true,review:true},
+    runtime:{current_index:0,extensions:[],stages:[{id:stageId,status:'review',
+      rounds:[{id:round,revision_id:id(37),status:'pending',slots:[{id:slot,reviewer_id:reviewer,status:'pending'}]}],
+      submissions:[{id:id(37),revision:1,review_artifact_id:id(38),artifact_ids:[id(38)]}]}]}};
+  async function open(search, actor) {
+    const nodes = new Map();
+    const listeners = {};
+    const get = name => {
+      if (['wf-draft','wf-settings','wf-artifact','wf-linked-action'].includes(name)) return null;
+      if (!nodes.has(name)) nodes.set(name,{dataset:{},innerHTML:'',removeAttribute(){},setAttribute(){},addEventListener(){},
+        focus(){},showModal(){this.open=true;},querySelector:()=>null});
+      return nodes.get(name);
+    };
+    const calls = [];
+    const window = {addEventListener(){},startAutoRefresh(){return {stop(){}};},
+      async uatRequest(path) {
+        calls.push(path);
+        return path.endsWith('/context') ? {profile:{user_id:actor},people:[{user_id:id(39),full_name:'Synthetic backup'}]} : detail;
+      }};
+    await runInNewContext(source+'\ninitialize()',{
+      URLSearchParams, location:{search,hash:''}, window, Intl, Date,
+      document:{getElementById:get,addEventListener(event,callback){listeners[event]=callback;}}
+    });
+    return {get,calls,click: listeners.click};
+  }
+  const projectQuery='?project='+projectId;
+  const task='workflow:review:'+round+':'+slot;
+  const normal=await open(projectQuery,planner);
+  assert.match(normal.get('wf-content').innerHTML,/data-wf="open-replace"/);
+  const control={dataset:{wf:'open-replace'},closest(selector){
+    return selector==='[data-slot]' ? {dataset:{slot}} : {dataset:{wfStage:stageId}};
+  }};
+  normal.click({target:{closest:()=>control}});
+  assert.equal(normal.get('wf-dialog').open,true);
+  assert.match(normal.get('wf-dialog-content').innerHTML,/Synthetic backup/);
+  for (const partial of ['&stage='+stageId,'&task='+task]) {
+    const rejected=await open(projectQuery+partial,reviewer);
+    assert.equal(rejected.calls.length,0);
+    assert.match(rejected.get('wf-feedback').textContent,/ลิงก์งานโครงการไม่ถูกต้อง/);
+  }
+  const linked=await open(projectQuery+'&stage='+stageId+'&task='+task,reviewer);
+  assert.match(linked.get('wf-content').innerHTML,/id="wf-linked-review"/);
+  assert.match(linked.get('wf-content').innerHTML,new RegExp('&amp;artifact='+id(38)));
+});
+
 test('draft copies the server policy and stage moves preserve identities and dates', () => {
   const defaults = { timezone: 'Asia/Bangkok', cutoff: '23:59', day_policy: {
     mode: 'calendar', weekdays: [1, 2, 3, 4, 5], holidays: []

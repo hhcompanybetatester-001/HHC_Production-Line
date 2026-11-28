@@ -893,7 +893,7 @@ function initialize() {
       content.innerHTML = draftMarkup() + (detail ? timeline(detail, titleFor, who) : '');
       renderPreview();
     } else if (detail) {
-      const linked = hasLinkedTask && workflowTaskTarget(detail, linkedStage, linkedTask, context.profile.user_id);
+      const linked = hasLinkedTask ? workflowTaskTarget(detail, linkedStage, linkedTask, context.profile.user_id) : null;
       const actions = linked?.task.kind === 'extension'
         ? projectActions(detail, who, context.profile.user_id, linked.stage.id)
         : hasLinkedTask
