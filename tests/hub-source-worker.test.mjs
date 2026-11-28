@@ -11,7 +11,7 @@ test('Worker exposes the gated Hub source API with backend bearer auth and no br
     const url = new URL(input);
     const name = url.pathname.split('/').at(-1).replace(/^uat_/, '');
     calls.push({ name, authorization: options.headers.authorization, body: JSON.parse(options.body) });
-    if (name === 'profile') return Response.json({ user_id: '10000000-0000-4000-8000-000000000001' });
+    if (name === 'profile') return Response.json({ user_id: '10000000-0000-4000-8000-000000000001', planner_tabs: ['w'] });
     if (name === 'tasks') return Response.json({ tasks: [] });
     if (name === 'workflow_list') return Response.json({ projects: [], tasks: [], notifications: [], has_more: false, next_cursor: null });
     return Response.json({ message: 'unexpected' }, { status: 500 });

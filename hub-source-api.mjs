@@ -28,11 +28,15 @@ function boundedText(value, maximum) {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string') fail(503, 'source_invalid_response');
   const clean = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim();
-  if (encoder.encode(clean).byteLength <= maximum) return clean;
+  const escaped = text => encoder.encode(JSON.stringify(text).slice(1, -1)).byteLength;
+  if (escaped(clean) <= maximum) return clean;
   let result = '';
+  let used = 0;
   for (const character of clean) {
-    if (encoder.encode(result + character).byteLength > maximum) break;
+    const cost = escaped(character);
+    if (used + cost > maximum) break;
     result += character;
+    used += cost;
   }
   return result;
 }
@@ -204,12 +208,13 @@ function sort(items, view) {
   });
 }
 
-async function list(rpc, token, view, page) {
+async function list(rpc, token, view, page, workflowEnabled) {
   const native = await currentNative(rpc, token);
   let items;
   if (view === 'active') {
     const current = native.filter(task => !(task.my_checked ?? task.done)).map(task => nativeDescriptor(task, 'active'));
-    items = unique([...current, ...(await workflowTasks(rpc, token)).map(workflowDescriptor)]);
+    const workflows = workflowEnabled ? (await workflowTasks(rpc, token)).map(workflowDescriptor) : [];
+    items = unique([...current, ...workflows]);
   } else {
     const history = new Map((await completedHistory(rpc, token)).map(task => [requiredId(task.id), task]));
     items = unique(native.filter(task => task.my_checked ?? task.done)
@@ -229,7 +234,7 @@ async function list(rpc, token, view, page) {
   return envelope;
 }
 
-async function resolvedTask(rpc, token, id) {
+async function resolvedTask(rpc, token, id, workflowEnabled) {
   const native = await currentNative(rpc, token);
   const nativeTask = native.find(task => task?.id === id);
   if (nativeTask) {
@@ -238,7 +243,7 @@ async function resolvedTask(rpc, token, id) {
     const history = new Map((await completedHistory(rpc, token)).map(task => [requiredId(task.id), task]));
     return { descriptor: nativeDescriptor(nativeTask, 'completed', history.get(id)), task: nativeTask };
   }
-  if (id.startsWith('workflow:')) {
+  if (workflowEnabled && id.startsWith('workflow:')) {
     const rows = new Map();
     for (const task of await workflowTasks(rpc, token)) {
       const descriptor = workflowDescriptor(task);
@@ -255,8 +260,8 @@ async function resolvedTask(rpc, token, id) {
   fail(404, 'not_found');
 }
 
-async function detail(rpc, token, id) {
-  return (await resolvedTask(rpc, token, id)).descriptor;
+async function detail(rpc, token, id, workflowEnabled) {
+  return (await resolvedTask(rpc, token, id, workflowEnabled)).descriptor;
 }
 
 function workflowPageHref(task, id) {
@@ -264,31 +269,43 @@ function workflowPageHref(task, id) {
   return '/workflows.html?' + query;
 }
 
-async function launchTarget(rpc, token, id) {
-  const resolved = await resolvedTask(rpc, token, id);
+async function launchTarget(rpc, token, id, workflowEnabled, actorId) {
+  const resolved = await resolvedTask(rpc, token, id, workflowEnabled);
   if (!id.startsWith('workflow:')) {
     const query = new URLSearchParams({ task: id });
     if (resolved.descriptor.status === 'completed') query.set('view', 'completed');
     return { descriptor: resolved.descriptor, href: '/?' + query };
   }
   if (resolved.descriptor.status !== 'active') fail(409, 'task_not_active');
-  if (resolved.descriptor.source !== 'workflow_review') {
-    return { descriptor: resolved.descriptor, href: workflowPageHref(resolved.task, id) };
-  }
+  const actor = requiredUuid(actorId);
   const project = requiredUuid(resolved.task.project_id);
   const stageId = requiredUuid(resolved.task.stage_id);
+  const workflow = await rpc(token, 'workflow_detail', { target_project: project });
+  if (!workflow || requiredUuid(workflow.id) !== project || !Array.isArray(workflow.runtime?.stages) ||
+      !Array.isArray(workflow.plan?.stages) || workflow.status !== 'active') fail(503, 'source_invalid_response');
+  const stage = workflow.runtime.stages.find(item => item?.id === stageId);
+  const config = workflow.plan.stages.find(item => item?.id === stageId);
+  if (!stage || !config) fail(409, 'task_not_active');
+  if (resolved.descriptor.source === 'workflow_work') {
+    if (stage.status !== 'assigned' || config.assignee_id !== actor) fail(409, 'task_not_active');
+    return { descriptor: resolved.descriptor, href: workflowPageHref(resolved.task, id) };
+  }
+  if (resolved.descriptor.source === 'workflow_extension') {
+    const extensionId = requiredUuid(resolved.task.extension_id ?? resolved.task.id);
+    const extension = workflow.runtime.extensions?.find(item => item?.id === extensionId && item?.stage_id === stageId);
+    if (stage.status !== 'assigned' || workflow.capabilities?.plan !== true || extension?.status !== 'pending') {
+      fail(409, 'task_not_active');
+    }
+    return { descriptor: resolved.descriptor, href: workflowPageHref(resolved.task, id) };
+  }
   const roundId = requiredUuid(resolved.task.round_id);
   const slotId = requiredUuid(resolved.task.slot_id);
   const revisionId = requiredUuid(resolved.task.revision_id);
-  const workflow = await rpc(token, 'workflow_detail', { target_project: project });
-  if (!workflow || requiredUuid(workflow.id) !== project || !Array.isArray(workflow.runtime?.stages) ||
-      !Array.isArray(workflow.plan?.stages)) fail(503, 'source_invalid_response');
-  const stage = workflow.runtime.stages.find(item => item?.id === stageId);
-  const config = workflow.plan.stages.find(item => item?.id === stageId);
   const round = stage?.rounds?.find(item => item?.id === roundId && item?.revision_id === revisionId);
-  const slot = round?.slots?.find(item => item?.id === slotId && item?.status === 'pending');
+  const slot = round?.slots?.find(item => item?.id === slotId);
   const submission = stage?.submissions?.find(item => item?.id === revisionId);
-  if (!stage || !config || !round || !slot || !submission) fail(409, 'task_not_active');
+  if (stage.status !== 'review' || round?.status !== 'pending' || slot?.status !== 'pending' ||
+      slot?.reviewer_id !== actor || !submission) fail(409, 'task_not_active');
   if (config.review_video !== true) {
     return { descriptor: resolved.descriptor, href: workflowPageHref(resolved.task, id) };
   }
@@ -327,8 +344,8 @@ export function isHubSourceApi(pathname) {
   return pathname === '/api/hub/tasks' || pathname.startsWith('/api/hub/tasks/');
 }
 
-export async function resolveHubLaunchTarget(rpc, token, id) {
-  return launchTarget(rpc, token, requestedId(id));
+export async function resolveHubLaunchTarget(rpc, token, id, { workflowEnabled = false, actorId } = {}) {
+  return launchTarget(rpc, token, requestedId(id), workflowEnabled, actorId);
 }
 
 export async function hubSourceApi(request, env, deps) {
@@ -359,10 +376,11 @@ export async function hubSourceApi(request, env, deps) {
     const token = bearer(request);
     const profile = await deps.rpc(token, 'profile');
     if (!profile || !uuidPattern.test(profile.user_id ?? '')) fail(401, 'sign_in_required');
-    if (operation.kind === 'list') return json(await list(deps.rpc, token, operation.view, operation.page));
-    if (operation.kind === 'detail') return json(await detail(deps.rpc, token, operation.id));
+    const workflowEnabled = Array.isArray(profile.planner_tabs) && profile.planner_tabs.includes('w');
+    if (operation.kind === 'list') return json(await list(deps.rpc, token, operation.view, operation.page, workflowEnabled));
+    if (operation.kind === 'detail') return json(await detail(deps.rpc, token, operation.id, workflowEnabled));
     if (typeof deps.issueLaunch !== 'function') fail(503, 'launch_unavailable');
-    const target = await launchTarget(deps.rpc, token, operation.id);
+    const target = await launchTarget(deps.rpc, token, operation.id, workflowEnabled, profile.user_id);
     const launch = await deps.issueLaunch({ actorId: profile.user_id.toLowerCase(), taskId: operation.id, href: target.href });
     if (!launch || !/^[A-Za-z0-9_-]{32,128}$/.test(launch.code ?? '') ||
         !Number.isSafeInteger(launch.expiresAt) || launch.expiresAt <= Date.now() || launch.expiresAt > Date.now() + 60_000) {

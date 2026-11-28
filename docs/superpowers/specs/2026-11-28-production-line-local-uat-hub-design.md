@@ -82,14 +82,15 @@ Redemption never creates or upgrades a Production Line session. If the browser a
 
 - Single Line inline actions stay on My Tasks for text/file work.
 - A stage requiring integrated LAN video review links to the canonical Review workbench rather than duplicating upload/review logic in the inline card.
-- Review media origin is added to CSP only for the review document/assets. Ordinary pages retain the tighter default CSP.
+- Review media origin is added to CSP only for the review document. Ordinary pages and static assets retain the tighter default CSP.
 - Review return keeps the selected root comment as structured audit data; it is not appended to free text as the only relationship.
 
 ## Local UAT topology
 
 - Production Line Worker: `http://127.0.0.1:56420`
-- Hub: `http://127.0.0.1:56419`
+- Hub: `http://localhost:56419`
 - Reserved supporting ports: `56421-56431`
+- Keep the two loopback hostnames distinct: session cookies are scoped by hostname, not port, so using `127.0.0.1` for both apps would send the Production Line cookie to Hub requests.
 - Use an isolated Supabase project and ports in that reserved range; do not stop or reuse the unrelated O83 stack on `55321-55324`.
 - Mock source identities map two Hub accounts to two distinct Production Line sessions; a third Hub account has no Production binding and must receive 403/404 without fallback fixtures.
 - Synthetic local MP4 data and local-only storage are permitted. No real footage, shared drive, or hosted media identity is used.

@@ -496,7 +496,10 @@ async function redeemHubLaunch(request, env, url) {
   }
   let target;
   try {
-    target = await resolveHubLaunchTarget((token, name, payload) => rpc(env, token, name, payload), token, launch.taskId);
+    target = await resolveHubLaunchTarget((token, name, payload) => rpc(env, token, name, payload), token, launch.taskId, {
+      workflowEnabled: Array.isArray(profile.planner_tabs) && profile.planner_tabs.includes('w'),
+      actorId: profile.user_id,
+    });
   } catch (error) {
     if (error?.status === 404) return json({ error: 'not_found' }, 404);
     if (error?.status === 409) return json({ error: 'launch_stale' }, 409);

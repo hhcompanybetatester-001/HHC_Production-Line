@@ -4,6 +4,7 @@ import { hubSourceApi } from '../hub-source-api.mjs';
 
 const origin = 'http://127.0.0.1:56420';
 const actor = '10000000-0000-4000-8000-000000000001';
+const otherActor = '10000000-0000-4000-8000-000000000002';
 const project = '20000000-0000-4000-8000-000000000001';
 const stage = '20000000-0000-4000-8000-000000000002';
 const round = '20000000-0000-4000-8000-000000000003';
@@ -42,7 +43,7 @@ const workflowPage = {
 function dependencies(overrides = {}) {
   const calls = [];
   const replies = {
-    profile: { user_id: actor },
+    profile: { user_id: actor, planner_tabs: ['w'] },
     tasks: { tasks: native },
     tasks_completed: { page: 1, page_size: 50, total: 2, tasks: [
       { ...native[1], completed_at: '2026-11-27T03:00:00Z', can_reopen: true },
@@ -53,11 +54,14 @@ function dependencies(overrides = {}) {
     workflow_list: workflowPage,
     workflow_detail: {
       id: project,
-      plan: { stages: [{ id: stage, review_video: true }] },
+      status: 'active',
+      capabilities: { plan: true },
+      plan: { stages: [{ id: stage, review_video: true, assignee_id: actor }] },
       runtime: { stages: [{ id: stage,
-        rounds: [{ id: round, revision_id: revision, slots: [{ id: slot, status: 'pending' }] }],
+        status: 'review',
+        rounds: [{ id: round, revision_id: revision, status: 'pending', slots: [{ id: slot, reviewer_id: actor, status: 'pending' }] }],
         submissions: [{ id: revision, review_artifact_id: artifact, artifact_ids: [artifact] }],
-      }] },
+      }], extensions: [{ id: extension, stage_id: stage, status: 'pending' }] },
     },
     ...overrides.replies,
   };
@@ -182,6 +186,27 @@ test('Hub launch opens authorized native completed detail but rejects a non-empt
   assert.equal(issued.length, 1);
 });
 
+test('Hub launch rejects a stale review list after the latest detail reassigns the slot', async () => {
+  let issued = 0;
+  const stale = dependencies({
+    replies: { workflow_detail: {
+      id: project, status: 'active', capabilities: { plan: true },
+      plan: { stages: [{ id: stage, review_video: true, assignee_id: actor }] },
+      runtime: { stages: [{ id: stage, status: 'review',
+        rounds: [{ id: round, revision_id: revision, status: 'pending',
+          slots: [{ id: slot, reviewer_id: otherActor, status: 'pending' }] }],
+        submissions: [{ id: revision, review_artifact_id: artifact, artifact_ids: [artifact] }],
+      }], extensions: [] },
+    } },
+    deps: { issueLaunch() { issued++; } },
+  });
+  const id = `workflow:review:${round}:${slot}`;
+  const response = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent(id) + '/launch', { method: 'POST' }), env, stale.deps);
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: 'task_not_active' });
+  assert.equal(issued, 0);
+});
+
 test('Hub pagination is stable and pages beyond the range are empty with the true total', async () => {
   const many = Array.from({ length: 22 }, (_, index) => ({
     ...native[0], id: `task:${String(index).padStart(2, '0')}`, title: `งาน ${index}`,
@@ -231,6 +256,33 @@ test('Hub page keeps all twenty valid Thai descriptors inside the 64 KiB envelop
   assert.equal(page.items.length, 20);
   assert.equal(page.total, 20);
   assert(page.items.every(item => item.description.length > 0));
+});
+
+test('Hub page budgets JSON-escaped text without dropping a valid task page', async () => {
+  const tasks = Array.from({ length: 20 }, (_, index) => ({
+    ...native[0], id: `task:quoted-${index}`, description: '"'.repeat(1600),
+  }));
+  const { deps } = dependencies({ replies: { tasks: { tasks }, workflow_list: { ...workflowPage, tasks: [] } } });
+  const response = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, deps);
+  assert.equal(response.status, 200);
+  assert((await response.clone().arrayBuffer()).byteLength <= 64 * 1024);
+  const page = await response.json();
+  assert.equal(page.items.length, 20);
+  assert.equal(page.total, 20);
+});
+
+test('Hub native tasks stay available when the actor has no Workflow tab', async () => {
+  const forbidden = Object.assign(new Error('planner_tab_forbidden'), { status: 403 });
+  const { deps, calls } = dependencies({ replies: {
+    profile: { user_id: actor, planner_tabs: [] },
+    workflow_list: forbidden,
+  } });
+  const listed = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, deps);
+  assert.equal(listed.status, 200);
+  assert.deepEqual((await listed.json()).items.map(item => item.id), ['task:current']);
+  const detail = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent('task:current')), env, deps);
+  assert.equal(detail.status, 200);
+  assert(!calls.some(call => call.name === 'workflow_list'));
 });
 
 test('Hub routes reject bad auth and query input before source reads', async () => {
