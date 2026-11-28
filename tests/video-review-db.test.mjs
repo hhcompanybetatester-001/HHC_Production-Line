@@ -342,3 +342,37 @@ test('private comment attachments reserve, attest and read only inside their aut
   }
   await assert.rejects(reviewRpc(users.reviewA, 'attachment_reserve', [scopeId, rootId, randomUUID(), 'sixth.png', 'image/png', 1, '8'.repeat(64)]), invalid);
 });
+
+test('cleanup leases only old uncommitted attachments and records bounded retry state', async () => {
+  let project = await startVideoProject();
+  project = await submitVideo(project, await commitVideo(project, '2'));
+  const snapshot = await scopeFor(users.reviewA, project);
+  const scopeId = snapshot.scope.id;
+  const rootId = randomUUID();
+  const root = await reviewRpc(users.reviewA, 'mutate', [scopeId, snapshot.scope.version, 'root', {
+    id: rootId, body: 'cleanup fixture', frame_ms: 0, frame_index: 0, blocking: false,
+  }, randomUUID()]);
+  assert.equal(root.result.comment.id, rootId);
+  const oldId = randomUUID();
+  const freshId = randomUUID();
+  const old = await reviewRpc(users.reviewA, 'attachment_reserve', [scopeId, rootId, oldId, 'old.txt', 'text/plain', 1, '3'.repeat(64)]);
+  await reviewRpc(users.reviewA, 'attachment_reserve', [scopeId, rootId, freshId, 'fresh.txt', 'text/plain', 1, '4'.repeat(64)]);
+  await db.query("update uat_private.review_attachment set created_at=statement_timestamp()-interval '25 hours' where id=$1", [oldId]);
+
+  const cleanup = (name, args = []) => db.transaction(async tx => {
+    await tx.exec('set local role service_role');
+    const placeholders = args.map((_, index) => '$' + (index + 1)).join(',');
+    return (await tx.query(`select public.uat_review_cleanup_${name}(${placeholders}) as value`, args)).rows[0].value;
+  });
+  const selected = await cleanup('candidates', [100]);
+  assert.deepEqual(selected, [{ id: oldId, path: old.path, state: 'abandoned', cleanup_attempts: 1 }]);
+  assert.deepEqual(await cleanup('candidates', [100]), []);
+  assert.deepEqual(await cleanup('mark', [oldId, false, 'storage_503']), { ok: true });
+  const failed = (await db.query('select state,cleanup_attempts,cleanup_error from uat_private.review_attachment where id=$1', [oldId])).rows[0];
+  assert.deepEqual(failed, { state: 'abandoned', cleanup_attempts: 1, cleanup_error: 'storage_503' });
+  await db.query("update uat_private.review_attachment set cleanup_last_attempt_at=statement_timestamp()-interval '16 minutes' where id=$1", [oldId]);
+  assert.equal((await cleanup('candidates', [100]))[0].cleanup_attempts, 2);
+  assert.deepEqual(await cleanup('mark', [oldId, true, null]), { ok: true });
+  assert.equal((await db.query('select state from uat_private.review_attachment where id=$1', [oldId])).rows[0].state, 'deleted');
+  assert.equal((await db.query('select state from uat_private.review_attachment where id=$1', [freshId])).rows[0].state, 'reserved');
+});

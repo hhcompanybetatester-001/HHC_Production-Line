@@ -48,6 +48,22 @@ function reviewMediaOrigin(env) {
   return '';
 }
 
+export async function runReviewCleanup(env) {
+  if (env.APP_ENV !== 'UAT' || !env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY ||
+      !/^[a-f0-9]{64}$/i.test(env.REVIEW_CLEANUP_TOKEN || '')) return false;
+  const response = await fetch(new URL('/functions/v1/uat-review-cleanup', env.SUPABASE_URL), {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${env.REVIEW_CLEANUP_TOKEN}`,
+      apikey: env.SUPABASE_PUBLISHABLE_KEY,
+      'content-type': 'application/json',
+    },
+    body: '{}',
+  });
+  if (!response.ok) throw new Error(`review_cleanup_${response.status}`);
+  return true;
+}
+
 function hex(bytes) {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -690,7 +706,10 @@ async function api(request, env, url, ctx) {
 
 export default {
   async scheduled(_controller, env) {
-    await syncGoogleCalendars(env, undefined, 3);
+    await Promise.allSettled([
+      syncGoogleCalendars(env, undefined, 3),
+      runReviewCleanup(env),
+    ]);
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);

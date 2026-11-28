@@ -1,4 +1,8 @@
 SUPABASE_URL=http://127.0.0.1:55321
 SUPABASE_PUBLISHABLE_KEY=copy-local-publishable-key-from-supabase-status
 SETUP_WORKER_KEY=use-a-random-64-character-hex-secret-for-local-activation
+REVIEW_MEDIA_TICKET_KEY=use-a-different-random-secret-with-at-least-32-characters
+REVIEW_AGENT_MESSAGE_KEY=use-another-different-random-secret-with-at-least-32-characters
+REVIEW_MEDIA_AGENT_ORIGIN=https://media.uat.hamhang.local:9443
+REVIEW_CLEANUP_TOKEN=use-a-random-64-character-hex-secret-shared-with-the-cleanup-edge-function
 
