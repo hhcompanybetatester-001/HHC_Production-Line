@@ -870,11 +870,14 @@ export default {
     headers.set('x-frame-options', 'DENY');
     const socketOrigin = (url.protocol === 'https:' ? 'wss://' : 'ws://') + url.host;
     const reviewDocument = url.pathname === '/review.html';
-    const mediaOrigin = reviewDocument ? reviewMediaOrigin(env) : '';
-    headers.set('content-security-policy', "default-src 'self'; connect-src 'self' " + socketOrigin + (mediaOrigin ? ' ' + mediaOrigin : '') +
-      "; media-src 'self'" + (reviewDocument ? ' blob:' : '') + (mediaOrigin ? ' ' + mediaOrigin : '') +
+    const uploadDocument = env.APP_ENV === 'UAT' && ['/', '/workflows.html'].includes(url.pathname);
+    const mediaOrigin = reviewDocument || uploadDocument ? reviewMediaOrigin(env) : '';
+    const mediaSource = mediaOrigin ? ' ' + mediaOrigin : '';
+    const reviewSources = reviewDocument ? ' blob:' + mediaSource : '';
+    headers.set('content-security-policy', "default-src 'self'; connect-src 'self' " + socketOrigin + mediaSource +
+      "; media-src 'self'" + reviewSources +
       "; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:"
-      + (reviewDocument ? ' blob:' : '') + (mediaOrigin ? ' ' + mediaOrigin : '') +
+      + reviewSources +
       "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const response = new Response(asset.body, { status: asset.status, headers });
     if (env.APP_ENV !== 'PROD' || !response.body || !headers.get('content-type')?.startsWith('text/html')) {

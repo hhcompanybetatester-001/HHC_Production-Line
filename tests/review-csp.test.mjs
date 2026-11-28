@@ -10,19 +10,41 @@ const env = {
   ASSETS: { fetch(request) { return new Response('<!doctype html><title>fixture</title>', { headers: { 'content-type': 'text/html; charset=utf-8' } }); } },
 };
 
-test('only the Review document grants the configured media agent CSP access', async () => {
-  const home = await worker.fetch(new Request(origin + '/'), env);
-  const homePolicy = home.headers.get('content-security-policy');
-  assert(!homePolicy.includes(media));
-  assert.match(homePolicy, /media-src 'self';/);
-  assert.match(homePolicy, /img-src 'self' data:;/);
+async function policy(path, override = {}) {
+  const response = await worker.fetch(new Request(origin + path), { ...env, ...override });
+  assert.equal(response.status, 200, path);
+  return Object.fromEntries(response.headers.get('content-security-policy').split(';').map(directive => {
+    const [name, ...sources] = directive.trim().split(/\s+/);
+    return [name, sources];
+  }));
+}
 
-  const review = await worker.fetch(new Request(origin + '/review.html'), env);
-  const reviewPolicy = review.headers.get('content-security-policy');
-  assert.match(reviewPolicy, new RegExp("connect-src 'self' wss://uat\\.example\\.test " + media.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  assert.match(reviewPolicy, new RegExp("media-src 'self' blob: " + media.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  assert.match(reviewPolicy, new RegExp("img-src 'self' data: blob: " + media.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+test('My Tasks and Workflows may connect to the trusted media agent for LAN uploads', async () => {
+  for (const path of ['/', '/?task=task%3Aexample', '/workflows.html', '/workflows.html?project=example']) {
+    const csp = await policy(path);
+    assert.deepEqual(csp['connect-src'], ["'self'", 'wss://uat.example.test', media], path);
+    assert.deepEqual(csp['media-src'], ["'self'"], path);
+    assert.deepEqual(csp['img-src'], ["'self'", 'data:'], path);
+  }
+});
 
-  const script = await worker.fetch(new Request(origin + '/review.js'), env);
-  assert(!script.headers.get('content-security-policy').includes(media));
+test('Review retains poster and playback access while unrelated documents and scripts stay closed', async () => {
+  const review = await policy('/review.html?project=example');
+  assert.deepEqual(review['connect-src'], ["'self'", 'wss://uat.example.test', media]);
+  assert.deepEqual(review['media-src'], ["'self'", 'blob:', media]);
+  assert.deepEqual(review['img-src'], ["'self'", 'data:', 'blob:', media]);
+
+  for (const path of ['/planner.html', '/workflows.kpi.html', '/workflows-templates.html', '/workflow-task-inline.js', '/review.js']) {
+    const csp = await policy(path);
+    assert.deepEqual(csp['connect-src'], ["'self'", 'wss://uat.example.test'], path);
+    assert.deepEqual(csp['media-src'], ["'self'"], path);
+    assert.deepEqual(csp['img-src'], ["'self'", 'data:'], path);
+  }
+});
+
+test('an invalid configured origin and a Production homepage cannot enable LAN connections', async () => {
+  const badConfig = await policy('/workflows.html', { REVIEW_MEDIA_AGENT_ORIGIN: media + '/unexpected' });
+  assert.deepEqual(badConfig['connect-src'], ["'self'", 'wss://uat.example.test']);
+  const prod = await policy('/', { APP_ENV: 'PROD', ASSETS: { fetch: () => new Response(null) } });
+  assert.deepEqual(prod['connect-src'], ["'self'", 'wss://uat.example.test']);
 });
