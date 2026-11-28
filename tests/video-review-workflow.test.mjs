@@ -88,6 +88,35 @@ test('a video-review stage accepts exactly one committed LAN MP4 and rejects mis
   }), error => invalid(error) || error?.code === '23505' || error?.code === 'PT409');
 });
 
+test('an active dependency branch commits the exact stage, revision and LAN artifact while its sibling remains assigned', async () => {
+  const config = configuration();
+  const [plot, first, video] = config.stages;
+  config.stage_flow = 'dependencies';
+  plot.depends_on = [];
+  first.depends_on = [plot.id];
+  video.depends_on = [plot.id];
+  video.assignee_id = users.backup;
+  video.review_video = true;
+  let project = await command(users.planner, randomUUID(), 0, 'create', {config});
+  const run = (user, action, body) => command(user, project.id, project.version, action, body);
+  project = await run(users.planner, 'start', {});
+  project = await run(users.author, 'submit', {stage_id:plot.id,body:'Plot',artifact_ids:[]});
+  const approval = project.runtime.stages[0].rounds.at(-1);
+  for (const slot of approval.slots) {
+    project = await run(slot.reviewer_id, 'decide', {stage_id:plot.id,round_id:approval.id,slot_id:slot.id,decision:'approve'});
+  }
+  assert.equal(project.runtime.stages[project.runtime.current_index].id, first.id);
+  const id = randomUUID();
+  await assert.rejects(reviewRpc(users.successor,'media_reserve',[project.id,video.id,id,'branch.mp4',2048,null]), {code:'42501'});
+  await reviewRpc(users.backup,'media_reserve',[project.id,video.id,id,'branch.mp4',2048,null]);
+  await reviewRpc(users.outsider,'media_commit',[id,randomUUID(),'d'.repeat(64),2048,probe], {'x-review-media-key':setupKey});
+  project = await run(users.backup,'submit',{stage_id:video.id,body:'Cut',artifact_ids:[id],review_artifact_id:id});
+  assert.equal(project.runtime.stages.find(stage=>stage.id===first.id).status,'assigned');
+  const revision = project.runtime.stages.find(stage=>stage.id===video.id).submissions.at(-1);
+  const {scope} = await reviewRpc(users.reviewA,'resolve',[project.id,revision.id]);
+  assert.deepEqual([scope.stage_id,scope.submission_id,scope.artifact_id],[video.id,revision.id,id]);
+});
+
 test('video upload sequencing reuses its reservation after a lost response and never accepts WebM or a second file', async () => {
   const file = new File(['review-video'], 'draft-v2.mp4', { type: 'video/mp4', lastModified: 42 });
   const uploads = new Map();

@@ -267,10 +267,48 @@ export async function uploadReviewVideo(request, uploads, projectId, stageId, fi
   return upload.id;
 }
 
-export function reviewDeepLink(projectId, submissionId) {
-  return validId(projectId) && validId(submissionId)
-    ? '/review.html?project=' + encodeURIComponent(projectId) + '&submission=' + encodeURIComponent(submissionId)
-    : '';
+export function reviewDeepLink(projectId, submissionId, stageId, artifactId) {
+  if (!validId(projectId) || !validId(submissionId)) return '';
+  if (stageId === undefined && artifactId === undefined) return '/review.html?' + new URLSearchParams({ project: projectId, submission: submissionId });
+  if (!validId(stageId) || !validId(artifactId)) return '';
+  return '/review.html?' + new URLSearchParams({ project: projectId, stage: stageId, submission: submissionId, artifact: artifactId });
+}
+
+export function reviewLinkForSubmission(projectId, stageId, submission) {
+  const artifactId = submission?.review_artifact_id;
+  return submission?.artifact_ids?.includes(artifactId) ? reviewDeepLink(projectId, submission.id, stageId, artifactId) : '';
+}
+
+export function reviewThreadLink(detail, stageId, revisionId, rootId) {
+  if (!validId(rootId)) return '';
+  const stage = detail.runtime?.stages?.find(item => item.id === stageId);
+  const revision = stage?.submissions?.find(item => item.id === revisionId);
+  const href = reviewLinkForSubmission(detail.id, stageId, revision);
+  return href ? href + '&root=' + encodeURIComponent(rootId) : '';
+}
+
+export function workflowTaskTarget(detail, stageId, taskId, userId) {
+  if (detail?.status !== 'active' || !validId(stageId) || !validId(detail.id)) return null;
+  const { live, stage, round } = currentStage(detail, stageId);
+  if (!stage || live?.id !== stage.id) return null;
+  const caps = stageCapabilities(detail, stage);
+  const task = { project_id: detail.id, stage_id: stage.id };
+  if (taskId === `workflow:work:${detail.id}:${stage.id}` && live.status === 'assigned' && caps.submit) {
+    return { stage, task: { ...task, kind: 'work' } };
+  }
+  if (live.status === 'review' && caps.review && round) {
+    const slot = round.slots.find(item => item.status === 'pending' && item.reviewer_id === userId
+      && taskId === `workflow:review:${round.id}:${item.id}`);
+    const submission = live.submissions?.find(item => item.id === round.revision_id);
+    if (slot && submission) {
+      const reviewHref = reviewLinkForSubmission(detail.id, stage.id, submission);
+      if (stage.review_video && !reviewHref) return null;
+      return { stage, task: { ...task, kind: 'review', round_id: round.id, slot_id: slot.id }, reviewHref };
+    }
+  }
+  const extension = caps.plan && live.status === 'assigned' && detail.runtime.extensions?.find(item =>
+    item.stage_id === stage.id && item.status === 'pending' && taskId === 'workflow:extension:' + item.id);
+  return extension ? { stage, task: { ...task, kind: 'extension' }, extension } : null;
 }
 
 const statuses = {
@@ -459,10 +497,10 @@ export function locateArtifact(detail, id) {
   return null;
 }
 
-function revisionCard(submission, projectId, reviewVideo = false) {
+function revisionCard(submission, projectId, stageId) {
   if (!submission) return '';
   const url = webLink(submission.link);
-  const reviewUrl = reviewVideo ? reviewDeepLink(projectId, submission.id) : '';
+  const reviewUrl = reviewLinkForSubmission(projectId, stageId, submission);
   return '<div class="wf-revision wf-stack"><p><strong>ฉบับที่ ' + esc(submission.revision)
     + '</strong> · ส่งเมื่อ ' + time(submission.submitted_at) + '</p>'
     + '<p class="muted">กำหนดเมื่อส่ง ' + displayDate(submission.due_on)
@@ -470,7 +508,7 @@ function revisionCard(submission, projectId, reviewVideo = false) {
     + (submission.body ? readable(submission.body) : '')
     + (reviewUrl ? '<p><a class="wf-review-link" href="' + esc(reviewUrl) + '">เปิดหน้า Review วิดีโอและคอมเมนต์ →</a></p>' : '')
     + (url ? '<p><a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">เปิดลิงก์อ้างอิง ↗</a></p>' : '')
-    + artifactLinks(submission.artifact_ids) + '</div>';
+    + artifactLinks(submission.artifact_ids?.filter(id => id !== submission.review_artifact_id)) + '</div>';
 }
 
 const eventTitles = {
@@ -517,6 +555,8 @@ function timeline(detail, titleFor, who) {
     const data = event.detail ?? {};
     const request = detail.runtime?.extensions?.find(item => item.id === data.extension_id);
     const stageId = data.stage_id || request?.stage_id;
+    const threads = Array.isArray(data.review_thread_ids) ? data.review_thread_ids
+      .map(id => reviewThreadLink(detail, stageId, data.revision_id, id)).filter(Boolean) : [];
     const changes = (data.changes ?? []).flatMap(change => dueFields.flatMap(key => {
       const before = change['old_' + key];
       const after = change['new_' + key];
@@ -536,6 +576,7 @@ function timeline(detail, titleFor, who) {
         + ' · กำหนด ' + displayDate(data.due_on) + '</p>' : '')
       + (data.revision ? '<p>ฉบับที่ ' + esc(data.revision) + ' · กำหนด ' + displayDate(data.due_on) + '</p>' : '')
       + (data.reason ? readable(event.type === 'extension_superseded' ? validationText[data.reason] ?? data.reason : data.reason) : '')
+      + threads.map((href, index) => '<p><a href="' + esc(href) + '">เปิดคอมเมนต์ที่ส่งกลับ ' + (index + 1) + '</a></p>').join('')
       + (changes.length ? '<ul>' + changes.join('') + '</ul>' : '') + '</li>';
   }).join('');
   return '<section class="wf-panel wf-stack" aria-labelledby="wf-history"><div class="wf-stage-header"><h2 id="wf-history" tabindex="-1">ประวัติและตัวชี้วัด</h2>'
@@ -549,23 +590,33 @@ function timeline(detail, titleFor, who) {
     + '<ol class="wf-timeline">' + rows + '</ol></section>';
 }
 
-function currentStage(detail) {
-  const index = detail.runtime?.current_index;
+function currentStage(detail, stageId) {
+  const index = stageId && detail.plan?.stage_flow === 'dependencies'
+    ? detail.plan.stages.findIndex(stage => stage.id === stageId) : detail.runtime?.current_index;
   const live = detail.runtime?.stages?.[index];
   const stage = detail.plan?.stages?.[index];
+  if (stageId && stage?.id !== stageId) return {};
   return { live, stage, round: live?.rounds?.findLast(round => round.status === 'pending'), index };
 }
 
-function projectActions(detail, who, userId) {
+function stageCapabilities(detail, stage) {
+  const primary = detail.runtime?.stages?.[detail.runtime.current_index]?.id === stage?.id;
+  return detail.plan?.stage_flow === 'dependencies'
+    ? { ...(primary ? detail.capabilities : { plan: detail.capabilities?.plan }), ...detail.stage_capabilities?.[stage?.id] }
+    : detail.capabilities ?? {};
+}
+
+function projectActions(detail, who, userId, stageId) {
   if (detail.status !== 'active') return '';
-  const { live, stage, round, index } = currentStage(detail);
-  const capabilities = detail.capabilities ?? {};
+  const { live, stage, round, index } = currentStage(detail, stageId);
+  const capabilities = stageCapabilities(detail, stage);
   const pending = round?.slots.filter(slot => slot.status === 'pending') ?? [];
   const ownReview = pending.find(slot => slot.reviewer_id === userId);
   const pendingExtension = detail.runtime.extensions?.find(item => item.status === 'pending' && item.stage_id === stage?.id);
   const prior = detail.runtime.stages?.[index - 1];
   const priorEvidence = prior?.submissions.find(revision => revision.id === prior.approved_revision_id);
   const evidence = round && live.submissions.find(revision => revision.id === round.revision_id);
+  const reviewHref = reviewLinkForSubmission(detail.id, stage?.id, evidence);
   const latestSubmission = live?.submissions?.at(-1);
   const lastRound = live?.rounds?.at(-1);
   const returned = lastRound?.status === 'returned' ? lastRound.slots.find(slot => slot.status === 'rejected') : null;
@@ -574,12 +625,12 @@ function projectActions(detail, who, userId) {
     actions.push(button(returned ? 'ส่งฉบับแก้ไข' : 'ส่งงาน', 'open-submit', 'class="primary"'));
     if (capabilities.extend && !pendingExtension) actions.push(button('ขอเลื่อนกำหนดส่ง', 'open-request-extension'));
   }
-  if (capabilities.review && ownReview) {
+  if (capabilities.review && ownReview && stage.review_video !== true && !reviewHref) {
     actions.push(button('อนุมัติฉบับนี้', 'open-approve', 'class="primary"'), button('ส่งกลับแก้ไข', 'open-return'));
   }
   if (capabilities.plan && pendingExtension) actions.push(button('พิจารณาคำขอเลื่อนส่ง', 'open-decide-extension'));
   actions.push(button('บันทึกอุปสรรค', 'open-blocker'));
-  return '<section class="wf-panel wf-stack" aria-labelledby="wf-actions"><h2 id="wf-actions" tabindex="-1">ขั้นตอนปัจจุบัน'
+  return '<section class="wf-panel wf-stack" aria-labelledby="wf-actions" data-wf-stage="' + esc(stage?.id ?? '') + '"><h2 id="wf-actions" tabindex="-1">ขั้นตอนปัจจุบัน'
     + (stage?.title ? ' · ' + esc(stage.title) : '') + '</h2>'
     + '<div class="row">' + statusLabel(live?.status)
     + '<span>ผู้รับมอบหมาย ' + esc(who(stage?.assignee_id)) + '</span>'
@@ -587,10 +638,10 @@ function projectActions(detail, who, userId) {
     + (stage?.brief ? readable(stage.brief) : '')
     + (stage?.deliverable ? '<p><strong>สิ่งที่ต้องส่ง</strong> · ' + esc(stage.deliverable) + '</p>' : '')
     + (priorEvidence ? '<h3>ฉบับอนุมัติจากขั้นตอนก่อนหน้า</h3>'
-      + revisionCard(priorEvidence, detail.id, detail.plan.stages[index - 1]?.review_video === true) : '')
+      + revisionCard(priorEvidence, detail.id, detail.plan.stages[index - 1]?.id) : '')
     + (returned ? '<p><strong>เหตุผลที่ส่งกลับ · ' + esc(who(returned.reviewer_id)) + '</strong></p>' + readable(returned.reason) : '')
-    + (returned && latestSubmission ? '<h3>ฉบับที่ถูกส่งกลับ</h3>' + revisionCard(latestSubmission, detail.id, stage.review_video === true) : '')
-    + (evidence ? '<h3>ฉบับที่กำลังตรวจ</h3>' + revisionCard(evidence, detail.id, stage.review_video === true) : '')
+    + (returned && latestSubmission ? '<h3>ฉบับที่ถูกส่งกลับ</h3>' + revisionCard(latestSubmission, detail.id, stage.id) : '')
+    + (evidence ? '<h3>ฉบับที่กำลังตรวจ</h3>' + revisionCard(evidence, detail.id, stage.id) : '')
     + (round ? '<section><h3>ผู้ตรวจที่ต้องอนุมัติครบ ' + round.slots.length + ' คน</h3><p>'
       + (pending.length ? 'รอ ' + pending.map(slot => esc(who(slot.reviewer_id))).join(', ') : 'ครบแล้ว')
       + '</p><ul class="wf-reviewers">' + round.slots.map(slot => '<li><div class="row" data-slot="' + esc(slot.id) + '">'
@@ -612,7 +663,7 @@ function publishedPlan(detail, titleFor, who) {
       + (slot.backup_id ? ' (สำรอง ' + esc(who(slot.backup_id)) + ')' : '')).join(', ');
     const revisions = (live?.submissions ?? []).map(revision => {
       const round = live.rounds.find(round => round.revision_id === revision.id);
-      return revisionCard(revision, detail.id, stage.review_video === true) + (round ? '<p>ผลรอบตรวจ · ' + statusLabel(round.status) + '</p><ul class="wf-ledger">'
+      return revisionCard(revision, detail.id, stage.id) + (round ? '<p>ผลรอบตรวจ · ' + statusLabel(round.status) + '</p><ul class="wf-ledger">'
         + round.slots.map(slot => '<li>' + esc(who(slot.reviewer_id)) + ' · ' + statusLabel(slot.status)
           + (slot.decision_at ? ' · ' + time(slot.decision_at) : '')
           + (slot.reason ? readable(slot.reason) : '') + '</li>').join('') + '</ul>' : '');
@@ -667,6 +718,9 @@ function initialize() {
   const dialogContent = byId('wf-dialog-content');
   const dialogFeedback = byId('wf-dialog-feedback');
   const query = new URLSearchParams(location.search);
+  const linkedStage = query.get('stage');
+  const linkedTask = query.get('task');
+  const hasLinkedTask = query.has('stage') || query.has('task');
   const reportArtifact = query.get('artifact');
   const templateCopy = query.get('templateCopy');
   let projectId = query.get('project');
@@ -839,9 +893,28 @@ function initialize() {
       content.innerHTML = draftMarkup() + (detail ? timeline(detail, titleFor, who) : '');
       renderPreview();
     } else if (detail) {
-      const plan = detail.plan ? projectActions(detail, who, context.profile.user_id) + publishedPlan(detail, titleFor, who)
+      const linked = hasLinkedTask && workflowTaskTarget(detail, linkedStage, linkedTask, context.profile.user_id);
+      const actions = linked?.task.kind === 'extension'
+        ? projectActions(detail, who, context.profile.user_id, linked.stage.id)
+        : hasLinkedTask
+          ? '<section class="wf-panel wf-stack"><h2 id="wf-linked-task" tabindex="-1">' + esc(linked?.stage.title ?? 'เปิดงานนี้ไม่ได้') + '</h2>'
+            + (linked?.reviewHref ? '<a id="wf-linked-review" href="' + esc(linked.reviewHref) + '">เปิดหน้า Review วิดีโอและคอมเมนต์</a>'
+              : linked ? '<div id="wf-linked-action"></div>' : '<p>งานนี้ไม่มีในคิวของบัญชีปัจจุบันแล้ว</p>') + '</section>'
+          : projectActions(detail, who, context.profile.user_id);
+      const plan = detail.plan ? actions + publishedPlan(detail, titleFor, who)
         : '<section class="wf-panel wf-stack"><h2>แบบร่าง</h2>' + readable(detail.config?.brief) + '</section>';
       content.innerHTML = plan + timeline(detail, titleFor, who);
+      const linkedPanel = byId('wf-linked-action');
+      if (linkedPanel && linked) {
+        import('./workflow-task-inline.js')
+          .then(({ mountTask }) => mountTask(linkedPanel, linked.task, context.profile, { onChanged() { void reload(); } }))
+          .then(() => {
+            if (linkedPanel.isConnected && document.activeElement === byId('wf-linked-task')) {
+              linkedPanel.querySelector('textarea, button, a')?.focus();
+            }
+          })
+          .catch(error => { if (linkedPanel.isConnected) showError(error); });
+      }
       if (reportArtifact) {
         const evidence = locateArtifact(detail, reportArtifact);
         content.insertAdjacentHTML('afterbegin', '<section class="wf-panel wf-stack" aria-labelledby="wf-artifact">'
@@ -1037,6 +1110,10 @@ function initialize() {
 
   async function boot() {
     try {
+      if (hasLinkedTask && (!projectId || !validId(linkedStage) || !linkedTask ||
+          ['project', 'stage', 'task'].some(key => query.getAll(key).length !== 1))) {
+        throw new Error('ลิงก์งานโครงการไม่ถูกต้อง');
+      }
       context = await request('/workflows/context');
       if (projectId) {
         if (!validId(projectId)) throw new Error('รหัสโครงการไม่ถูกต้อง');
@@ -1052,7 +1129,8 @@ function initialize() {
         render();
         if (draft) schedulePreview(0);
       }
-      if (['#wf-actions', '#wf-history'].includes(location.hash)) byId(location.hash.slice(1))?.focus();
+      if (hasLinkedTask) (byId('wf-linked-review') || byId('wf-linked-task') || content.querySelector('[data-wf="open-decide-extension"]'))?.focus();
+      else if (['#wf-actions', '#wf-history'].includes(location.hash)) byId(location.hash.slice(1))?.focus();
       else if (reportArtifact) byId('wf-artifact')?.focus();
       refresh?.stop();
       const focusedControl = () => document.activeElement?.matches('button, a, input, select, textarea, summary')
@@ -1275,7 +1353,9 @@ function initialize() {
 
   function openDialog(type, trigger) {
     if (needsReload) { showError(new Error('')); return; }
-    const { live, stage, round } = currentStage(detail);
+    const stageId = trigger.closest('[data-wf-stage]')?.dataset.wfStage;
+    const { live, stage, round } = currentStage(detail, stageId);
+    const capabilities = stageCapabilities(detail, stage);
     const pending = round?.slots.filter(slot => slot.status === 'pending') ?? [];
     const slotId = trigger.closest('[data-slot]')?.dataset.slot
       ?? pending.find(slot => slot.reviewer_id === context.profile.user_id)?.id;
@@ -1286,7 +1366,7 @@ function initialize() {
       title = save = 'ยืนยันเริ่มโครงการ';
       body = '<p>ระบบจะบันทึกแผนตั้งต้นและมอบหมายขั้นตอนแรกให้ ' + esc(who(draft.stages[0].assignee_id))
         + ' เมื่อเริ่มแล้ว ลำดับขั้นตอนและกติกาอนุมัติจะถูกล็อก</p>';
-    } else if (type === 'submit' && detail.capabilities.submit && live?.status === 'assigned') {
+    } else if (type === 'submit' && capabilities.submit && live?.status === 'assigned') {
       title = 'ส่งงาน · ' + stage.title;
       save = 'ยืนยันส่งงาน';
       body = '<p>ฉบับที่ส่งแต่ละครั้งจะถูกเก็บไว้เป็นหลักฐานสำหรับตรวจงาน</p>'
@@ -1307,12 +1387,13 @@ function initialize() {
           + '" aria-describedby="wf-file-limit"'
           + (stage.submission_kind === 'text' || stage.review_video ? '' : ' required') + '>', stage.submission_kind !== 'text' && !stage.review_video)
         + '<p class="muted" id="wf-file-limit">' + fileHelp + '</p>';
-    } else if (['approve', 'return'].includes(type) && detail.capabilities.review && slot) {
+    } else if (['approve', 'return'].includes(type) && capabilities.review && slot && stage.review_video !== true &&
+      !reviewLinkForSubmission(detail.id, stage.id, live.submissions.find(item => item.id === round.revision_id))) {
       title = type === 'approve' ? 'อนุมัติฉบับที่ส่ง' : 'ส่งฉบับกลับแก้ไข';
       save = title;
-      body = revisionCard(live.submissions.find(item => item.id === round.revision_id), detail.id, stage.review_video === true)
+      body = revisionCard(live.submissions.find(item => item.id === round.revision_id), detail.id, stage.id)
         + (type === 'return' ? notes('เหตุผลที่ส่งกลับ') : '<p>ขั้นตอนจะผ่านเมื่อผู้ตรวจที่กำหนดอนุมัติครบทุกคน</p>');
-    } else if (type === 'replace' && detail.capabilities.replace && slot) {
+    } else if (type === 'replace' && capabilities.replace && slot) {
       title = 'เปลี่ยนผู้ตรวจ · ' + who(slot.reviewer_id);
       save = 'ยืนยันเปลี่ยนผู้ตรวจ';
       const blocked = new Set([stage.assignee_id, ...round.slots.map(item => item.reviewer_id)]);
@@ -1321,12 +1402,12 @@ function initialize() {
       body = '<p>การอนุมัติที่บันทึกไว้ยังมีผล ต้องได้รับอนุมัติครบ ' + round.slots.length + ' คน</p>'
         + field('ผู้ตรวจแทน', '<select name="substitute" required>'
           + options(peopleOptions(eligible, backup, 'เลือกสมาชิก'), backup) + '</select>', true) + notes('เหตุผลที่เปลี่ยนผู้ตรวจ');
-    } else if (type === 'request-extension' && detail.capabilities.extend && live?.status === 'assigned' && !extension) {
+    } else if (type === 'request-extension' && capabilities.extend && live?.status === 'assigned' && !extension) {
       title = 'ขอเลื่อนกำหนดส่ง · ' + stage.title;
       save = 'ส่งคำขอเลื่อน';
       body = '<p>กำหนดส่งปัจจุบัน ' + displayDate(stage.work_due) + ' · ใช้กำหนดเดิมระหว่างรอผล</p>'
         + namedDate('กำหนดส่งใหม่ที่เสนอ', 'proposed_due_on', '', 'min="' + esc(stage.work_due) + '"') + notes('เหตุผลที่ขอเลื่อน');
-    } else if (type === 'decide-extension' && detail.capabilities.plan && extension) {
+    } else if (type === 'decide-extension' && capabilities.plan && extension) {
       title = 'พิจารณาคำขอเลื่อนกำหนดส่ง';
       save = 'บันทึกผลการพิจารณา';
       body = extensionFields(detail, extension);
@@ -1350,7 +1431,7 @@ function initialize() {
 
   function validateActiveAction({ type, stageId, roundId, slotId, reviewerId }) {
     if (['start', 'blocker', 'decide-extension'].includes(type)) return;
-    const { live, stage, round } = currentStage(detail);
+    const { live, stage, round } = currentStage(detail, stageId);
     const invalid = !stage || stage.id !== stageId
       || (['submit', 'request-extension'].includes(type) && live.status !== 'assigned')
       || (['approve', 'return', 'replace'].includes(type)
@@ -1385,7 +1466,7 @@ function initialize() {
         if (stage.submission_kind === 'text' && !body) throw new Error('กรุณากรอกข้อความที่ต้องส่ง');
         if ((link || stage.submission_kind === 'link') && !webLink(link)) throw new Error('กรุณาระบุลิงก์ http หรือ https');
         if (stage.submission_kind !== 'text' && !stage.review_video && !selected.length) throw new Error('กรุณาแนบไฟล์หลักฐาน');
-        if (selected.length > 20) throw new Error('แนบไฟล์ได้สูงสุด 20 ไฟล์ต่อฉบับ');
+        if (selected.length > (reviewFile ? 19 : 20)) throw new Error('แนบไฟล์ได้สูงสุด 20 ไฟล์ต่อฉบับรวมวิดีโอ');
         if (stage.review_video && !reviewFile) throw new Error('กรุณาเลือกวิดีโอ MP4 สำหรับ Review');
         if (stage.review_video && selected.some(file => file.type.startsWith('video/'))) {
           throw new Error('วิดีโอสำหรับ Review ต้องมีเพียงไฟล์ MP4 หลักหนึ่งไฟล์');
@@ -1440,8 +1521,9 @@ function initialize() {
       sending = true;
       await runCommand(command, payload, dialogFeedback);
       if (type === 'submit' && payload.review_artifact_id) {
-        const submitted = detail.runtime?.stages?.find(stage => stage.id === stageId)?.submissions?.at(-1);
-        const destination = reviewDeepLink(projectId, submitted?.id);
+        const submitted = detail.runtime?.stages?.find(stage => stage.id === stageId)?.submissions?.findLast(item =>
+          item.review_artifact_id === payload.review_artifact_id && item.artifact_ids?.includes(payload.review_artifact_id));
+        const destination = reviewLinkForSubmission(projectId, stageId, submitted);
         if (destination) window.location.assign(destination);
       }
     } catch (error) {

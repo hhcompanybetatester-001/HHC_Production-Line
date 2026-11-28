@@ -65,6 +65,17 @@
     return task.my_checked ?? task.done;
   }
 
+  async function resolveTaskLink(search) {
+    const params = new URLSearchParams(search);
+    const id = params.get('task');
+    const view = params.get('view') ?? 'active';
+    if (!id || id.length > 300 || params.getAll('task').length !== 1 || params.getAll('view').length > 1 ||
+        !['active', 'completed'].includes(view)) return null;
+    const { task } = await uatRequest('/tasks/detail?id=' + encodeURIComponent(id));
+    if (task?.id !== id || Boolean(isChecked(task)) !== (view === 'completed')) return null;
+    return { task, view };
+  }
+
   function taskCard(task, { compact = false, completed = false } = {}) {
     const checked = completed || isChecked(task);
     const personal = task.source === 'personal';
@@ -467,7 +478,7 @@
 
   window.showMyTasks = profile => {
     automaticRefresh?.stop();
-    taskRefreshGeneration++;
+    const generation = ++taskRefreshGeneration;
     activeSnapshot = completedSnapshot = null;
     viewerName = profile.full_name || profile.username;
     taskHome?.reset();
@@ -481,7 +492,19 @@
       refreshActiveTasks().then(() => updateMessage('')).catch(error => updateMessage(error.message, true)),
       refreshCompletedTasks(1).then(() => updateMessage('', false, finishedMessage))
         .catch(error => updateMessage(error.message, true, finishedMessage))
-    ]).finally(() => {
+    ]).then(async () => {
+      const search = window.location?.search;
+      if (!search || !new URLSearchParams(search).has('task') || generation !== taskRefreshGeneration) return;
+      try {
+        const linked = await resolveTaskLink(search);
+        if (generation !== taskRefreshGeneration) return;
+        if (linked) taskHome?.openLinkedTask(linked.task, linked.view);
+        else taskHome?.showUnavailableLink();
+      } catch {
+        if (generation === taskRefreshGeneration) taskHome?.showUnavailableLink();
+      }
+    }).finally(() => {
+      if (generation !== taskRefreshGeneration) return;
       changing = false;
       openForm.disabled = openPersonalForm.disabled = false;
       updatePagination();

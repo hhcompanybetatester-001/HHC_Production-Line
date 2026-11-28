@@ -26,9 +26,21 @@ function harness() {
   const calls = [];
   const win = { addEventListener() {}, startAutoRefresh(options) { win.refreshOptions = options; return {stop(){},request(){}}; } };
   const exported = source.replace(/\}\)\(\);\s*$/, `return { refreshActiveTasks, refreshCompletedTasks, refreshTasksAutomatically, canRefreshTasks, invalidate: () => { taskRefreshGeneration++; }, setPage: page => { finishedPage = page; } }; })();`);
-  const methods = runInNewContext(exported, { window: win, document: doc, Intl, Date, CSS: { escape: x => x }, uatRequest: async (path, method, data, options) => { calls.push(path); return handler(path, options); } });
+  const methods = runInNewContext(exported.replace('return { refreshActiveTasks', 'return { resolveTaskLink: typeof resolveTaskLink === "function" ? resolveTaskLink : null, refreshActiveTasks'),
+    { window: win, document: doc, Intl, Date, URLSearchParams, CSS: { escape: x => x }, uatRequest: async (path, method, data, options) => { calls.push(path); return handler(path, options); } });
   return { ...methods, nodes, get, doc, calls, win, respond: fn => { handler = fn; } };
 }
+
+test('native deep link loads only the exact authorized task and checks the requested view', async () => {
+  const h = harness();
+  const task = {id:'task:one',source:'general',done:false,my_checked:true};
+  h.respond(async () => ({task}));
+  assert.equal((await h.resolveTaskLink('?task=task%3Aone&view=completed')).task, task);
+  assert.equal(h.calls[0], '/tasks/detail?id=task%3Aone');
+  assert.equal(await h.resolveTaskLink('?task=task%3Aone&view=active'), null);
+  assert.equal(await h.resolveTaskLink('?task=task%3Atwo&view=completed'), null);
+  assert.equal(await h.resolveTaskLink('?task=task%3Aone&task=task%3Atwo'), null);
+});
 
 test('automatic My Task refresh applies new assignments and retains the current completed page', async () => {
   const h = harness();

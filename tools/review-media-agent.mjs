@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
-import { rename, rm } from 'node:fs/promises';
+import { rename, rm, stat } from 'node:fs/promises';
 import { createServer as createHttpsServer } from 'node:https';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -13,6 +13,7 @@ import { signAgentMessage, verifyAgentMessage, verifyMediaTicket } from '../revi
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const digest = /^[a-f0-9]{64}$/;
 const maximumBytes = 2 * 1024 * 1024 * 1024;
+const maximumPosterBytes = 1024 * 1024;
 
 class AgentError extends Error {
   constructor(status, code) {
@@ -111,6 +112,16 @@ async function ffprobe(path, executable = 'ffprobe') {
   return JSON.parse(output);
 }
 
+async function makePoster(input, output, executable = 'ffmpeg') {
+  const child = spawn(executable, ['-y', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+    '-i', input, '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=min(640\\,iw):min(640\\,ih):force_original_aspect_ratio=decrease',
+    '-c:v', 'mjpeg', '-threads', '1', '-f', 'image2', '-update', '1', output], {
+    stdio: 'ignore', windowsHide: true, timeout: 60_000,
+  });
+  const [code] = await once(child, 'close');
+  if (code !== 0) throw new Error('media_poster_failed');
+}
+
 async function streamUpload(body, path, maximum) {
   if (!body) fail(400, 'media_body_required');
   const output = createWriteStream(path, { flags: 'wx', mode: 0o600 });
@@ -172,6 +183,7 @@ export async function createMediaAgent(options) {
   const fetcher = options.fetch ?? fetch;
   const inspect = options.probe ?? (path => ffprobe(path, options.ffprobePath));
   const playbackSessions = new Map();
+  let generatingPoster = false;
   let server;
   let listeningReady = false;
 
@@ -262,9 +274,7 @@ export async function createMediaAgent(options) {
     });
   }
 
-  async function read(request, artifactId) {
-    const claims = await authenticate(request, artifactId);
-    if (!['stream', 'download'].includes(claims.action)) fail(403, 'media_action_forbidden');
+  async function authorizedMedia(artifactId, claims) {
     let record = await store.get(artifactId);
     if (!record || record.state !== 'committed' || record.sha256 !== claims.sha256 || record.byte_size !== claims.max_bytes ||
         record.project_id !== claims.project_id || record.stage_id !== claims.stage_id) fail(404, 'media_not_found');
@@ -274,6 +284,43 @@ export async function createMediaAgent(options) {
     };
     if (record.scope === null) record = await store.update(artifactId, { scope: suppliedScope });
     else if (JSON.stringify(record.scope) !== JSON.stringify(suppliedScope)) fail(403, 'media_scope_forbidden');
+    return record;
+  }
+
+  async function readPoster(request, artifactId) {
+    const claims = await authenticate(request, artifactId, 'poster');
+    return store.exclusive(artifactId, async () => {
+      await authorizedMedia(artifactId, claims);
+      const path = store.posterPath(artifactId);
+      let size;
+      try { size = (await stat(path)).size; }
+      catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        if (generatingPoster) fail(503, 'media_poster_busy');
+        generatingPoster = true;
+        const temporary = store.temporaryPath(artifactId) + '.poster.part';
+        try {
+          await makePoster(store.mediaPath(artifactId), temporary, options.ffmpegPath);
+          size = (await stat(temporary)).size;
+          if (!size || size > maximumPosterBytes) fail(422, 'media_poster_size');
+          await rename(temporary, path);
+        } finally {
+          generatingPoster = false;
+          await rm(temporary, { force: true });
+        }
+      }
+      if (!size || size > maximumPosterBytes) fail(422, 'media_poster_size');
+      return new Response(request.method === 'HEAD' ? null : Readable.toWeb(createReadStream(path)), { headers: {
+        'content-type': 'image/jpeg', 'content-length': String(size), 'cache-control': 'private, no-store',
+        'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', ...cors(options, request),
+      } });
+    });
+  }
+
+  async function read(request, artifactId) {
+    const claims = await authenticate(request, artifactId);
+    if (!['stream', 'download'].includes(claims.action)) fail(403, 'media_action_forbidden');
+    const record = await authorizedMedia(artifactId, claims);
     const etag = `"${record.sha256}"`;
     let range = request.headers.get('if-range') && request.headers.get('if-range') !== etag ? null : parseRange(request.headers.get('range'), record.byte_size);
     if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${record.byte_size}`, ...cors(options, request) } });
@@ -350,6 +397,11 @@ export async function createMediaAgent(options) {
         const expiresAt = Math.min(claims.exp, clock() + 5 * 60);
         playbackSessions.set(opaque, { artifact_id: artifactId, ticket: authorization.slice(7), expires_at: expiresAt });
         return json({ url: options.advertisedOrigin + '/v1/playback/' + opaque, expires_at: expiresAt }, 201, cors(options, request));
+      }
+      const poster = /^\/v1\/artifacts\/([^/]+)\/poster$/.exec(url.pathname);
+      if (poster && uuid.test(poster[1])) {
+        if (!['GET', 'HEAD'].includes(request.method)) fail(405, 'media_method_not_allowed');
+        return await readPoster(request, poster[1]);
       }
       const match = /^\/v1\/media\/([^/]+)$/.exec(url.pathname);
       if (!match || !uuid.test(match[1])) fail(404, 'media_not_found');
@@ -444,6 +496,7 @@ async function main() {
     workerOrigin: new URL(process.env.REVIEW_WORKER_ORIGIN).origin,
     ticketSecret: process.env.REVIEW_MEDIA_TICKET_KEY, agentMessageSecret: process.env.REVIEW_AGENT_MESSAGE_KEY,
     ffprobePath: process.env.FFPROBE_PATH ?? 'ffprobe',
+    ffmpegPath: process.env.FFMPEG_PATH ?? 'ffmpeg',
   });
   await agent.listen({ key: readFileSync(process.env.REVIEW_MEDIA_TLS_KEY), cert: readFileSync(process.env.REVIEW_MEDIA_TLS_CERT) });
   setInterval(() => { agent.retryPending().catch(() => {}); }, 5000).unref();

@@ -31,6 +31,7 @@ let mediaRenewal = null;
 let mediaGeneration = 0;
 let mediaFailureCount = 0;
 let mediaRetryTimer = null;
+let posterUrl = null;
 const mutationKeys = createMutationKeyer();
 
 function probe() { return model?.scope?.media?.media_probe ?? {}; }
@@ -264,6 +265,20 @@ async function exchangeMedia(action) {
   if (typeof session.url !== 'string' || !session.url.startsWith(ticket.agent_origin + '/v1/playback/') ||
       !Number.isSafeInteger(session.expires_at) || session.expires_at * 1000 <= Date.now()) throw new Error('Media session ไม่ถูกต้อง');
   return { url: session.url, expiresAt: session.expires_at };
+}
+
+async function loadPoster() {
+  const scope = model.scope;
+  const ticket = await request(`/review/scopes/${scope.id}/media-ticket`, 'POST', { action: 'poster' });
+  if (ticket.artifact_id !== scope.artifact_id) throw new Error('Media poster ไม่ตรงกับฉบับที่เปิด');
+  const response = await fetch(`${ticket.agent_origin}/v1/artifacts/${encodeURIComponent(scope.artifact_id)}/poster`, {
+    headers: { authorization: `Bearer ${ticket.ticket}` }, mode: 'cors', cache: 'no-store', redirect: 'error',
+  });
+  if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return;
+  const blob = await response.blob();
+  if (!blob.size || blob.size > 1024 * 1024 || model?.scope.id !== scope.id) return;
+  posterUrl = URL.createObjectURL(blob);
+  video.poster = posterUrl;
 }
 
 function scheduleMediaRefresh(expiresAt) {
@@ -592,8 +607,22 @@ async function boot() {
   bind();
   const query = new URLSearchParams(location.search);
   projectId = query.get('project'); submissionId = query.get('submission');
-  if (!uuid.test(projectId ?? '') || !uuid.test(submissionId ?? '')) throw new Error('ลิงก์ Review ไม่ถูกต้อง');
-  const snapshot = await request(`/review/resolve?project=${encodeURIComponent(projectId)}&submission=${encodeURIComponent(submissionId)}`);
+  const stageId = query.get('stage');
+  const artifactId = query.get('artifact');
+  const rootId = query.get('root');
+  if (!uuid.test(projectId ?? '') || !uuid.test(submissionId ?? '') ||
+      ['project', 'submission', 'stage', 'artifact', 'root'].some(key => query.getAll(key).length > 1) ||
+      ((stageId !== null || artifactId !== null || rootId !== null) && (!uuid.test(stageId ?? '') || !uuid.test(artifactId ?? ''))) ||
+      (rootId !== null && !uuid.test(rootId))) {
+    throw new Error('ลิงก์ Review ไม่ถูกต้อง');
+  }
+  const scopeQuery = new URLSearchParams({ project: projectId, submission: submissionId });
+  if (stageId) { scopeQuery.set('stage', stageId); scopeQuery.set('artifact', artifactId); }
+  const snapshot = await request('/review/resolve?' + scopeQuery);
+  if (snapshot.scope?.project_id !== projectId.toLowerCase() || snapshot.scope?.submission_id !== submissionId.toLowerCase() ||
+      (stageId && (snapshot.scope?.stage_id !== stageId.toLowerCase() || snapshot.scope?.artifact_id !== artifactId.toLowerCase()))) {
+    throw new Error('เปิดขอบเขต Review ที่ระบุไม่ได้');
+  }
   model = createReviewModel(snapshot);
   composerMode = { operation: model.capabilities.create_root ? 'root' : 'reply', commentId: model.selectedId };
   render();
@@ -605,7 +634,24 @@ async function boot() {
     refresh: refreshDelta,
     onError(error) { setConnection('ขาดการเชื่อมต่อ · กำลังลองใหม่', 'offline'); if (!navigator.onLine) return; console.warn(error); },
   });
+  loadPoster().catch(() => {});
   renewMedia(false).catch(handleMediaFailure);
+  window.addEventListener('pagehide', event => { if (posterUrl && !event.persisted) URL.revokeObjectURL(posterUrl); });
+  if (rootId) {
+    const id = rootId.toLowerCase();
+    try {
+      if (!model.roots.some(root => root.id === id)) {
+        const hydrated = await request(`/review/scopes/${model.scope.id}/hydrate`, 'POST', { ids: [id] });
+        const root = hydrated.comments?.find(item => item.id === id && !item.parent_id && !item.deleted_at);
+        if (root) model = mergeHydratedComments(model, [root], hydrated.scope_version, hydrated.event_cursor);
+      }
+      if (!model.roots.some(root => root.id === id && !root.deleted_at)) throw new Error('คอมเมนต์ที่อ้างถึงไม่พร้อมเปิด');
+      chooseComment(id, video.readyState >= 1);
+      if (video.readyState < 1) video.addEventListener('loadedmetadata', () => {
+        if (model.selectedId === id) chooseComment(id);
+      }, { once: true });
+    } catch (error) { showError(error); }
+  }
 }
 
 boot().catch(error => { byId('review-app').setAttribute('aria-busy', 'false'); setConnection('เปิดไม่สำเร็จ', 'offline'); showError(error); });

@@ -224,7 +224,7 @@ async function mediaReservation(request, env, db) {
 
 async function mediaTicket(request, env, db, scopeId) {
   const { action } = await inputJson(request);
-  if (!['stream', 'download'].includes(action)) fail(400, 'review_invalid');
+  if (!['stream', 'poster', 'download'].includes(action)) fail(400, 'review_invalid');
   const state = validateScope(await db.rpc('snapshot', { target_scope: scopeId, root_after: 0, root_limit: 1, reply_limit: 0 }), scopeId);
   if (state.scope.media.media_state !== 'committed' || state.scope.media.uploaded !== true || state.capabilities?.download !== true) {
     fail(403, 'review_forbidden');
@@ -257,17 +257,17 @@ async function decision(request, db, scopeId) {
   if (input.decision === 'return' && (!rootId || !input.reason.trim())) fail(400, 'review_invalid');
   const state = validateScope(await db.rpc('snapshot', { target_scope: scopeId, root_after: 0, root_limit: 1, reply_limit: 0 }), scopeId);
   if (state.capabilities?.decide !== true || !object(state.decision) || !uuid(state.decision.slot_id) || !integer(state.decision.project_version)) fail(403, 'review_forbidden');
-  let reason = input.reason.trim();
   if (rootId) {
     const hydrated = await db.rpc('hydrate', { target_scope: scopeId, ids: [rootId] });
-    if (!Array.isArray(hydrated?.comments) || hydrated.comments.length !== 1 || hydrated.comments[0]?.id !== rootId || hydrated.comments[0]?.parent_id) fail(400, 'review_invalid');
-    reason += `\nReview root: ${rootId}`;
+    if (!Array.isArray(hydrated?.comments) || hydrated.comments.length !== 1 || hydrated.comments[0]?.id !== rootId ||
+        hydrated.comments[0]?.parent_id || hydrated.comments[0]?.deleted_at) fail(400, 'review_invalid');
   }
   return json(await db.rpc('command', {
     target_project: state.scope.project_id,
     expected_version: state.decision.project_version,
     action: 'decide',
-    payload: { stage_id: state.scope.stage_id, round_id: state.scope.round_id, slot_id: state.decision.slot_id, decision: input.decision, reason },
+    payload: { stage_id: state.scope.stage_id, round_id: state.scope.round_id, slot_id: state.decision.slot_id,
+      decision: input.decision, reason: input.reason.trim(), ...(rootId ? { review_thread_ids: [rootId] } : {}) },
     request_id,
   }, { workflow: true }));
 }
@@ -422,11 +422,19 @@ export async function reviewApi(request, env, url, actorToken, ctx) {
     const method = request.method;
     const path = url.pathname.slice(prefix.length);
     if (path === '/resolve' && method === 'GET') {
-      const target_project = uuid(url.searchParams.get('project'));
-      const target_submission = uuid(url.searchParams.get('submission'));
-      if (!target_project || !target_submission) fail(400, 'review_invalid');
+      const params = url.searchParams;
+      const target_project = uuid(params.get('project'));
+      const target_submission = uuid(params.get('submission'));
+      const stage = uuid(params.get('stage'));
+      const artifact = uuid(params.get('artifact'));
+      if (!target_project || !target_submission ||
+          ['project', 'submission', 'stage', 'artifact'].some(key => params.getAll(key).length > 1) ||
+          ((params.has('stage') || params.has('artifact')) && (!stage || !artifact))) fail(400, 'review_invalid');
       const result = await db.rpc('resolve', { target_project, target_submission });
-      return json(validateScope(result, result?.scope?.id));
+      const state = validateScope(result, result?.scope?.id);
+      if (state.scope.project_id !== target_project || state.scope.submission_id !== target_submission ||
+          (stage && (state.scope.stage_id !== stage || state.scope.artifact_id !== artifact))) fail(404, 'review_not_found');
+      return json(state);
     }
     if (path === '/media/reservations' && method === 'POST') return await mediaReservation(request, env, db);
     const attachmentMatch = /^\/attachments\/([^/]+)$/.exec(path);

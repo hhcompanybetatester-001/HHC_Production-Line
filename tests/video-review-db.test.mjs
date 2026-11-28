@@ -149,6 +149,22 @@ test('a committed LAN MP4 materializes one immutable actor-scoped review scope',
   );
 });
 
+test('workflow Return records only a real scoped root UUID separately from its display reason', async () => {
+  let project = await startVideoProject();
+  project = await submitVideo(project, await commitVideo(project));
+  const {scope} = await scopeFor(users.reviewA, project);
+  const created = await reviewRpc(users.reviewA, 'mutate',
+    [scope.id, scope.version, 'root', { id:randomUUID(), body:'feedback', frame_ms:0, frame_index:0, blocking:false }, randomUUID()]);
+  const root = created.result.comment.id;
+  const payload = votePayload(project, 0, 'return', 'แก้จังหวะท้ายคลิป');
+  await assert.rejects(command(users.reviewA,project.id,project.version,'decide',
+    {...payload,review_thread_ids:[randomUUID()]}), invalid);
+  project = await command(users.reviewA,project.id,project.version,'decide',{...payload,review_thread_ids:[root]});
+  const audit = project.history.find(event=>event.type==='returned');
+  assert.equal(audit.detail.reason,payload.reason);
+  assert.deepEqual(audit.detail.review_thread_ids,[root]);
+});
+
 test('expiry and commit callbacks serialize so a lost committed acknowledgement can never delete the video', async () => {
   const project = await startVideoProject();
   const stageId = active(project).id;

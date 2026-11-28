@@ -221,9 +221,9 @@ test('an asynchronously expired reservation returns a terminal state without min
   assert.deepEqual(await response.json(), { artifact: metadata, expired: true });
 });
 
-test('stream and download tickets are minted only from the authoritative scoped snapshot', async t => {
+test('stream, poster and download tickets are minted only from the authoritative scoped snapshot', async t => {
   const calls = mock(t, { uat_review_snapshot: scopeSnapshot });
-  for (const action of ['stream', 'download']) {
+  for (const action of ['stream', 'poster', 'download']) {
     const response = await request('/api/review/scopes/' + scope + '/media-ticket', 'POST', { action });
     assert.equal(response.status, 200);
     const result = await response.json();
@@ -257,7 +257,7 @@ test('workflow decisions derive stage and round from the scope instead of trusti
   });
 });
 
-test('return decisions require a scope-owned root and retain its reference in the workflow reason', async t => {
+test('return decisions require a scope-owned root and keep the audit reference separate from the reason', async t => {
   const result = { id: project, version: 12 };
   const calls = mock(t, { uat_review_snapshot: scopeSnapshot, uat_review_hydrate: { comments: [{ id: comment }] }, uat_workflow_command: result });
   const missing = await request('/api/review/scopes/' + scope + '/decision', 'POST', {
@@ -271,7 +271,18 @@ test('return decisions require a scope-owned root and retain its reference in th
   assert.equal(response.status, 200);
   assert.deepEqual(calls.map(call => call.name), ['uat_review_snapshot', 'uat_review_hydrate', 'uat_workflow_command']);
   assert.equal(calls.at(-1).body.payload.slot_id, slot);
-  assert.match(calls.at(-1).body.payload.reason, new RegExp(comment));
+  assert.equal(calls.at(-1).body.payload.reason, 'แก้ตามคอมเมนต์');
+  assert.deepEqual(calls.at(-1).body.payload.review_thread_ids, [comment]);
+});
+
+test('review resolution requires both canonical hints to match the authorized submission scope', async t => {
+  const calls = mock(t, { uat_review_resolve: scopeSnapshot });
+  const path = '/api/review/resolve?project=' + project + '&submission=' + submission;
+  assert.equal((await request(path + '&stage=' + stage + '&artifact=' + artifact)).status, 200);
+  assert.equal((await request(path + '&stage=' + stage)).status, 400);
+  assert.equal((await request(path + '&stage=' + round + '&artifact=' + artifact)).status, 404);
+  assert.equal((await request(path + '&stage=' + stage + '&artifact=' + round)).status, 404);
+  assert.equal(calls.length, 3);
 });
 
 test('planner Fields updates are bounded, versioned, idempotent and announced to realtime listeners', async t => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,10 +33,10 @@ async function uploadTicket(maxBytes = bytes.length, expires = now + 600) {
   }, { now });
 }
 
-async function mediaTicket(action, record) {
+async function mediaTicket(action, record, scopeId = scope) {
   return signMediaTicket(env, {
     action, nonce: crypto.randomUUID(), artifact_id: artifact, project_id: project, stage_id: stage,
-    scope_id: scope, submission_id: submission, round_id: round, revision_number: 1,
+    scope_id: scopeId, submission_id: submission, round_id: round, revision_number: 1,
     sha256: record.sha256, max_bytes: record.byte_size, exp: now + 600,
   }, { now });
 }
@@ -109,6 +110,39 @@ test('startup validation fails closed before binding or touching storage', async
     bindHost: '0.0.0.0', advertisedOrigin: 'http://media.uat.test:9443', dataDirectory: '.',
     workerOrigin: 'https://uat.hamhang.test', ticketSecret: 'short', agentMessageSecret: 'short',
   }), /media_agent_origin_invalid|media_agent_configuration_invalid/);
+});
+
+test('a separate scoped poster ticket returns the real JPEG for an uploaded synthetic MP4', {
+  skip: spawnSync('ffmpeg', ['-version'], { windowsHide:true }).status !== 0 && 'FFmpeg is required for the synthetic fixture',
+}, async t => {
+  const { agent, directory } = await fixture(t);
+  const file = join(directory,'synthetic.mp4');
+  execFileSync('ffmpeg', ['-y','-v','error','-f','lavfi','-i','color=c=purple:s=64x48:r=12:d=1',
+    '-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',file], { windowsHide:true });
+  const clip = await readFile(file);
+  const upload = await agent.handle(request(`/v1/media/${artifact}`,
+    {method:'PUT',token:await uploadTicket(clip.length),body:clip}));
+  assert.equal(upload.status,201);
+  const retained = await upload.json();
+  const route = `/v1/artifacts/${artifact}/poster`;
+  const stream = await mediaTicket('stream',retained);
+  assert.equal((await agent.handle(request(route))).status,401);
+  assert.equal((await agent.handle(request(route,{token:stream}))).status,403);
+  const poster = await mediaTicket('poster',retained);
+  assert.equal((await agent.handle(request(`/v1/media/${artifact}`,{token:poster}))).status,403);
+  const result = await agent.handle(request(route,{token:poster}));
+  assert.equal(result.status,200);
+  assert.equal(result.headers.get('content-type'),'image/jpeg');
+  assert.equal(result.headers.get('cache-control'),'private, no-store');
+  const image = Buffer.from(await result.arrayBuffer());
+  assert.deepEqual([...image.subarray(0,3)],[255,216,255]);
+  const head = await agent.handle(request(route,{method:'HEAD',token:poster}));
+  assert.equal(head.headers.get('content-length'),String(image.length));
+  const anotherScope = await mediaTicket('poster',retained,crypto.randomUUID());
+  assert.equal((await agent.handle(request(route,{token:anotherScope}))).status,403);
+  const playback = await agent.handle(request(`/v1/media/${artifact}`,{token:stream,headers:{range:'bytes=0-15'}}));
+  assert.equal(playback.status,206);
+  assert.deepEqual(Buffer.from(await playback.arrayBuffer()),clip.subarray(0,16));
 });
 
 test('same-origin health probe exposes readiness without media or secret material', async t => {

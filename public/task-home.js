@@ -26,6 +26,7 @@
     const summary = document.getElementById('task-list-summary');
     let active = { today: '', tasks: [] }, completed = { tasks: [], total: 0 };
     let filter = 'today', selectedId = null, detailGeneration = 0, saving = false;
+    let linkedTask = null;
     let selectedSnapshot = null, scrollPosition = 0;
     let contextSnapshot = null, contextTarget = null, selectedTask = null;
     let sourceFactsTarget = null, channelsTarget = null;
@@ -106,6 +107,7 @@
     function render() {
       if (!active.today) return;
       const tasks = rows();
+      if (linkedTask && !tasks.some(task => task.id === linkedTask.id)) tasks.unshift(linkedTask);
       history.hidden = filter !== 'completed';
       list.hidden = filter === 'completed';
       tabs.querySelectorAll('button').forEach(node => {
@@ -318,6 +320,7 @@
     tabs.querySelectorAll('button').forEach(control => control.addEventListener('click', () => {
       if (saving || isChanging()) return;
       if (!canRefresh()) { notify('กรุณาบันทึกหรือคืนค่าข้อมูลก่อนเปลี่ยนรายการ'); return; }
+      linkedTask = null;
       filter = control.dataset.filter;
       selectedSnapshot = null;
       root.classList.remove('task-detail-open');
@@ -327,6 +330,25 @@
     return {
       renderActive(data) { active = data; render(); },
       renderCompleted(data) { completed = data; render(); },
+      openLinkedTask(task, view) {
+        filter = view === 'completed' ? 'completed' : 'all';
+        const current = rows().find(item => item.id === task.id);
+        linkedTask = current ? null : { ...task, can_reopen: false };
+        selectedId = task.id;
+        render();
+        select(current ?? linkedTask, true);
+        updateSelection();
+      },
+      showUnavailableLink() {
+        linkedTask = null;
+        selectedId = selectedSnapshot = selectedTask = contextTarget = contextSnapshot = sourceFactsTarget = channelsTarget = null;
+        detailGeneration++;
+        renderEmpty('งานในลิงก์นี้ไม่มีในรายการของบัญชีปัจจุบันแล้ว');
+        updateSelection();
+        root.classList.add('task-detail-open');
+        detail.setAttribute('tabindex', '-1');
+        detail.focus();
+      },
       canRefresh,
       hasStatusDraft, hasDateDraft, notify, setBusy,
       isBusy() { return saving || detailBusy; },
@@ -335,7 +357,7 @@
         active = { today: '', tasks: [] }; completed = { tasks: [], total: 0 };
         selectedId = selectedSnapshot = selectedTask = contextTarget = contextSnapshot = sourceFactsTarget = channelsTarget = null;
         setBusy(false); saving = false;
-        detailGeneration++; filter = 'today';
+        detailGeneration++; filter = 'today'; linkedTask = null;
         list.replaceChildren(); completedList.replaceChildren();
         renderEmpty('กำลังโหลดงานของคุณ…');
         root.classList.remove('task-detail-open');
