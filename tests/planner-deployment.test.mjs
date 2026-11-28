@@ -20,7 +20,7 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
     name: environment,
     modulesRoot: directory,
     modules: ['worker.mjs', 'calendar-feed.mjs', 'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
-      'review-api.mjs', 'review-media-protocol.mjs'].map(file => ({ type: 'ESModule', path: join(directory, file) })),
+      'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs'].map(file => ({ type: 'ESModule', path: join(directory, file) })),
     durableObjects: { PLANNER_SYNC: { className: 'PlannerSyncHub', useSQLite: true } },
     compatibilityDate: '2026-11-15',
     bindings: { APP_ENV: environment, APP_MODULES: 'planner' }

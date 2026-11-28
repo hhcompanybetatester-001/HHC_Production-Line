@@ -3,6 +3,7 @@ import { verifiedSyncIdentity, syncHub, needsSyncNotice, bestEffortSync, notifyC
 import { googleCalendarApi, googleCalendarCallback, kickCalendarSync, syncGoogleCalendars } from './google-calendar-sync.mjs';
 import { isWorkflowApi, isWorkflowAsset, workflowApi, workflowErrorResponse } from './workflow-api.mjs';
 import { isReviewApi, isReviewAsset, reviewApi } from './review-api.mjs';
+import { isHubSourceApi, hubSourceApi } from './hub-source-api.mjs';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const username = /^[a-z0-9][a-z0-9._-]{2,49}$/i;
@@ -458,6 +459,9 @@ async function taskContext(env, token, id) {
 async function api(request, env, url, ctx) {
   const { pathname } = url;
   const { method } = request;
+  if (isHubSourceApi(pathname)) {
+    return hubSourceApi(request, env, { rpc: (token, name, payload) => rpc(env, token, name, payload) });
+  }
   if (pathname === '/api/internal/review-media/commit') {
     return reviewApi(request, env, url, null, ctx);
   }

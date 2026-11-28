@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { hubSourceApi } from '../hub-source-api.mjs';
+
+const origin = 'http://127.0.0.1:56420';
+const actor = '10000000-0000-4000-8000-000000000001';
+const project = '20000000-0000-4000-8000-000000000001';
+const stage = '20000000-0000-4000-8000-000000000002';
+const round = '20000000-0000-4000-8000-000000000003';
+const slot = '20000000-0000-4000-8000-000000000004';
+const extension = '20000000-0000-4000-8000-000000000005';
+const token = 'synthetic.jwt.token';
+const env = { APP_ENV: 'UAT', HUB_SOURCE_API_ENABLED: 'true' };
+
+const native = [
+  { id: 'task:current', source: 'general', title: 'งานปัจจุบัน', description: 'รายละเอียด',
+    assigned_by: 'หัวหน้าทีม', assigned_at: '2026-11-28T01:00:00Z', due_at: '2026-11-29T10:00:00Z',
+    done: false, planned_on: '2026-11-29', my_checked: null, my_checked_at: null },
+  { id: 'work:completed', source: 'work', title: 'งานที่ติ๊กแล้ว', description: '',
+    assigned_by: null, assigned_at: '2026-11-20T01:00:00Z', due_at: null,
+    done: false, planned_on: null, my_checked: true, my_checked_at: '2026-11-27T03:00:00Z' },
+];
+
+const workflowPage = {
+  projects: [{ id: project, title: 'โครงการตัวอย่าง' }],
+  tasks: [
+    { kind: 'work', id: `${project}:${stage}`, project_id: project, stage_id: stage,
+      title: 'เรียบเรียง', brief: 'ทำงานตามบรีฟ', due_on: '2026-12-01', available_at: '2026-11-28T02:00:00Z' },
+    { kind: 'review', id: `${round}:${slot}`, project_id: project, stage_id: stage, round_id: round, slot_id: slot,
+      revision_id: '20000000-0000-4000-8000-000000000006', title: 'ตรวจงาน', brief: 'ตรวจทุกเฟรม',
+      due_on: '2026-12-02', available_at: '2026-11-28T03:00:00Z' },
+    { kind: 'extension', id: extension, extension_id: extension, project_id: project, stage_id: stage,
+      title: 'อนุมัติขยายเวลา', brief: 'พิจารณาเหตุผล', due_on: '2026-12-03', available_at: '2026-11-28T04:00:00Z' },
+  ],
+  notifications: [{ id: 'must-not-project', kind: 'overdue_review' }],
+  has_more: false,
+  next_cursor: null,
+};
+
+function dependencies(overrides = {}) {
+  const calls = [];
+  const replies = {
+    profile: { user_id: actor },
+    tasks: { tasks: native },
+    tasks_completed: { page: 1, page_size: 50, total: 2, tasks: [
+      { ...native[1], completed_at: '2026-11-27T03:00:00Z', can_reopen: true },
+      { id: 'task:revoked', source: 'general', title: 'ห้ามแสดงหลังย้ายงาน', description: '',
+        assigned_by: null, assigned_at: null, due_at: null, done: false, planned_on: null,
+        my_checked: true, my_checked_at: '2026-11-26T03:00:00Z', completed_at: '2026-11-26T03:00:00Z', can_reopen: false },
+    ] },
+    workflow_list: workflowPage,
+    ...overrides.replies,
+  };
+  return {
+    calls,
+    deps: {
+      async rpc(received, name, payload = {}) {
+        calls.push({ token: received, name, payload });
+        const reply = replies[name];
+        if (reply instanceof Error) throw reply;
+        return typeof reply === 'function' ? reply(payload, calls) : structuredClone(reply);
+      },
+      ...overrides.deps,
+    },
+  };
+}
+
+function request(path, { method = 'GET', authorization = `Bearer ${token}`, body } = {}) {
+  return new Request(origin + path, { method, headers: authorization ? { authorization } : {}, body });
+}
+
+test('Hub active projection uses current native and actionable workflow tasks without notifications', async () => {
+  const { deps, calls } = dependencies();
+  const response = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, deps);
+  assert.equal(response.status, 200);
+  const page = await response.json();
+  assert.equal(page.view, 'active');
+  assert.equal(page.page, 1);
+  assert.equal(page.pageSize, 20);
+  assert.equal(page.total, 4);
+  assert.equal(page.hasMore, false);
+  assert.deepEqual(page.items.map(item => [item.source, item.id]), [
+    ['general', 'task:current'],
+    ['workflow_work', `workflow:work:${project}:${stage}`],
+    ['workflow_review', `workflow:review:${round}:${slot}`],
+    ['workflow_extension', `workflow:extension:${extension}`],
+  ]);
+  assert.deepEqual(page.items[1], {
+    id: `workflow:work:${project}:${stage}`, source: 'workflow_work', title: 'เรียบเรียง',
+    description: 'ทำงานตามบรีฟ', assignedBy: null, assignedAt: '2026-11-28T02:00:00Z', dueAt: null,
+    plannedOn: '2026-12-01', done: false, myChecked: null, myCheckedAt: null,
+    status: 'active', completedAt: null, canReopen: false,
+  });
+  assert(calls.every(call => call.token === token));
+  assert(!calls.some(call => call.name === 'tasks_completed'));
+});
+
+test('Hub completed projection keeps current-permission snapshots and excludes revoked history', async () => {
+  const { deps } = dependencies();
+  const response = await hubSourceApi(request('/api/hub/tasks?view=completed&page=1'), env, deps);
+  assert.equal(response.status, 200);
+  const page = await response.json();
+  assert.equal(page.total, 1);
+  assert.deepEqual(page.items.map(item => item.id), ['work:completed']);
+  assert.equal(page.items[0].status, 'completed');
+  assert.equal(page.items[0].completedAt, '2026-11-27T03:00:00Z');
+  assert.equal(page.items[0].canReopen, true);
+});
+
+test('Hub detail re-queries current visibility for exact native and typed workflow IDs', async () => {
+  const current = dependencies();
+  const nativeResponse = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent('task:current')), env, current.deps);
+  assert.equal(nativeResponse.status, 200);
+  assert.equal((await nativeResponse.json()).id, 'task:current');
+
+  const workflowId = `workflow:review:${round}:${slot}`;
+  const workflowResponse = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent(workflowId)), env, current.deps);
+  assert.equal(workflowResponse.status, 200);
+  assert.deepEqual(await workflowResponse.json(), {
+    id: workflowId, source: 'workflow_review', title: 'ตรวจงาน', description: 'ตรวจทุกเฟรม',
+    assignedBy: null, assignedAt: '2026-11-28T03:00:00Z', dueAt: null, plannedOn: '2026-12-02',
+    done: false, myChecked: null, myCheckedAt: null, status: 'active', completedAt: null, canReopen: false,
+  });
+  assert.equal(current.calls.filter(call => call.name === 'profile').length, 2);
+
+  const revoked = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent('task:revoked')), env, current.deps);
+  assert.equal(revoked.status, 404);
+  assert.deepEqual(await revoked.json(), { error: 'not_found' });
+});
+
+test('Hub detail rejects malformed task IDs before querying the source', async () => {
+  for (const path of ['/api/hub/tasks/%2Fescape', '/api/hub/tasks/not%20ascii', '/api/hub/tasks/' + 'a'.repeat(257)]) {
+    const { deps, calls } = dependencies();
+    const response = await hubSourceApi(request(path), env, deps);
+    assert.equal(response.status, 400, path);
+    assert.equal(calls.length, 0, path);
+  }
+});
+
+test('Hub pagination is stable and pages beyond the range are empty with the true total', async () => {
+  const many = Array.from({ length: 22 }, (_, index) => ({
+    ...native[0], id: `task:${String(index).padStart(2, '0')}`, title: `งาน ${index}`,
+    assigned_at: `2026-11-28T${String(index).padStart(2, '0')}:00:00Z`,
+  }));
+  const { deps } = dependencies({ replies: { tasks: { tasks: many }, workflow_list: { ...workflowPage, tasks: [] } } });
+  const second = await hubSourceApi(request('/api/hub/tasks?view=active&page=2'), env, deps);
+  const secondBody = await second.json();
+  assert.equal(secondBody.pageSize, 20);
+  assert.equal(secondBody.total, 22);
+  assert.equal(secondBody.items.length, 2);
+  assert.equal(secondBody.hasMore, false);
+  const beyond = await hubSourceApi(request('/api/hub/tasks?view=active&page=3'), env, deps);
+  const beyondBody = await beyond.json();
+  assert.equal(beyondBody.total, 22);
+  assert.deepEqual(beyondBody.items, []);
+});
+
+test('Hub routes reject bad auth and query input before source reads', async () => {
+  for (const [path, options, expected] of [
+    ['/api/hub/tasks?view=active&page=1', { authorization: '' }, 401],
+    ['/api/hub/tasks?view=other&page=1', {}, 400],
+    ['/api/hub/tasks?view=active&page=0', {}, 400],
+    ['/api/hub/tasks?view=active&page=01', {}, 400],
+  ]) {
+    const { deps, calls } = dependencies();
+    const response = await hubSourceApi(request(path, options), env, deps);
+    assert.equal(response.status, expected, path);
+    assert.equal(calls.length, 0, path);
+  }
+});
+
+test('Hub API fails closed outside the explicit Local UAT gate and maps source outages to 503', async () => {
+  const { deps, calls } = dependencies();
+  assert.equal((await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), { ...env, HUB_SOURCE_API_ENABLED: 'false' }, deps)).status, 404);
+  assert.equal(calls.length, 0);
+  const outage = Object.assign(new Error('private database detail'), { status: 502 });
+  const failed = dependencies({ replies: { profile: outage } });
+  const response = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, failed.deps);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: 'source_unavailable' });
+});
