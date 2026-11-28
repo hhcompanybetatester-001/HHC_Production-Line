@@ -466,6 +466,33 @@ function hubLaunchRedirect(url, location, extras = {}) {
   } });
 }
 
+function hubUiOrigin(env) {
+  try {
+    const value = new URL(env.HUB_UI_ORIGIN);
+    if (value.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(value.hostname) &&
+        value.pathname === '/' && !value.search && !value.hash && !value.username && !value.password) return value.origin;
+  } catch {}
+  return '';
+}
+
+function hubIdentityMismatchPage(env) {
+  const hub = hubUiOrigin(env);
+  return new Response('<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+    + '<title>เปิดงานไม่ได้</title><main><h1>เปิดงานไม่ได้</h1>'
+    + '<p>บัญชี Production Line ไม่ตรงกับผู้รับงาน ลิงก์นี้จะไม่สลับบัญชีให้อัตโนมัติ</p>'
+    + '<p><a href="/">ไปหน้าหลักเพื่อออกจากระบบ</a>'
+    + (hub ? ' · <a href="' + hub + '">กลับ Hamhang Hub</a>' : '') + '</p></main></html>', {
+    status: 403,
+    headers: {
+      'cache-control': 'no-store',
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+      'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff',
+    },
+  });
+}
+
 async function redeemHubLaunch(request, env, url) {
   if (env.APP_ENV !== 'UAT' || env.HUB_SOURCE_API_ENABLED !== 'true') return json({ error: 'not_found' }, 404);
   if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { allow: 'GET' });
@@ -492,7 +519,7 @@ async function redeemHubLaunch(request, env, url) {
     return json({ error: 'source_unavailable' }, 503);
   }
   if (!profile?.user_id || profile.user_id.toLowerCase() !== launch.actorId) {
-    return json({ error: 'launch_identity_mismatch' }, 403);
+    return hubIdentityMismatchPage(env);
   }
   let target;
   try {
@@ -510,7 +537,7 @@ async function redeemHubLaunch(request, env, url) {
   try { consumed = await hub.consumeHubLaunch({ code, actorId: profile.user_id, taskId: launch.taskId }); }
   catch { return json({ error: 'launch_unavailable' }, 503); }
   if (!consumed?.ok) {
-    if (consumed?.reason === 'identity_mismatch') return json({ error: 'launch_identity_mismatch' }, 403);
+    if (consumed?.reason === 'identity_mismatch') return hubIdentityMismatchPage(env);
     if (consumed?.reason === 'task_mismatch') return json({ error: 'launch_stale' }, 409);
     return json({ error: 'not_found' }, 404);
   }

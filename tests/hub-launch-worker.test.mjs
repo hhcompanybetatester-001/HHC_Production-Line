@@ -43,6 +43,7 @@ function fixture(t) {
   });
   const env = {
     APP_ENV: 'UAT', APP_MODULES: 'planner', HUB_SOURCE_API_ENABLED: 'true',
+    HUB_UI_ORIGIN: 'http://localhost:56419',
     SUPABASE_URL: 'http://127.0.0.1:56421', SUPABASE_PUBLISHABLE_KEY: 'local-publishable-key',
     PLANNER_SYNC: { getByName() { return hub; } },
   };
@@ -72,7 +73,11 @@ test('Hub redeem denies a different signed-in identity without switching or cons
   });
   const response = await state.call('/hub/task/launch/' + code, { headers: { cookie: 'hamhang_dev_session=token-b' } });
   assert.equal(response.status, 403);
-  assert.deepEqual(await response.json(), { error: 'launch_identity_mismatch' });
+  assert.match(response.headers.get('content-type'), /^text\/html/);
+  const body = await response.text();
+  assert.match(body, /บัญชี Production Line ไม่ตรงกับผู้รับงาน/);
+  assert.match(body, /http:\/\/localhost:56419/);
+  assert.match(body, /ไปหน้าหลักเพื่อออกจากระบบ/);
   assert.equal(state.consumed, 0);
   assert(state.record);
 });

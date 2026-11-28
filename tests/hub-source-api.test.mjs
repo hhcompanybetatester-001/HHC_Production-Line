@@ -100,8 +100,8 @@ test('Hub active projection uses current native and actionable workflow tasks wi
     ['workflow_extension', `workflow:extension:${extension}`],
   ]);
   assert.deepEqual(page.items[1], {
-    id: `workflow:work:${project}:${stage}`, source: 'workflow_work', title: 'เรียบเรียง',
-    description: 'ทำงานตามบรีฟ', assignedBy: null, assignedAt: '2026-11-28T02:00:00Z', dueAt: null,
+    id: `workflow:work:${project}:${stage}`, source: 'workflow_work', title: 'ส่งงาน · เรียบเรียง',
+    description: 'โครงการตัวอย่าง — ทำงานตามบรีฟ', assignedBy: null, assignedAt: '2026-11-28T02:00:00Z', dueAt: null,
     plannedOn: '2026-12-01', done: false, myChecked: null, myCheckedAt: null,
     status: 'active', completedAt: null, canReopen: false,
   });
@@ -131,7 +131,7 @@ test('Hub detail re-queries current visibility for exact native and typed workfl
   const workflowResponse = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent(workflowId)), env, current.deps);
   assert.equal(workflowResponse.status, 200);
   assert.deepEqual(await workflowResponse.json(), {
-    id: workflowId, source: 'workflow_review', title: 'ตรวจงาน', description: 'ตรวจทุกเฟรม',
+    id: workflowId, source: 'workflow_review', title: 'ตรวจงาน · ตรวจงาน', description: 'โครงการตัวอย่าง — ตรวจทุกเฟรม',
     assignedBy: null, assignedAt: '2026-11-28T03:00:00Z', dueAt: null, plannedOn: '2026-12-02',
     done: false, myChecked: null, myCheckedAt: null, status: 'active', completedAt: null, canReopen: false,
   });

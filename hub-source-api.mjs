@@ -108,23 +108,27 @@ function workflowDescriptor(task) {
   const stage = requiredUuid(task.stage_id);
   let id;
   let source;
+  let action;
   if (task.kind === 'work') {
     id = `workflow:work:${project}:${stage}`;
     source = 'workflow_work';
+    action = 'ส่งงาน';
   } else if (task.kind === 'review') {
     id = `workflow:review:${requiredUuid(task.round_id)}:${requiredUuid(task.slot_id)}`;
     source = 'workflow_review';
+    action = 'ตรวจงาน';
   } else if (task.kind === 'extension') {
     id = `workflow:extension:${requiredUuid(task.extension_id ?? task.id)}`;
     source = 'workflow_extension';
+    action = 'พิจารณาขอเลื่อนส่ง';
   } else {
     fail(503, 'source_invalid_response');
   }
   return {
     id: requiredId(id),
     source,
-    title: boundedText(task.title, 240) || fail(503, 'source_invalid_response'),
-    description: boundedText(task.brief ?? task.deliverable ?? '', 2048) ?? '',
+    title: boundedText(action + ' · ' + task.title, 240) || fail(503, 'source_invalid_response'),
+    description: boundedText([task.project_title, task.brief ?? task.deliverable].filter(Boolean).join(' — '), 2048) ?? '',
     assignedBy: null,
     assignedAt: nullableTimestamp(task.available_at),
     dueAt: null,
@@ -173,7 +177,12 @@ async function workflowTasks(rpc, token) {
     const response = await rpc(token, 'workflow_list', { ...(after ? { after_project: after } : {}), page_size: 50 });
     if (!response || !Array.isArray(response.projects) || !Array.isArray(response.tasks) ||
         !Array.isArray(response.notifications)) fail(503, 'source_invalid_response');
-    tasks.push(...response.tasks);
+    const projects = new Map(response.projects.map(project => [requiredUuid(project?.id), boundedText(project?.title, 240)]));
+    for (const task of response.tasks) {
+      const title = projects.get(requiredUuid(task?.project_id));
+      if (!title) fail(503, 'source_invalid_response');
+      tasks.push({ ...task, project_title: title });
+    }
     if (response.has_more !== true) return tasks;
     after = requiredUuid(response.next_cursor);
   }
