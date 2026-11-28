@@ -2,6 +2,7 @@ import { calendarName, renderCalendarFeed } from './calendar-feed.mjs';
 import { verifiedSyncIdentity, syncHub, needsSyncNotice, bestEffortSync, notifyCommittedMutation } from './sync-notifications.mjs';
 import { googleCalendarApi, googleCalendarCallback, kickCalendarSync, syncGoogleCalendars } from './google-calendar-sync.mjs';
 import { isWorkflowApi, isWorkflowAsset, workflowApi, workflowErrorResponse } from './workflow-api.mjs';
+import { isReviewApi, isReviewAsset, reviewApi } from './review-api.mjs';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const username = /^[a-z0-9][a-z0-9._-]{2,49}$/i;
@@ -37,6 +38,14 @@ function json(value, status = 200, extras = {}) {
 
 function plannerDeployment(env) {
   return env.APP_MODULES === 'planner' && (env.APP_ENV === 'UAT' || env.APP_ENV === 'PROD');
+}
+
+function reviewMediaOrigin(env) {
+  try {
+    const url = new URL(env.REVIEW_MEDIA_AGENT_ORIGIN);
+    if (url.protocol === 'https:' && url.pathname === '/' && !url.search && !url.hash && !url.username && !url.password) return url.origin;
+  } catch {}
+  return '';
 }
 
 function hex(bytes) {
@@ -433,6 +442,9 @@ async function taskContext(env, token, id) {
 async function api(request, env, url, ctx) {
   const { pathname } = url;
   const { method } = request;
+  if (pathname === '/api/internal/review-media/commit') {
+    return reviewApi(request, env, url, null);
+  }
   if (pathname === '/api/sync') {
     if (request.headers.get('origin') !== url.origin) throw new Failure(403, 'origin_forbidden');
     if (method !== 'GET') throw new Failure(405, 'method_not_allowed');
@@ -477,6 +489,7 @@ async function api(request, env, url, ctx) {
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie(request, '', 0) });
   }
   const token = session(request);
+  if (isReviewApi(pathname)) return reviewApi(request, env, url, token);
   if (isWorkflowApi(pathname)) return workflowApi(request, env, url, token);
   if (pathname === '/api/resources/briefs' && method === 'GET') {
     const profile = await rpc(env, token, 'profile');
@@ -671,7 +684,8 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const workflow = isWorkflowApi(url.pathname);
-    if (env.APP_ENV !== 'UAT' && (workflow || isWorkflowAsset(url.pathname))) {
+    const review = isReviewApi(url.pathname);
+    if (env.APP_ENV !== 'UAT' && (workflow || review || isWorkflowAsset(url.pathname) || isReviewAsset(url.pathname))) {
       return workflowErrorResponse(404, 'not_found');
     }
     if (url.pathname === '/calendar/google/callback') return googleCalendarCallback(request, env, url);
@@ -724,7 +738,10 @@ export default {
     headers.set('referrer-policy', 'no-referrer');
     headers.set('x-frame-options', 'DENY');
     const socketOrigin = (url.protocol === 'https:' ? 'wss://' : 'ws://') + url.host;
-    headers.set('content-security-policy', "default-src 'self'; connect-src 'self' " + socketOrigin + "; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    const mediaOrigin = reviewMediaOrigin(env);
+    headers.set('content-security-policy', "default-src 'self'; connect-src 'self' " + socketOrigin + (mediaOrigin ? ' ' + mediaOrigin : '') +
+      "; media-src 'self'" + (mediaOrigin ? ' ' + mediaOrigin : '') +
+      "; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const response = new Response(asset.body, { status: asset.status, headers });
     if (env.APP_ENV !== 'PROD' || !response.body || !headers.get('content-type')?.startsWith('text/html')) {
       return response;

@@ -2,6 +2,7 @@
 -- Large video bytes remain on the LAN Media Agent; Postgres is the control plane.
 
 alter table uat_private.workflow_artifact
+  alter column sha256_hex drop not null,
   add column storage_kind text not null default 'supabase'
     check (storage_kind in ('supabase','lan')),
   add column media_state text
@@ -241,9 +242,7 @@ begin
   if byte_size is null or byte_size not between 1 and 2147483648 then
     perform uat_private.wf_invalid('byte_size','Review videos must be 1 byte to 2 GiB');
   end if;
-  if sha256_hex is null or sha256_hex !~ '^[a-f0-9]{64}$' then
-    perform uat_private.wf_invalid('sha256_hex','Supply the SHA-256 digest');
-  end if;
+  if sha256_hex is not null then perform uat_private.wf_invalid('sha256_hex','The LAN Media Agent supplies the authoritative SHA-256 digest'); end if;
   insert into uat_private.workflow_artifact(
     id,project_id,stage_id,owner_id,path,filename,mime_type,byte_size,sha256_hex,storage_kind,media_state
   ) values(
@@ -251,7 +250,7 @@ begin
   ) on conflict do nothing;
   select * into a from uat_private.workflow_artifact where id=artifact_id;
   if a.project_id<>p.id or a.stage_id<>target_stage or a.owner_id<>m.user_id or a.filename<>filename
-    or a.mime_type<>'video/mp4' or a.byte_size<>byte_size or a.sha256_hex<>sha256_hex or a.storage_kind<>'lan' then
+    or a.mime_type<>'video/mp4' or a.byte_size<>byte_size or a.sha256_hex is not null or a.storage_kind<>'lan' then
     perform uat_private.wf_conflict();
   end if;
   return uat_private.wf_metadata(a,p,m);
@@ -268,20 +267,21 @@ begin
       and w.key_digest=encode(extensions.digest(worker_key,'sha256'),'hex')
   ) then perform uat_private.wf_forbidden(); end if;
   if commit_id is null then perform uat_private.wf_invalid('commit_id','Supply a commit UUID'); end if;
+  if verified_sha256_hex is null or verified_sha256_hex !~ '^[a-f0-9]{64}$' then perform uat_private.wf_invalid('sha256_hex','Supply the Agent SHA-256 digest'); end if;
   if not uat_private.review_media_probe_valid(probe) then
     perform uat_private.wf_invalid('media','Use MP4/H.264, optional AAC, CFR up to 120 fps, 3840×2160 and four hours');
   end if;
   select * into a from uat_private.workflow_artifact where id=target_artifact for update;
   if not found or a.storage_kind<>'lan' then perform uat_private.wf_forbidden(); end if;
-  if a.sha256_hex is distinct from verified_sha256_hex or a.byte_size is distinct from verified_byte_size then
+  if a.byte_size is distinct from verified_byte_size then
     perform uat_private.wf_invalid('artifact','Stored bytes differ from the reservation');
   end if;
   if a.media_state='committed' then
-    if a.media_commit_id=commit_id and a.media_probe=probe then return to_jsonb(a)-'submitted'; end if;
+    if a.media_commit_id=commit_id and a.media_probe=probe and a.sha256_hex=verified_sha256_hex then return to_jsonb(a)-'submitted'; end if;
     perform uat_private.wf_conflict();
   end if;
   if a.media_state<>'reserved' then perform uat_private.wf_conflict(); end if;
-  update uat_private.workflow_artifact set uploaded=true,media_state='committed',media_commit_id=commit_id,
+  update uat_private.workflow_artifact set uploaded=true,sha256_hex=verified_sha256_hex,media_state='committed',media_commit_id=commit_id,
     media_probe=probe,media_committed_at=statement_timestamp() where id=a.id returning * into a;
   return to_jsonb(a)-'submitted';
 end $$;

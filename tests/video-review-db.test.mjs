@@ -85,7 +85,7 @@ async function commitVideo(project, suffix = 'a') {
     artifactId,
     `draft-${suffix}.mp4`,
     bytes,
-    digest,
+    null,
   ]);
   assert.equal(reservation.storage_kind, 'lan');
   assert.equal(reservation.media_state, 'reserved');
@@ -301,4 +301,44 @@ test('current blocking roots serialize approval while an old returned revision n
   project = await command(users.reviewB, project.id, project.version, 'decide', votePayload(project, 1));
   assert.equal(project.runtime.current_index, 1);
   assert.equal(project.runtime.stages[0].rounds.at(-1).status, 'approved');
+});
+
+test('private comment attachments reserve, attest and read only inside their authorized review scope', async () => {
+  let project = await startVideoProject();
+  project = await submitVideo(project, await commitVideo(project, '1'));
+  const snapshot = await scopeFor(users.reviewA, project);
+  const scopeId = snapshot.scope.id;
+  const rootId = randomUUID();
+  const root = await reviewRpc(users.reviewA, 'mutate', [scopeId, snapshot.scope.version, 'root', {
+    id: rootId,
+    body: 'แนบ reference ตรงนี้',
+    frame_ms: 250,
+    frame_index: 8,
+    blocking: false,
+  }, randomUUID()]);
+  assert.equal(root.result.comment.id, rootId);
+
+  const attachmentId = randomUUID();
+  const digest = '9'.repeat(64);
+  const args = [scopeId, rootId, attachmentId, 'reference.png', 'image/png', 128, digest];
+  const reserved = await reviewRpc(users.reviewA, 'attachment_reserve', args);
+  assert.equal(reserved.path, scopeId + '/' + attachmentId);
+  assert.equal(reserved.state, 'reserved');
+  assert.deepEqual(await reviewRpc(users.reviewA, 'attachment_reserve', args), reserved);
+  await assert.rejects(reviewRpc(users.author, 'attachment_reserve', [scopeId, rootId, randomUUID(), 'other.png', 'image/png', 128, digest]), forbidden);
+  await assert.rejects(reviewRpc(users.outsider, 'attachment_read', [attachmentId]), forbidden);
+
+  const bucket = 'uat-review-attachments';
+  await assert.rejects(as(users.author, tx => tx.query('insert into storage.objects values($1,$2)', [bucket, reserved.path])), forbidden);
+  await as(users.reviewA, tx => tx.query('insert into storage.objects values($1,$2)', [bucket, reserved.path]));
+  await assert.rejects(reviewRpc(users.reviewA, 'attachment_complete', [attachmentId, digest, 128]), forbidden);
+  const committed = await reviewRpc(users.reviewA, 'attachment_complete', [attachmentId, digest, 128], { 'x-review-media-key': setupKey });
+  assert.equal(committed.state, 'committed');
+  assert.equal((await reviewRpc(users.author, 'attachment_read', [attachmentId])).sha256_hex, digest);
+  assert.equal((await as(users.author, tx => tx.query('select count(*)::integer as count from storage.objects where bucket_id=$1 and name=$2', [bucket, reserved.path]))).rows[0].count, 1);
+
+  for (let index = 0; index < 4; index += 1) {
+    await reviewRpc(users.reviewA, 'attachment_reserve', [scopeId, rootId, randomUUID(), `reference-${index}.png`, 'image/png', 1, String(index + 1).repeat(64)]);
+  }
+  await assert.rejects(reviewRpc(users.reviewA, 'attachment_reserve', [scopeId, rootId, randomUUID(), 'sixth.png', 'image/png', 1, '8'.repeat(64)]), invalid);
 });
