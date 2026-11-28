@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import { envPath, hubBindingsEnv, localUat } from './hub-local-uat.mjs';
 
-const local = localUat(process.env.HHC_HUB_LOCAL_PORT);
+const local = localUat(process.env.HHC_HUB_LOCAL_PORT, process.env.HHC_HUB_LOCAL_WORKER_PORT);
 const action = process.argv[2] ?? 'read';
 if (!['save', 'read', 'bindings'].includes(action)) throw new Error('Use save, read or bindings.');
 const credentials = parseEnv(await readFile(envPath(local, 'identities'), 'utf8'));
@@ -48,6 +48,12 @@ async function planner(cookie, row) {
   return (await request(pathFor(row), { cookie })).value;
 }
 
+async function saveWork(cookie, version, row, status = 200) {
+  return (await request('/api/planner', { method: 'PUT', cookie, status, body: {
+    tab: 'w', version, changes: { w: { upsert: [row], remove: [] } },
+  } })).value;
+}
+
 if (action === 'bindings') {
   const [userA, userB] = await Promise.all(['A', 'B'].map(login));
   const filename = envPath(local, 'hub-bindings');
@@ -60,17 +66,22 @@ if (action === 'bindings') {
   if (action === 'save') {
     const [{ cookie }] = sessions;
     const current = await planner(cookie, work);
-    const { value: saved } = await request('/api/planner', { method: 'PUT', cookie, body: {
-      tab: 'w', version: current.version, changes: { w: { upsert: [work], remove: [] } },
-    } });
+    const saved = await saveWork(cookie, current.version, work);
     expected.version = saved.version;
     await writeFile(receiptFile, JSON.stringify(expected, null, 2));
   }
   const [assigned, outsider, owner] = await Promise.all(sessions.map(({ cookie }) => planner(cookie, expected.work)));
+  await saveWork(sessions[1].cookie, outsider.version, { ...expected.work, n: 'Unexpected out-of-scope edit' }, 403);
   const matchingWork = slice => slice.state.w.find(row => row.id === expected.work.id);
   assert.ok(assigned.version >= expected.version);
   assert.deepEqual(matchingWork(assigned), expected.work);
-  assert.equal(matchingWork(outsider), undefined);
   assert.deepEqual(matchingWork(owner), expected.work);
+  const taskId = 'work:' + expected.work.id;
+  const [taskA, taskB] = await Promise.all(sessions.slice(0, 2).map(async ({ cookie }) => {
+    const { value } = await request('/api/tasks', { cookie });
+    return value.tasks.find(task => task.id === taskId);
+  }));
+  assert.equal(taskA?.title, expected.work.n);
+  assert.equal(taskB, undefined);
   console.log(`Local UAT ${action}: real account sessions and scoped Work persisted at version ${assigned.version}.`);
 }

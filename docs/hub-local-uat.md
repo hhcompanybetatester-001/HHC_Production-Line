@@ -19,6 +19,10 @@ The runner stages the checked-in migrations in an isolated Supabase CLI work dir
 
 If another service owns a required port, use `$env:HHC_HUB_LOCAL_PORT = '56440'` in each PowerShell window. This selects a separate project, Worker on `56440`, Supabase API on `56441`, Postgres on `56442`, inspector on `56451`, and credentials under `.wrangler/hub-local-56440/`.
 
+To preserve the initial database on `56421–56422` and move only the Worker and its inspector, use `$env:HHC_HUB_LOCAL_WORKER_PORT = '56440'` instead. Docker Desktop may publish the Supabase support ports on all interfaces. The Worker binds explicitly to `127.0.0.1`.
+
+Use `npm.cmd run hub-local -- reset-passwords` to rotate the three synthetic passwords through the isolated GoTrue admin API. The username-to-ID mapping and existing Planner data are preserved. Use the new values in the ignored `identities.env` and generate fresh Hub bindings after rotating passwords.
+
 ## Connect the local Hub
 
 With Production Line running, use `npm.cmd run check:hub-local -- bindings` to sign in through the app and generate the ignored `.wrangler/hub-local-56420/hub-bindings.env` file. It provides `HHC_PRODUCTION_ORIGIN` and the server-side `HHC_PRODUCTION_BINDINGS_JSON` mapping from Hub creative to User A and executive to User B. Load this file in the local Hub backend process. Each bearer follows the local session lifetime. Regenerate the file before a joint test and reload the Hub backend when the sessions expire.
@@ -31,7 +35,7 @@ With the Worker listening, save one synthetic Work item through the app.
 npm.cmd run check:hub-local -- save
 ```
 
-The check signs in all three accounts, writes through `PUT /api/planner` as User A, and checks that only User A and the administrator can read that Work. Stop the Worker with Ctrl+C, then stop and start only this Supabase project. The stop command preserves the project's data.
+The check signs in all three accounts and writes through `PUT /api/planner` as User A. It checks that the Work appears only in User A's My Tasks among the two team users and that User B cannot edit it from Planner's shared overview. Stop the Worker with Ctrl+C, then stop and start only this Supabase project. The stop command preserves the project's data.
 
 ```powershell
 npm.cmd run hub-local:stop-db

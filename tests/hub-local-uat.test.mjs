@@ -20,10 +20,19 @@ test('Hub Local UAT runs the real Worker entry with the Planner Durable Object a
   assert.match(config.main, /[/\\]worker-entry\.mjs$/);
   assert.match(config.assets.directory, /[/\\]public$/);
   assert.deepEqual(config.durable_objects.bindings, [{ name: 'PLANNER_SYNC', class_name: 'PlannerSyncHub' }]);
+  assert.deepEqual(config.ratelimits?.map(binding => binding.name), ['SETUP_RATE_LIMIT', 'LOGIN_RATE_LIMIT']);
   assert.deepEqual(config.vars, {
     APP_ENV: 'UAT', APP_MODULES: 'planner', HUB_SOURCE_API_ENABLED: 'true', HUB_UI_ORIGIN: 'http://localhost:56419',
   });
   assert.equal(config.workers_dev, false);
+});
+
+test('the real Worker can avoid an occupied app port while retaining the isolated database', () => {
+  const local = localUat('56420', '56440');
+  assert.equal(local.origin, 'http://127.0.0.1:56440');
+  assert.equal(local.supabaseOrigin, 'http://127.0.0.1:56421');
+  assert.equal(local.stateDir, localUat().stateDir);
+  assert.throws(() => localUat('56420', '55321'), /port/);
 });
 
 test('Hub Local UAT accepts credentials only for its own local Supabase API', () => {
