@@ -18,10 +18,15 @@ function connectionIdentity(request) {
   const userId = request.headers.get('x-sync-user');
   const sessionId = request.headers.get('x-sync-session');
   const expiry = request.headers.get('x-sync-expires');
+  const area = request.headers.get('x-sync-area');
+  const scopeId = request.headers.get('x-sync-scope');
   if (!UUID.test(userId || '') || !UUID.test(sessionId || '') || !/^\d+$/.test(expiry || '')) return null;
   const expiresAt = Number(expiry) * 1000;
   if (!Number.isSafeInteger(expiresAt) || expiresAt > 8.64e15 || expiresAt <= Date.now()) return null;
-  return { userId: userId.toLowerCase(), sessionId: sessionId.toLowerCase(), expiresAt };
+  if (area === null && scopeId === null) return { userId: userId.toLowerCase(), sessionId: sessionId.toLowerCase(), expiresAt };
+  if (area !== 'review' || !UUID.test(scopeId || '')) return null;
+  return { userId: userId.toLowerCase(), sessionId: sessionId.toLowerCase(), expiresAt,
+    area: 'review', scopeId: scopeId.toLowerCase() };
 }
 
 // Only the authenticated Worker may call this binding. No public route forwards
@@ -64,6 +69,28 @@ export class PlannerSyncHub extends DurableObject {
     const message = JSON.stringify({ type: 'invalidate', areas: [...new Set(areas)] });
     let sent = 0;
     for (const { socket, identity } of this.#liveSockets()) {
+      if (identity.area === 'review') continue;
+      if (recipients && !recipients.has(identity.userId)) continue;
+      try {
+        socket.send(message);
+        sent++;
+      } catch {
+        this.#close(socket, 1011, 'Sync connection unavailable');
+      }
+    }
+    await this.#scheduleExpiry();
+    return { sent };
+  }
+
+  async invalidateReview({ scopeId, cursor, version, userIds } = {}) {
+    if (typeof scopeId !== 'string' || !UUID.test(scopeId) || !Number.isSafeInteger(cursor) || cursor < 0 ||
+        !Number.isSafeInteger(version) || version < 0) throw new TypeError('Invalid review sync scope');
+    const recipients = userScope(userIds);
+    const canonicalScope = scopeId.toLowerCase();
+    const message = JSON.stringify({ type: 'invalidate', area: 'review', scope_id: canonicalScope, cursor, version });
+    let sent = 0;
+    for (const { socket, identity } of this.#liveSockets()) {
+      if (identity.area !== 'review' || identity.scopeId !== canonicalScope) continue;
       if (recipients && !recipients.has(identity.userId)) continue;
       try {
         socket.send(message);
@@ -138,7 +165,9 @@ export class PlannerSyncHub extends DurableObject {
       let identity;
       try { identity = socket.deserializeAttachment(); } catch { /* Invalid attachment fails closed. */ }
       if (identity?.terminated) continue;
-      if (!identity || !UUID.test(identity.userId || '') || !UUID.test(identity.sessionId || '') ||
+      const validScope = identity?.area === undefined && identity?.scopeId === undefined ||
+        identity?.area === 'review' && UUID.test(identity?.scopeId || '');
+      if (!identity || !UUID.test(identity.userId || '') || !UUID.test(identity.sessionId || '') || !validScope ||
           !Number.isSafeInteger(identity.expiresAt) || identity.expiresAt <= now) {
         this.#close(socket, 4001, 'Sync session expired');
       } else {

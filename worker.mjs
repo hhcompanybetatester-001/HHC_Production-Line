@@ -443,22 +443,33 @@ async function api(request, env, url, ctx) {
   const { pathname } = url;
   const { method } = request;
   if (pathname === '/api/internal/review-media/commit') {
-    return reviewApi(request, env, url, null);
+    return reviewApi(request, env, url, null, ctx);
   }
   if (pathname === '/api/sync') {
     if (request.headers.get('origin') !== url.origin) throw new Failure(403, 'origin_forbidden');
     if (method !== 'GET') throw new Failure(405, 'method_not_allowed');
+    const area = url.searchParams.get('area');
+    const reviewScope = url.searchParams.get('scope');
+    if (area !== null && area !== 'review') throw new Failure(400, 'invalid_sync_scope');
+    if (area === 'review' ? !uuid.test(reviewScope || '') : reviewScope !== null) throw new Failure(400, 'invalid_sync_scope');
     const token = session(request);
     if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') throw new Failure(426, 'websocket_required');
     const profile = await rpc(env, token, 'profile');
     const identity = verifiedSyncIdentity(token, profile?.user_id);
     if (!profile?.user_id || !identity) throw new Failure(401, 'sign_in_required');
+    if (area === 'review') {
+      const authorized = await rpc(env, token, 'review_snapshot', {
+        target_scope: reviewScope.toLowerCase(), root_after: 0, root_limit: 1, reply_limit: 0,
+      });
+      if (authorized?.scope?.id !== reviewScope.toLowerCase()) throw new Failure(403, 'forbidden');
+    }
     const hub = syncHub(env);
     if (!hub) throw new Failure(503, 'sync_unavailable');
     // Forward only authenticated identity metadata, never cookies or client headers.
     return hub.fetch(new Request('https://sync.internal/connect', { headers: {
       upgrade: 'websocket', 'x-sync-user': identity.userId,
       'x-sync-session': identity.sessionId, 'x-sync-expires': String(identity.expiresAt),
+      ...(area === 'review' ? { 'x-sync-area': 'review', 'x-sync-scope': reviewScope.toLowerCase() } : {}),
     } }));
   }
   if (pathname === '/api/internal/task-sheet' && method === 'POST' &&
@@ -489,7 +500,7 @@ async function api(request, env, url, ctx) {
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie(request, '', 0) });
   }
   const token = session(request);
-  if (isReviewApi(pathname)) return reviewApi(request, env, url, token);
+  if (isReviewApi(pathname)) return reviewApi(request, env, url, token, ctx);
   if (isWorkflowApi(pathname)) return workflowApi(request, env, url, token);
   if (pathname === '/api/resources/briefs' && method === 'GET') {
     const profile = await rpc(env, token, 'profile');

@@ -4,6 +4,7 @@ import {
   signMediaTicket,
   verifyAgentMessage,
 } from './review-media-protocol.mjs';
+import { notifyReviewCommitted } from './sync-notifications.mjs';
 
 const prefix = '/api/review';
 const internalCommitPath = '/api/internal/review-media/commit';
@@ -372,7 +373,7 @@ async function internalCommit(request, env) {
   }) });
 }
 
-export async function reviewApi(request, env, url, actorToken) {
+export async function reviewApi(request, env, url, actorToken, ctx) {
   if (env.APP_ENV !== 'UAT') return reviewErrorResponse(404, 'review_not_found');
   try {
     if (url.pathname === internalCommitPath) {
@@ -419,6 +420,7 @@ export async function reviewApi(request, env, url, actorToken) {
         const result = await db.rpc('mutate', { target_scope: scopeId, expected_version: input.version, operation: input.operation,
           payload: input.payload, mutation_request_id: requestId });
         if (!integer(result.scope_version) || result.scope_version < input.version || !integer(result.event_cursor) || !object(result.result)) fail(502, 'review_invalid_response');
+        await notifyReviewCommitted(env, ctx, scopeId, result.event_cursor, result.scope_version);
         return json(result);
       }
       if (action === 'media-ticket' && method === 'POST') return await mediaTicket(request, env, db, scopeId);

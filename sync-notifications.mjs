@@ -61,3 +61,8 @@ export async function notifyCommittedMutation({ path, method, data }, env, ctx, 
   });
 }
 
+export async function notifyReviewCommitted(env, ctx, scopeId, cursor, version) {
+  if (!uuid.test(scopeId || '') || !Number.isSafeInteger(cursor) || cursor < 0 || !Number.isSafeInteger(version) || version < 0) return;
+  await bestEffortSync(env, ctx, hub => hub.invalidateReview({ scopeId, cursor, version }));
+}
+

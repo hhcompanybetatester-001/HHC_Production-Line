@@ -1,7 +1,7 @@
 (() => {
   // Push carries no task data. All reads still use the caller's permission and
   // draft guards, with periodic reconciliation if a notification is missed.
-  window.startAutoRefresh = ({ refresh, canRefresh = () => true, onError = () => {}, interval = 15000, areas = [] }) => {
+  window.startAutoRefresh = ({ refresh, canRefresh = () => true, onError = () => {}, interval = 15000, areas = [], scopeId = null }) => {
     let timer;
     let stopped = false;
     let running = false;
@@ -14,7 +14,9 @@
     let connected = false;
     let reconnectTimer;
     let reconnectDelay = 1000;
-    const subscriptions = new Set(areas.filter(area => ['planner', 'tasks'].includes(area)));
+    const subscriptions = new Set(areas.filter(area => ['planner', 'tasks', 'review'].includes(area)));
+    const reviewScope = typeof scopeId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(scopeId)
+      ? scopeId.toLowerCase() : null;
     const available = () => !document.hidden && navigator.onLine !== false;
     const pollInterval = () => connected ? Math.max(interval, 30000) : interval;
 
@@ -80,12 +82,17 @@
 
     function connect() {
       clearTimeout(reconnectTimer);
-      if (stopped || !available() || socket || !subscriptions.size || typeof WebSocket !== 'function') return;
+      if (stopped || !available() || socket || !subscriptions.size || typeof WebSocket !== 'function' ||
+          (subscriptions.has('review') && !reviewScope)) return;
       try {
         // The browser supplies the existing HttpOnly cookie. Never put a token
         // or the current page's query parameters into the connection URL.
         const url = new URL('/api/sync', location.origin);
         if (!['https:', 'http:'].includes(url.protocol)) return;
+        if (subscriptions.has('review')) {
+          url.searchParams.set('area', 'review');
+          url.searchParams.set('scope', reviewScope);
+        }
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
         const current = new WebSocket(url.href);
         socket = current;
@@ -103,7 +110,10 @@
           let notice;
           try { notice = JSON.parse(event.data); } catch { return; }
           if (notice?.type === 'invalidate' && Array.isArray(notice.areas) &&
-              notice.areas.some(area => subscriptions.has(area))) request();
+              notice.areas.some(area => area !== 'review' && subscriptions.has(area))) request();
+          if (notice?.type === 'invalidate' && notice.area === 'review' && subscriptions.has('review') &&
+              notice.scope_id === reviewScope && Number.isSafeInteger(notice.cursor) && notice.cursor >= 0 &&
+              Number.isSafeInteger(notice.version) && notice.version >= 0) request();
         };
         const ended = () => {
           if (socket !== current) return;

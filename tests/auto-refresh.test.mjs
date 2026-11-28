@@ -109,6 +109,29 @@ test('same-origin invalidation refreshes only its consumer and coalesces a burst
   c.stop();
 });
 
+test('review push subscribes to one scope and coalesces only matching cursor invalidations',async()=>{
+  const f=await fixture();let calls=0;
+  const scope='44444444-4444-4444-8444-444444444444';
+  const c=f.start({areas:['review'],scopeId:scope,refresh:async()=>calls++});
+  assert.equal(f.sockets.length,1);
+  assert.equal(f.sockets[0].url,'wss://hamhang.example/api/sync?area=review&scope='+scope);
+  f.sockets[0].open();await f.tick(250);assert.equal(calls,1);
+  f.sockets[0].message({type:'invalidate',area:'review',scope_id:'55555555-5555-4555-8555-555555555555',cursor:1,version:1});
+  f.sockets[0].message({type:'invalidate',area:'review',scope_id:scope,cursor:-1,version:1});
+  f.sockets[0].message({type:'invalidate',areas:['review']});
+  await f.tick(250);assert.equal(calls,1);
+  for(let cursor=2;cursor<6;cursor++)f.sockets[0].message({type:'invalidate',area:'review',scope_id:scope,cursor,version:cursor});
+  await f.tick(249);assert.equal(calls,1);await f.tick(1);assert.equal(calls,2);
+  c.stop();
+});
+
+test('an invalid review scope keeps the guarded polling fallback without opening a socket',async()=>{
+  const f=await fixture();let calls=0;
+  f.start({areas:['review'],scopeId:'not-a-scope',refresh:async()=>calls++});
+  assert.equal(f.sockets.length,0);
+  await f.tick(15000);assert.equal(calls,1);
+});
+
 test('a pushed update waits without API calls while editing then applies within one second of closing',async()=>{
   const f=await fixture();let busy=true,calls=0;
   f.start({areas:['tasks'],canRefresh:()=>!busy,refresh:async()=>calls++});
