@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
-  appendRootPage, createGenerationGuard, createReviewModel, frameForMilliseconds,
+  appendRootPage, commentTypeMatches, createGenerationGuard, createMutationKeyer, createReviewModel, frameForMilliseconds,
   markerPosition, mergeHydratedComments, millisecondsForFrame, smpteTimecode,
 } from '../public/review-model.js';
-import { annotationToSvg, normalizeAnnotation } from '../public/review-annotations.js';
+import { annotationToSvg, normalizeAnnotation, normalizedVideoPoint, videoContentRect } from '../public/review-annotations.js';
 
 const id = suffix => '30000000-0000-4000-8000-' + String(suffix).padStart(12, '0');
 const probe = { fps_num: 30000, fps_den: 1001, duration_ms: 60_000, width: 1920, height: 1080 };
@@ -48,12 +48,33 @@ test('generation guard discards stale reads without discarding the latest respon
   assert.equal(guard.value(), 'new');
 });
 
+test('mutation keys survive ambiguous retries and rotate only after a definitive result or changed payload', () => {
+  let next = 0;
+  const keys = createMutationKeyer(() => `key-${++next}`);
+  const first = keys.for('root', { body: 'same' });
+  assert.equal(keys.for('root', { body: 'same' }), first);
+  assert.notEqual(keys.for('root', { body: 'changed' }), first);
+  keys.acknowledge('root', { body: 'same' });
+  assert.notEqual(keys.for('root', { body: 'same' }), first);
+});
+
+test('person/type/status filters recognize mentions, hashtags, attachments, annotations, and reactions', () => {
+  const comment = { ...root(1), author_id: id(30), body: 'แก้ #brand และแจ้ง @editor', annotation: { type: 'rect' },
+    attachments: [{ id: id(31) }], reactions: [{ emoji: '👍', count: 1 }] };
+  for (const type of ['mention', 'hashtag', 'attachment', 'annotation', 'reaction']) assert.equal(commentTypeMatches(comment, type), true);
+  assert.equal(commentTypeMatches(comment, 'completed'), false);
+  assert.equal(commentTypeMatches({ ...comment, completed_at: '2026-11-28T00:00:00Z' }, 'completed'), true);
+});
+
 test('annotations are bounded normalized geometry and render without injecting markup', () => {
   assert.deepEqual(normalizeAnnotation({ type: 'rect', x: .2, y: .3, width: .4, height: .2 }),
     { type: 'rect', x: .2, y: .3, width: .4, height: .2 });
   assert.equal(normalizeAnnotation({ type: 'rect', x: -1, y: 0, width: 2, height: 1 }), null);
   assert.match(annotationToSvg({ type: 'point', x: .5, y: .25 }), /cx="50" cy="25"/);
   assert.equal(annotationToSvg({ type: '<script>', x: .5, y: .5 }), '');
+  assert.deepEqual(videoContentRect({ width: 1000, height: 1000 }, 1920, 1080), { x: 0, y: 218.75, width: 1000, height: 562.5 });
+  assert.deepEqual(normalizedVideoPoint({ x: 500, y: 500 }, { x: 0, y: 218.75, width: 1000, height: 562.5 }), { x: .5, y: .5 });
+  assert.equal(normalizedVideoPoint({ x: 500, y: 100 }, { x: 0, y: 218.75, width: 1000, height: 562.5 }), null);
 });
 
 test('review shell is semantic, accessible, responsive, and obtains all private data through APIs', async () => {
@@ -67,12 +88,17 @@ test('review shell is semantic, accessible, responsive, and obtains all private 
   assert.match(html, /aria-label="ความคิดเห็นตามเฟรม"/);
   assert.match(html, /id="review-timecode"/);
   assert.match(html, /id="review-connection"[^>]+role="status"/);
+  for (const id of ['review-person-filter', 'review-type-filter', 'review-attachment-input', 'review-annotation-point',
+    'review-annotation-rect', 'review-annotation-freehand', 'review-decision-footer', 'review-fields-form']) assert.match(html, new RegExp(`id="${id}"`));
   assert.match(css, /@media \(max-width: 900px\)/);
   assert.match(css, /:focus-visible/);
   assert.match(css, /prefers-reduced-motion/);
   assert.match(js, /\/review\/resolve/);
   assert.match(js, /\/media-ticket/);
   assert.match(js, /startAutoRefresh/);
+  assert.match(js, /\/attachments/);
+  assert.match(js, /operation: 'edit'|mutate\('edit'/);
+  assert.match(js, /operation: 'delete'|mutate\('delete'/);
   assert.doesNotMatch(js, /localStorage/);
   assert.doesNotMatch(js, /SUPABASE|service_role|REVIEW_MEDIA_TICKET_KEY/);
 });

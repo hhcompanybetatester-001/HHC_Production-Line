@@ -53,7 +53,41 @@ export function createReviewModel(snapshot) {
     hasMoreRoots: snapshot.has_more_roots === true,
     nextRootAfter: snapshot.next_root_after ?? 0,
     unreadCount: Number(snapshot.unread_count ?? 0),
+    readCursor: Number(snapshot.read_cursor ?? 0),
+    decision: snapshot.decision ?? null,
   };
+}
+
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableValue(value[key])]));
+  return value;
+}
+
+export function createMutationKeyer(makeId = () => crypto.randomUUID()) {
+  const pending = new Map();
+  const signature = (operation, payload) => `${operation}:${JSON.stringify(stableValue(payload))}`;
+  return {
+    for(operation, payload) {
+      const key = signature(operation, payload);
+      if (!pending.has(key)) pending.set(key, makeId());
+      return pending.get(key);
+    },
+    acknowledge(operation, payload) { pending.delete(signature(operation, payload)); },
+  };
+}
+
+export function commentTypeMatches(comment, type) {
+  if (!type || type === 'all') return true;
+  const body = String(comment?.body ?? '');
+  if (type === 'mention') return /(^|\s)@[\p{L}\p{N}_-]+/u.test(body);
+  if (type === 'hashtag') return /(^|\s)#[\p{L}\p{N}_-]+/u.test(body);
+  if (type === 'attachment') return Array.isArray(comment?.attachments) && comment.attachments.length > 0;
+  if (type === 'annotation') return Boolean(comment?.annotation);
+  if (type === 'reaction') return Array.isArray(comment?.reactions) && comment.reactions.some(reaction => Number(reaction?.count) > 0);
+  if (type === 'completed') return Boolean(comment?.completed_at);
+  if (type === 'open') return !comment?.completed_at;
+  return false;
 }
 
 export function appendRootPage(model, page) {

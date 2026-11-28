@@ -60,6 +60,7 @@ const scopeSnapshot = {
   next_root_after: null,
   unread_count: 0,
   read_cursor: 8,
+  decision: { slot_id: slot, project_version: 11, blocking_count: 0 },
 };
 
 function request(path, method = 'GET', body, overrides = {}, headers = baseHeaders) {
@@ -240,6 +241,37 @@ test('workflow decisions derive stage and round from the scope instead of trusti
     payload: { stage_id: stage, round_id: round, slot_id: slot, decision: 'approve', reason: '' },
     request_id: requestId,
   });
+});
+
+test('return decisions require a scope-owned root and retain its reference in the workflow reason', async t => {
+  const result = { id: project, version: 12 };
+  const calls = mock(t, { uat_review_snapshot: scopeSnapshot, uat_review_hydrate: { comments: [{ id: comment }] }, uat_workflow_command: result });
+  const missing = await request('/api/review/scopes/' + scope + '/decision', 'POST', {
+    decision: 'return', reason: 'แก้ตามคอมเมนต์', request_id: requestId,
+  });
+  assert.equal(missing.status, 400);
+  assert.equal(calls.length, 0);
+  const response = await request('/api/review/scopes/' + scope + '/decision', 'POST', {
+    decision: 'return', reason: 'แก้ตามคอมเมนต์', root_id: comment, request_id: requestId,
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls.map(call => call.name), ['uat_review_snapshot', 'uat_review_hydrate', 'uat_workflow_command']);
+  assert.equal(calls.at(-1).body.payload.slot_id, slot);
+  assert.match(calls.at(-1).body.payload.reason, new RegExp(comment));
+});
+
+test('planner Fields updates are bounded, versioned, idempotent and announced to realtime listeners', async t => {
+  const updated = { scope_version: 4, event_cursor: 9, result: { fields: { campaign: 'Holiday', channel: 'TikTok' } } };
+  const calls = mock(t, { uat_review_fields_update: updated });
+  const response = await request('/api/review/scopes/' + scope + '/fields', 'POST', {
+    version: 3, fields: updated.result.fields, request_id: requestId,
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), updated);
+  assert.deepEqual(calls[0].body, { target_scope: scope, expected_version: 3, fields: updated.result.fields, mutation_request_id: requestId });
+  assert.equal((await request('/api/review/scopes/' + scope + '/fields', 'POST', {
+    version: 3, fields: { unsafe: { nested: true } }, request_id: requestId,
+  })).status, 400);
 });
 
 test('comment attachment reservation is scope-bound and exposes only a same-origin upload URL', async t => {

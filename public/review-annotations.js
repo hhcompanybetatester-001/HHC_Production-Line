@@ -23,3 +23,22 @@ export function annotationToSvg(value) {
   if (annotation.type === 'rect') return `<rect x="${annotation.x * 100}" y="${annotation.y * 100}" width="${annotation.width * 100}" height="${annotation.height * 100}" rx="1"/>`;
   return `<polyline points="${annotation.points.map(point => point.map(value => value * 100).join(',')).join(' ')}"/>`;
 }
+
+export function videoContentRect(container, videoWidth, videoHeight) {
+  const width = Number(container?.width);
+  const height = Number(container?.height);
+  const mediaWidth = Number(videoWidth);
+  const mediaHeight = Number(videoHeight);
+  if (![width, height, mediaWidth, mediaHeight].every(value => Number.isFinite(value) && value > 0)) return null;
+  const scale = Math.min(width / mediaWidth, height / mediaHeight);
+  const contentWidth = mediaWidth * scale;
+  const contentHeight = mediaHeight * scale;
+  const clean = value => Math.abs(value) < 1e-10 ? 0 : Number(value.toFixed(10));
+  return { x: clean((width - contentWidth) / 2), y: clean((height - contentHeight) / 2), width: clean(contentWidth), height: clean(contentHeight) };
+}
+
+export function normalizedVideoPoint(point, rect) {
+  if (!point || !rect || ![point.x, point.y, rect.x, rect.y, rect.width, rect.height].every(finite) || rect.width <= 0 || rect.height <= 0) return null;
+  if (point.x < rect.x || point.y < rect.y || point.x > rect.x + rect.width || point.y > rect.y + rect.height) return null;
+  return { x: (point.x - rect.x) / rect.width, y: (point.y - rect.y) / rect.height };
+}

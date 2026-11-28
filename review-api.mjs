@@ -248,20 +248,40 @@ async function mediaTicket(request, env, db, scopeId) {
 
 async function decision(request, db, scopeId) {
   const input = await inputJson(request);
-  const projectVersion = input.project_version;
-  const slot_id = uuid(input.slot_id);
   const request_id = uuid(input.request_id);
-  if (!integer(projectVersion) || !slot_id || !request_id || !['approve', 'return'].includes(input.decision) ||
+  const rootId = input.decision === 'return' ? uuid(input.root_id) : null;
+  if (!request_id || !['approve', 'return'].includes(input.decision) ||
       typeof input.reason !== 'string' || input.reason.length > 8000) fail(400, 'review_invalid');
+  if (input.decision === 'return' && (!rootId || !input.reason.trim())) fail(400, 'review_invalid');
   const state = validateScope(await db.rpc('snapshot', { target_scope: scopeId, root_after: 0, root_limit: 1, reply_limit: 0 }), scopeId);
-  if (state.capabilities?.decide !== true) fail(403, 'review_forbidden');
+  if (state.capabilities?.decide !== true || !object(state.decision) || !uuid(state.decision.slot_id) || !integer(state.decision.project_version)) fail(403, 'review_forbidden');
+  let reason = input.reason.trim();
+  if (rootId) {
+    const hydrated = await db.rpc('hydrate', { target_scope: scopeId, ids: [rootId] });
+    if (!Array.isArray(hydrated?.comments) || hydrated.comments.length !== 1 || hydrated.comments[0]?.id !== rootId || hydrated.comments[0]?.parent_id) fail(400, 'review_invalid');
+    reason += `\nReview root: ${rootId}`;
+  }
   return json(await db.rpc('command', {
     target_project: state.scope.project_id,
-    expected_version: projectVersion,
+    expected_version: state.decision.project_version,
     action: 'decide',
-    payload: { stage_id: state.scope.stage_id, round_id: state.scope.round_id, slot_id, decision: input.decision, reason: input.reason },
+    payload: { stage_id: state.scope.stage_id, round_id: state.scope.round_id, slot_id: state.decision.slot_id, decision: input.decision, reason },
     request_id,
   }, { workflow: true }));
+}
+
+async function updateFields(request, db, scopeId, env, ctx) {
+  const input = await inputJson(request);
+  const requestId = uuid(input.request_id);
+  if (!integer(input.version) || !object(input.fields) || !requestId || Object.keys(input.fields).length > 50) fail(400, 'review_invalid');
+  for (const [key, value] of Object.entries(input.fields)) {
+    if (!key || key.length > 80 || (value !== null && (typeof value !== 'string' || value.length > 1000))) fail(400, 'review_invalid');
+  }
+  const result = await db.rpc('fields_update', { target_scope: scopeId, expected_version: input.version,
+    fields: input.fields, mutation_request_id: requestId });
+  if (!integer(result.scope_version) || result.scope_version <= input.version || !integer(result.event_cursor) || !object(result.result?.fields)) fail(502, 'review_invalid_response');
+  await notifyReviewCommitted(env, ctx, scopeId, result.event_cursor, result.scope_version);
+  return json(result);
 }
 
 async function attachmentReservation(request, db, scopeId, commentId) {
@@ -400,7 +420,7 @@ export async function reviewApi(request, env, url, actorToken, ctx) {
       if (!id) fail(400, 'review_invalid');
       return await attachmentBytes(request, env, db, id);
     }
-    const match = /^\/scopes\/([^/]+)(?:\/(delta|hydrate|mutations|media-ticket|decision))?$/.exec(path);
+    const match = /^\/scopes\/([^/]+)(?:\/(delta|hydrate|mutations|media-ticket|decision|fields))?$/.exec(path);
     if (match) {
       const scopeId = uuid(match[1]);
       if (!scopeId) fail(400, 'review_invalid');
@@ -428,6 +448,7 @@ export async function reviewApi(request, env, url, actorToken, ctx) {
       }
       if (action === 'media-ticket' && method === 'POST') return await mediaTicket(request, env, db, scopeId);
       if (action === 'decision' && method === 'POST') return await decision(request, db, scopeId);
+      if (action === 'fields' && method === 'POST') return await updateFields(request, db, scopeId, env, ctx);
     }
     const attachmentReserve = /^\/scopes\/([^/]+)\/comments\/([^/]+)\/attachments$/.exec(path);
     if (attachmentReserve && method === 'POST') {

@@ -75,6 +75,11 @@
           <select id="review-filter" aria-label="กรองคอมเมนต์">
             <option value="all">ทั้งหมด</option><option value="open">ยังไม่เสร็จ</option><option value="completed">เสร็จแล้ว</option>
           </select>
+          <select id="review-person-filter" aria-label="กรองตามผู้เขียน"><option value="all">ทุกคน</option></select>
+          <select id="review-type-filter" aria-label="กรองตามประเภท">
+            <option value="all">ทุกประเภท</option><option value="mention">Mentions</option><option value="hashtag">Hashtags</option>
+            <option value="attachment">Attachments</option><option value="annotation">Annotations</option><option value="reaction">Reactions</option>
+          </select>
           <select id="review-sort" aria-label="เรียงคอมเมนต์">
             <option value="time">ตามเวลา</option><option value="newest">ใหม่ล่าสุด</option>
           </select>
@@ -84,16 +89,39 @@
         <button id="review-load-more" class="review-load-more" type="button" hidden>โหลดคอมเมนต์เพิ่ม</button>
         <form id="review-composer" class="review-composer">
           <div class="review-composer-meta"><span id="review-composer-mode">คอมเมนต์ที่เฟรมปัจจุบัน</span><strong id="review-composer-time">00:00:00:00</strong></div>
+          <div class="review-annotation-tools" aria-label="เครื่องมือวาดกำกับ">
+            <button id="review-annotation-point" type="button" data-tool="point" aria-pressed="false">จุด</button>
+            <button id="review-annotation-rect" type="button" data-tool="rect" aria-pressed="false">กรอบ</button>
+            <button id="review-annotation-freehand" type="button" data-tool="freehand" aria-pressed="false">วาด</button>
+            <button id="review-annotation-clear" type="button">ล้าง</button>
+          </div>
           <label><span class="sr-only">ข้อความคอมเมนต์</span><textarea id="review-comment-body" rows="3" maxlength="8000" placeholder="ใส่คอมเมนต์ที่เฟรมนี้…" required></textarea></label>
+          <label class="review-attachment-picker">แนบไฟล์
+            <input id="review-attachment-input" type="file" multiple accept="text/plain,application/pdf,image/jpeg,image/png,image/webp">
+          </label>
+          <ul id="review-attachment-list" class="review-attachment-list"></ul>
           <div class="review-composer-actions">
             <span id="review-composer-feedback" role="status" aria-live="polite"></span>
             <button id="review-comment-submit" class="primary" type="submit">ส่งคอมเมนต์</button>
           </div>
         </form>
+        <form id="review-decision-footer" class="review-decision-footer" hidden>
+          <strong>ผลตรวจฉบับนี้</strong><span id="review-blocking-count"></span>
+          <label>Root ที่ต้องแก้<select id="review-return-root"><option value="">เลือกคอมเมนต์</option></select></label>
+          <label>เหตุผล<textarea id="review-return-reason" rows="2" maxlength="8000"></textarea></label>
+          <div><button id="review-approve" type="button" class="primary">Approve</button><button id="review-return" type="button">Return</button></div>
+          <span id="review-decision-feedback" role="status" aria-live="polite"></span>
+        </form>
       </section>
       <section id="review-fields-panel" class="review-panel review-fields" role="tabpanel" aria-labelledby="review-fields-tab" hidden>
         <h2>ข้อมูลฉบับ</h2>
         <dl id="review-fields"></dl>
+        <form id="review-fields-form">
+          <label>Campaign<input name="campaign" maxlength="1000"></label>
+          <label>Channel<input name="channel" maxlength="1000"></label>
+          <label>Owner<input name="owner" maxlength="1000"></label>
+          <button type="submit" class="primary">บันทึก Fields</button><span id="review-fields-feedback" role="status"></span>
+        </form>
       </section>
     </aside>
   </main>

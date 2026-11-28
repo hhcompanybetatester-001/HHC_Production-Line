@@ -334,6 +334,11 @@ test('private comment attachments reserve, attest and read only inside their aut
   await assert.rejects(reviewRpc(users.reviewA, 'attachment_complete', [attachmentId, digest, 128]), forbidden);
   const committed = await reviewRpc(users.reviewA, 'attachment_complete', [attachmentId, digest, 128], { 'x-review-media-key': setupKey });
   assert.equal(committed.state, 'committed');
+  const withAttachment = await reviewRpc(users.reviewA, 'snapshot', [scopeId, 0, 50, 20]);
+  assert.deepEqual(withAttachment.roots[0].attachments, [{
+    id: attachmentId, filename: 'reference.png', mime_type: 'image/png', byte_size: 128,
+    committed_at: committed.committed_at,
+  }]);
   assert.equal((await reviewRpc(users.author, 'attachment_read', [attachmentId])).sha256_hex, digest);
   assert.equal((await as(users.author, tx => tx.query('select count(*)::integer as count from storage.objects where bucket_id=$1 and name=$2', [bucket, reserved.path]))).rows[0].count, 1);
 
@@ -341,6 +346,24 @@ test('private comment attachments reserve, attest and read only inside their aut
     await reviewRpc(users.reviewA, 'attachment_reserve', [scopeId, rootId, randomUUID(), `reference-${index}.png`, 'image/png', 1, String(index + 1).repeat(64)]);
   }
   await assert.rejects(reviewRpc(users.reviewA, 'attachment_reserve', [scopeId, rootId, randomUUID(), 'sixth.png', 'image/png', 1, '8'.repeat(64)]), invalid);
+});
+
+test('planner-owned Fields metadata is versioned, idempotent, actor-scoped, and emits realtime cursor state', async () => {
+  let project = await startVideoProject();
+  project = await submitVideo(project, await commitVideo(project, '3'));
+  const snapshot = await scopeFor(users.planner, project);
+  assert.equal(snapshot.capabilities.edit_fields, true);
+  assert.equal(snapshot.decision, null);
+  const key = randomUUID();
+  const fields = { campaign: 'Holiday', channel: 'TikTok', owner: 'Creative Lead' };
+  const updated = await reviewRpc(users.planner, 'fields_update', [snapshot.scope.id, snapshot.scope.version, fields, key]);
+  assert.deepEqual(updated.result.fields, fields);
+  assert.equal(updated.scope_version, snapshot.scope.version + 1);
+  assert.equal(updated.event_cursor > snapshot.scope.event_cursor, true);
+  assert.deepEqual(await reviewRpc(users.planner, 'fields_update', [snapshot.scope.id, snapshot.scope.version, fields, key]), updated);
+  await assert.rejects(reviewRpc(users.author, 'fields_update', [snapshot.scope.id, updated.scope_version, { campaign: 'tamper' }, randomUUID()]), forbidden);
+  const latest = await reviewRpc(users.planner, 'snapshot', [snapshot.scope.id, 0, 50, 20]);
+  assert.deepEqual(latest.scope.fields, fields);
 });
 
 test('cleanup leases only old uncommitted attachments and records bounded retry state', async () => {

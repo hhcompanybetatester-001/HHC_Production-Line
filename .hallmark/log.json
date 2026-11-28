@@ -20,7 +20,8 @@
     "color": "Hamhang midnight neutrals, restrained violet focus/accent, coral blocking markers, green completed markers",
     "layout": "Workbench uses full viewport and containment; portrait or landscape video fits without cropping; comments remain bounded and virtualizable",
     "motion": "Only functional 120-180ms state transitions; honors prefers-reduced-motion",
-    "components": ["identity bar", "media stage", "transport cluster", "marker timeline", "thread inspector", "frame composer", "responsive drawer"],
+    "components": ["identity bar", "media stage", "transport cluster", "marker timeline", "thread inspector", "frame composer", "annotation tools", "private attachment picker", "Fields editor", "blocking decision footer", "responsive drawer"],
+    "parity_controls": "Reviewer-only point/rectangle/freehand annotation, person/type/status/search/sort filters, replies/reactions/edit/delete/complete, private attachments, planner Fields, authoritative blocking count, and root-linked Return",
     "avoid": ["Frame.io logos or proprietary copy", "dashboard card grid", "oversized headings", "decorative gradients", "media cropping"]
   }
 ]
