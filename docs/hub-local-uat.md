@@ -19,9 +19,11 @@ The runner stages the checked-in migrations in an isolated Supabase CLI work dir
 
 If another service owns a required port, use `$env:HHC_HUB_LOCAL_PORT = '56440'` in each PowerShell window. This selects a separate project, Worker on `56440`, Supabase API on `56441`, Postgres on `56442`, inspector on `56451`, and credentials under `.wrangler/hub-local-56440/`.
 
-To preserve the initial database on `56421–56422` and move only the Worker and its inspector, use `$env:HHC_HUB_LOCAL_WORKER_PORT = '56440'` instead. Docker Desktop may publish the Supabase support ports on all interfaces. The Worker binds explicitly to `127.0.0.1`.
+To preserve the initial database on `56421–56422` and move only the Worker and its inspector, use `$env:HHC_HUB_LOCAL_WORKER_PORT = '56440'` instead. The Worker and both Supabase support ports bind explicitly to `127.0.0.1`. The bootstrap verifies Docker's actual publications before using the stack. If the isolated project has older wide bindings, it recreates only its containers and preserves the data volumes. It uses a temporary local Docker socket for creation and leaves the Docker configuration unchanged.
 
-Use `npm.cmd run hub-local -- reset-passwords` to rotate the three synthetic passwords through the isolated GoTrue admin API. The username-to-ID mapping and existing Planner data are preserved. Use the new values in the ignored `identities.env` and generate fresh Hub bindings after rotating passwords.
+Use `npm.cmd run hub-local -- reset-passwords` to rotate the three existing synthetic passwords through the project's managed password writer. It revokes the fixture accounts' previous sessions, preserves UUIDs and Planner data, and leaves all current role and tab assignments in place. Routine startup assigns default roles and tabs to missing member records only. Use the new values in the ignored `identities.env` and generate fresh Hub bindings after rotating passwords.
+
+The live regression command `npm.cmd run check:hub-local -- rotation` temporarily revokes Fixture B's Work tab, checks the revocation through a routine seed and password rotation, verifies all three previous passwords and sessions fail, and restores B's starting Work access. This command rotates the fixture passwords and requires fresh Hub bindings afterwards.
 
 ## Connect the local Hub
 

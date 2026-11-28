@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
+import { assertLoopbackPublications, publishedServices, withLoopbackDocker } from './hub-local-docker.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const loopback = '127.0.0.1';
@@ -97,8 +98,13 @@ export function hubBindingsEnv(local, { A, B }) {
   return `HHC_PRODUCTION_ORIGIN=${local.origin}\nHHC_PRODUCTION_BINDINGS_JSON='${bindings}'\n`;
 }
 
-async function command(binary, args, { capture = false, env = process.env, label = binary, progress = false } = {}) {
-  const child = spawn(binary, args, { cwd: root, env, windowsHide: true, stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit' });
+async function command(binary, args, { capture = false, env = process.env, label = binary, progress = false, input } = {}) {
+  const child = spawn(binary, args, { cwd: root, env, windowsHide: true,
+    stdio: capture ? [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] : 'inherit' });
+  if (input !== undefined) {
+    child.stdin.on('error', () => { /* Surface a failed command through its exit status. */ });
+    child.stdin.end(input);
+  }
   let stdout = '';
   let stderr = '';
   child.stdout?.on('data', bytes => { stdout += bytes; });
@@ -115,18 +121,34 @@ async function command(binary, args, { capture = false, env = process.env, label
     child.once('close', resolveExit);
   });
   if (exit !== 0) {
-    const detail = stderr.replace(/(?:sb_(?:publishable|secret)_[\w-]+|eyJ[\w.-]+)/g, '[redacted]').trim();
+    const detail = stderr.replace(/(?:sb_(?:publishable|secret)_[\w-]+|eyJ[\w.-]+|[a-f0-9]{64}Aa7!)/g, '[redacted]').trim();
     throw new Error(`${label} exited with ${exit}${detail ? '\n' + detail : ''}`);
   }
   return stdout;
 }
 
-function supabase(local, args) {
+function supabase(local, args, dockerHost) {
   const npm = process.env.npm_execpath;
   if (!npm) throw new Error('Run a hub-local command through npm.');
+  const env = { ...process.env, SUPABASE_EXPERIMENTAL_STACK: '0' };
+  if (dockerHost) {
+    env.DOCKER_HOST = dockerHost;
+    delete env.DOCKER_CONTEXT;
+  }
   return command(process.execPath, [join(dirname(npm), 'npx-cli.js'), '--yes', `supabase@${cliVersion}`, ...args, '--workdir', local.stateDir], {
-    capture: true, label: 'Supabase ' + args[0], progress: args[0] === 'start',
+    capture: true, label: 'Supabase ' + args[0], progress: args[0] === 'start', env,
   });
+}
+
+async function verifyPublications(local) {
+  const names = publishedServices(local).map(service => service.name);
+  const data = await command('docker', ['inspect', '--format', '{{json .NetworkSettings.Ports}}', ...names], { capture: true });
+  const publications = data.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assertLoopbackPublications(local, publications);
+}
+
+async function stopDatabase(local) {
+  await supabase(local, ['stop', '--project-id', local.projectId]);
 }
 
 async function dockerLoopbackNetwork(local) {
@@ -175,12 +197,46 @@ const readEnv = filename => readFile(filename, 'utf8').then(parseEnv).catch(erro
 const writeEnv = (filename, values) => writeFile(filename, Object.entries(values).map(([key, value]) => `${key}=${JSON.stringify(value)}\n`).join(''), { mode: 0o600 });
 const secret = () => randomBytes(32).toString('hex');
 
+async function rotateFixturePasswords(local, accounts) {
+  if (!accounts.length) return;
+  const credentialCalls = accounts.map(({ id, email, password }) => {
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
+        !/^hub-uat-(?:a|b|admin)@hamhang\.test$/.test(email) || !/^[a-f0-9]{64}Aa7!$/.test(password)) {
+      throw new Error('Refusing to rotate a non-fixture credential.');
+    }
+    return ['select pg_temp.rotate_fixture_password($1::uuid, $2::text, $3::text)',
+      '\\bind ' + [id, email, password].join(' '), '\\g'].join('\n');
+  });
+  const input = `begin;
+set local log_parameter_max_length = 0;
+set local log_parameter_max_length_on_error = 0;
+create function pg_temp.rotate_fixture_password(account_id uuid, login_email text, new_password text) returns void
+language plpgsql set search_path = '' as $rotate$
+begin
+  perform 1 from auth.users u
+  join public.uat_members m on m.user_id = u.id
+  where u.id = account_id and u.email = login_email and u.deleted_at is null
+  for update of m, u;
+  if not found then raise exception 'Local fixture account is missing'; end if;
+  insert into uat_private.account_credential(user_id) values (account_id) on conflict do nothing;
+  perform uat_private.write_account_password(account_id, new_password);
+  update uat_private.account_credential set activation_digest = null, activation_expires_at = null
+  where user_id = account_id;
+end;
+$rotate$;
+${credentialCalls.join('\n')}
+commit;`;
+  const db = publishedServices(local)[1].name;
+  await command('docker', ['exec', '-i', db, 'psql', '-X', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+    { capture: true, input, label: 'Managed fixture password rotation' });
+}
+
 async function seed(local, keys, resetPasswords) {
-  async function call(path, method, data) {
+  async function call(path, method, data, prefer = '') {
     const response = await fetch(local.supabaseOrigin + path, {
       method, redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { apikey: keys.service, authorization: 'Bearer ' + keys.service, 'content-type': 'application/json',
-        prefer: 'resolution=merge-duplicates,return=minimal' },
+        prefer },
       body: data === undefined ? undefined : JSON.stringify(data),
     });
     if (!response.ok) throw new Error(`Synthetic fixture ${method} ${path.split('?')[0]} returned ${response.status}: ${(await response.text()).slice(0, 250)}`);
@@ -194,24 +250,25 @@ async function seed(local, keys, resetPasswords) {
   const worker = await readEnv(workerFile);
   const { users } = await call('/auth/v1/admin/users?per_page=100', 'GET');
   const profiles = [];
+  const rotations = [];
   for (const { prefix, ...profile } of identities) {
     const email = 'hub-uat-' + prefix.toLowerCase() + '@hamhang.test';
     const account = users.find(user => user.email === email);
     const passwordKey = `HUB_LOCAL_${prefix}_PASSWORD`;
     const idKey = `HUB_LOCAL_${prefix}_ID`;
-    const password = (resetPasswords ? '' : saved[passwordKey]) || secret() + 'Aa7!';
+    const rotate = resetPasswords || !saved[passwordKey] || saved[idKey] !== account?.id;
+    const password = rotate ? secret() + 'Aa7!' : saved[passwordKey];
     const body = { email, password, email_confirm: true };
     let user = account;
     if (!account) user = await call('/auth/v1/admin/users', 'POST', body);
-    else if (resetPasswords || !saved[passwordKey] || saved[idKey] !== account.id) {
-      user = await call('/auth/v1/admin/users/' + account.id, 'PUT', body);
-    }
+    else if (rotate) rotations.push({ id: user.id, email, password });
     Object.assign(saved, { [passwordKey]: password, [`HUB_LOCAL_${prefix}_EMAIL`]: email, [idKey]: user.id });
-    await writeEnv(accountsFile, saved);
     const tabs = profile.system_role === 'admin' ? ['l', 'c', 's', 'd', 'w', 'e', 'ec', 'k', 'tm'] : ['w', 'c', 'd'];
     profiles.push({ user_id: user.id, department: 'Production Local UAT', planner_tabs: tabs, ...profile });
   }
-  await call('/rest/v1/uat_members?on_conflict=user_id', 'POST', profiles);
+  await call('/rest/v1/uat_members?on_conflict=user_id', 'POST', profiles, 'resolution=ignore-duplicates,return=minimal');
+  await rotateFixturePasswords(local, rotations);
+  await writeEnv(accountsFile, saved);
   await writeEnv(workerFile, { ...worker, SUPABASE_URL: local.supabaseOrigin, SUPABASE_PUBLISHABLE_KEY: keys.publishable });
   console.log((resetPasswords ? 'Reset all three synthetic account passwords. ' : '') +
     'Synthetic email accounts and Worker credentials are in ' + local.stateDir);
@@ -221,11 +278,30 @@ async function database(local, resetPasswords = false) {
   let status;
   try {
     status = await supabase(local, ['status', '-o', 'json']);
-  } catch {
+  } catch { /* Start this project when the CLI reports it stopped. */ }
+  if (status) {
+    try {
+      await verifyPublications(local);
+    } catch {
+      console.log('Recreating isolated Supabase containers with explicit loopback ports; volumes are preserved.');
+      await stopDatabase(local);
+      status = null;
+    }
+  }
+  if (!status) {
     await Promise.all([local.base + 1, local.base + 2].map(assertPortFree));
     console.log('Starting isolated Supabase ' + local.projectId + ' at ' + local.supabaseOrigin);
     const network = await dockerLoopbackNetwork(local);
-    await supabase(local, ['start', '--network-id', network, '-x', 'imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor']);
+    const endpoint = await command('docker', ['context', 'inspect', '--format', '{{(index .Endpoints "docker").Host}}'], { capture: true });
+    try {
+      await withLoopbackDocker(local, endpoint.trim(), host => supabase(local, [
+        'start', '--network-id', network, '-x', 'imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor',
+      ], host));
+      await verifyPublications(local);
+    } catch (error) {
+      await stopDatabase(local);
+      throw error;
+    }
     status = await supabase(local, ['status', '-o', 'json']);
   }
   const keys = supabaseKeys(local, JSON.parse(status));
@@ -235,6 +311,7 @@ async function database(local, resetPasswords = false) {
 
 async function serve(local) {
   await Promise.all([local.workerPort, local.workerPort + 11].map(assertPortFree));
+  await verifyPublications(local);
   const credentials = await readEnv(envPath(local, 'worker'));
   if (credentials.SUPABASE_URL !== local.supabaseOrigin || !credentials.SUPABASE_PUBLISHABLE_KEY) {
     throw new Error('Run hub-local:db before starting the Worker.');
@@ -252,7 +329,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   if (!['prepare', 'db', 'worker', 'start', 'stop-db', 'reset-passwords'].includes(action)) throw new Error('Invalid Hub Local UAT command.');
   if (action === 'start') await assertPortFree(local.workerPort);
   if (action !== 'stop-db') await prepare(local);
-  if (action === 'stop-db') await supabase(local, ['stop', '--project-id', local.projectId]);
+  if (action === 'stop-db') await stopDatabase(local);
   if (['db', 'start', 'reset-passwords'].includes(action)) await database(local, action === 'reset-passwords');
   if (['worker', 'start'].includes(action)) await serve(local);
 }

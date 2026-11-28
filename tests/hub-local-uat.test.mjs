@@ -2,6 +2,32 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseEnv } from 'node:util';
 import { hubBindingsEnv, localUat, supabaseConfig, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
+import { assertLoopbackPublications, loopbackContainerRequest } from '../tools/hub-local-docker.mjs';
+
+test('Supabase host publication is validated against actual Docker IPv4 and IPv6 bindings', () => {
+  const local = localUat();
+  const good = [
+    { '8000/tcp': [{ HostIp: '127.0.0.1', HostPort: '56421' }] },
+    { '5432/tcp': [{ HostIp: '127.0.0.1', HostPort: '56422' }] },
+  ];
+  assert.doesNotThrow(() => assertLoopbackPublications(local, good));
+  for (const address of ['0.0.0.0', '::', '', '192.0.2.5']) {
+    const bad = [{ '8000/tcp': [...good[0]['8000/tcp'], { HostIp: address, HostPort: '56421' }] }, good[1]];
+    assert.throws(() => assertLoopbackPublications(local, bad), /loopback/);
+  }
+});
+
+test('Docker create only rewrites the expected dedicated Supabase publications', () => {
+  const request = { HostConfig: { NetworkMode: 'isolated', PortBindings: { '5432/tcp': [{ HostIp: '', HostPort: '56422' }] } } };
+  const dbName = 'supabase_db_hhc-production-line-hub-56420';
+  const rewritten = loopbackContainerRequest(localUat(), dbName, request);
+  assert.equal(rewritten.HostConfig.PortBindings['5432/tcp'][0].HostIp, '127.0.0.1');
+  assert.equal(rewritten.HostConfig.NetworkMode, 'isolated');
+  assert.throws(() => loopbackContainerRequest(localUat(), 'another-project', request), /publication/);
+  assert.throws(() => loopbackContainerRequest(localUat(), dbName, {
+    HostConfig: { PortBindings: { '5432/tcp': [{ HostIp: '', HostPort: '55322' }] } },
+  }), /publication/);
+});
 
 test('Hub Local UAT has its own Supabase project and rejects the existing shared ports', () => {
   const local = localUat();
