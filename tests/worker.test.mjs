@@ -259,7 +259,8 @@ test('password sign-in and activation use independent limits regardless of crede
 test('password reset and its history use the actor session and the protected database procedures', async (t) => {
   const target = '00000000-0000-4000-8000-000000000002';
   const calls = [];
-  const env = { SUPABASE_URL: 'https://supabase.example.test', SUPABASE_PUBLISHABLE_KEY: 'test' };
+  const env = { APP_ENV: 'UAT', APP_MODULES: 'planner', SUPABASE_URL: 'https://supabase.example.test',
+    SUPABASE_PUBLISHABLE_KEY: 'test', SETUP_WORKER_KEY: 'a'.repeat(64), SETUP_RATE_LIMIT: { limit: () => ({ success: true }) } };
   const headers = { origin, cookie: '__Host-hamhang_session=test.jwt.token' };
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(options.headers.authorization, 'Bearer test.jwt.token');
@@ -275,6 +276,33 @@ test('password reset and its history use the actor session and the protected dat
     ['/rest/v1/rpc/uat_account_reset_password', { target_id: target }],
     ['/rest/v1/rpc/uat_admin_password_history', {}],
   ]);
+});
+
+test('an admin cannot revoke credentials when the activation path is unavailable', async t => {
+  const target = '00000000-0000-4000-8000-000000000002';
+  const headers = { origin, cookie: '__Host-hamhang_session=test.jwt.token' };
+  const base = { APP_ENV: 'UAT', APP_MODULES: 'planner', SUPABASE_URL: 'https://supabase.example.test',
+    SUPABASE_PUBLISHABLE_KEY: 'test', SETUP_RATE_LIMIT: { limit: () => ({ success: true }) } };
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url.pathname);
+    return Response.json(url.pathname.endsWith('uat_profile') ? { system_role: 'admin' } : {});
+  });
+  for (const config of [{}, { SETUP_WORKER_KEY: 'a'.repeat(64), ACCOUNT_ACTIVATION_ENABLED: 'false' },
+    { SETUP_WORKER_KEY: 'a'.repeat(64), SETUP_RATE_LIMIT: undefined }]) {
+    const env = { ...base, ...config };
+    const reset = await worker.fetch(new Request(origin + '/api/admin/users/password-reset', {
+      method: 'POST', headers, body: JSON.stringify({ target_id: target })
+    }), env);
+    assert.equal(reset.status, 503);
+    assert.deepEqual(await reset.json(), { error: 'account_unavailable' });
+    const profile = await worker.fetch(new Request(origin + '/api/me', { headers }), env);
+    assert.equal((await profile.json()).can_reset_password, false);
+  }
+  const configured = { ...base, SETUP_WORKER_KEY: 'a'.repeat(64) };
+  const profile = await worker.fetch(new Request(origin + '/api/me', { headers }), configured);
+  assert.equal((await profile.json()).can_reset_password, true);
+  assert.deepEqual(calls, Array(4).fill('/rest/v1/rpc/uat_profile'));
 });
 
 test('the user control page is available only with an administrator session', async (t) => {

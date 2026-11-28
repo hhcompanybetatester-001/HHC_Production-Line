@@ -283,9 +283,11 @@
     if (!self && user.active) {
       const reset = button('รีเซ็ตรหัสผ่าน');
       reset.setAttribute('aria-label', 'รีเซ็ตรหัสผ่าน ' + user.username);
-      reset.addEventListener('click', () => void resetPassword(user, reset));
       const credentials = element('div', undefined, 'row actions');
       credentials.append(reset);
+      reset.disabled = currentUser.can_reset_password !== true;
+      if (reset.disabled) credentials.append(element('span', 'รีเซ็ตไม่ได้ขณะระบบตั้งรหัสผ่านใหม่ยังไม่พร้อม', 'muted'));
+      else reset.addEventListener('click', () => void resetPassword(user, reset));
       body.append(credentials);
     }
     return card;
@@ -430,7 +432,7 @@
   }
 
   async function resetPassword(user, control) {
-    if (busy || !window.confirm('รีเซ็ตรหัสผ่านของ ' + user.username +
+    if (busy || currentUser.can_reset_password !== true || !window.confirm('รีเซ็ตรหัสผ่านของ ' + user.username +
       '? เจ้าของบัญชีจะต้องใช้รหัสเริ่มต้นใหม่เพื่อตั้งรหัสผ่าน')) return;
     await submit(control, async () => {
       const activation = await uatRequest('/admin/users/password-reset', 'POST', { target_id: user.user_id });

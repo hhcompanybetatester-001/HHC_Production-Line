@@ -237,9 +237,14 @@ async function limitAuthentication(request, env, limiter) {
   return source;
 }
 
+function passwordActivationConfigured(env) {
+  return env.ACCOUNT_ACTIVATION_ENABLED !== 'false' && /^[a-f0-9]{64}$/.test(env.SETUP_WORKER_KEY ?? '') &&
+    (!plannerDeployment(env) || typeof env.SETUP_RATE_LIMIT?.limit === 'function');
+}
+
 async function passwordSetupHeaders(request, env) {
+  if (!passwordActivationConfigured(env)) throw new Failure(503, 'account_unavailable');
   const key = env.SETUP_WORKER_KEY;
-  if (!/^[a-f0-9]{64}$/.test(key ?? '')) throw new Failure(503, 'account_unavailable');
   const source = await limitAuthentication(request, env, env.SETUP_RATE_LIMIT);
   const text = new TextEncoder();
   const hmac = await crypto.subtle.importKey('raw', text.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -652,7 +657,11 @@ async function api(request, env, url, ctx) {
     return googleCalendarApi({ request, env, url, ctx, token, readJson,
       getProfile: () => rpc(env, token, 'profile') });
   }
-  if (pathname === '/api/me' && method === 'GET') return json(visibleProfile(await rpc(env, token, 'profile'), env));
+  if (pathname === '/api/me' && method === 'GET') {
+    const profile = visibleProfile(await rpc(env, token, 'profile'), env);
+    return json(['admin', 'co_admin'].includes(profile?.system_role)
+      ? { ...profile, can_reset_password: passwordActivationConfigured(env) } : profile);
+  }
   if (pathname === '/api/tasks' && method === 'GET') {
     const view = url.searchParams.get('active') === '1' ? 'tasks_active' : 'tasks';
     return json(await rpc(env, token, view));
@@ -725,6 +734,7 @@ async function api(request, env, url, ctx) {
     return json(await rpc(env, token, 'admin_password_history'));
   }
   if (pathname === '/api/admin/users/password-reset' && method === 'POST') {
+    if (!passwordActivationConfigured(env)) throw new Failure(503, 'account_unavailable');
     const { target_id } = await readJson(request, 512);
     if (typeof target_id !== 'string' || !uuid.test(target_id)) throw new Failure(400, 'invalid_account');
     return json(await rpc(env, token, 'account_reset_password', { target_id }));
