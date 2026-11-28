@@ -189,6 +189,23 @@ test('LAN reservation returns a short-lived upload ticket without routing MP4 by
   ]]);
 });
 
+test('retrying the same LAN reservation returns authoritative committed state without issuing another upload ticket', async t => {
+  const metadata = {
+    id: artifact, project_id: project, stage_id: stage, owner_id: project,
+    path: 'lan/' + project + '/' + artifact, filename: 'draft-v2.mp4', mime_type: 'video/mp4',
+    byte_size: 4096, sha256_hex: sha256, storage_kind: 'lan', media_state: 'committed', uploaded: true,
+  };
+  mock(t, { uat_review_media_reserve: metadata });
+  const response = await request('/api/review/media/reservations', 'POST', {
+    project_id: project, stage_id: stage, id: artifact, filename: metadata.filename, byte_size: metadata.byte_size,
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.committed, true);
+  assert.equal(result.artifact.sha256_hex, sha256);
+  assert.equal(result.ticket, undefined);
+});
+
 test('stream and download tickets are minted only from the authoritative scoped snapshot', async t => {
   const calls = mock(t, { uat_review_snapshot: scopeSnapshot });
   for (const action of ['stream', 'download']) {

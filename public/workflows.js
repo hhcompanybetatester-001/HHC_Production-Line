@@ -8,6 +8,7 @@ export function applyTemplateDraft(defaults, applied) {
 }
 const MIB = 1024 * 1024;
 const LIMIT = 20 * MIB;
+const REVIEW_VIDEO_LIMIT = 2 * 1024 * MIB;
 const MIME = [
   'text/plain', 'application/pdf', 'image/jpeg', 'image/png', 'image/webp',
   'audio/mpeg', 'audio/wav', 'video/mp4', 'video/webm',
@@ -22,7 +23,7 @@ function newSlot(makeId = uuid) {
 
 function newStage(makeId = uuid) {
   return {
-    id: makeId(), title: '', brief: '', deliverable: '', submission_kind: 'text',
+    id: makeId(), title: '', brief: '', deliverable: '', submission_kind: 'text', review_video: false,
     assignee_id: null, work_weight: 2, review_weight: 1, min_work_days: 1, min_review_days: 1,
     work_due: '', review_due: '', manual_work_due: false, manual_review_due: false,
     reviewers: [newSlot(makeId)]
@@ -198,6 +199,69 @@ export async function uploadArtifact(request, uploads, projectId, stageId, file,
   return reservation.id;
 }
 
+function reviewVideoKey(projectId, stageId, file) {
+  return ['hamhang-review-video', projectId, stageId, file.name, file.size, file.lastModified].join(':');
+}
+
+function xhrMediaTransfer({ url, token, body, onProgress = () => {} }) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    xhr.responseType = 'json';
+    xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+    xhr.setRequestHeader('Content-Type', 'video/mp4');
+    xhr.upload.addEventListener('progress', event => onProgress(event.loaded, event.lengthComputable ? event.total : body.size));
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response ?? {});
+      else reject(Object.assign(new Error('Media Agent ปฏิเสธไฟล์วิดีโอ'), { status: xhr.status }));
+    });
+    xhr.addEventListener('error', () => reject(new Error('เชื่อมต่อ LAN Media Agent ไม่สำเร็จ')));
+    xhr.addEventListener('abort', () => reject(new Error('ยกเลิกการอัปโหลดวิดีโอแล้ว')));
+    xhr.send(body);
+  });
+}
+
+export async function uploadReviewVideo(request, uploads, projectId, stageId, file, {
+  makeId = uuid,
+  transfer = xhrMediaTransfer,
+  onProgress = () => {},
+  persistence,
+} = {}) {
+  if (!(file instanceof Blob) || file.type !== 'video/mp4' || !/\.mp4$/i.test(file.name ?? '') ||
+      !Number.isSafeInteger(file.size) || file.size < 1 || file.size > REVIEW_VIDEO_LIMIT) {
+    throw new Error('เลือกวิดีโอ MP4/H.264 ขนาดมากกว่า 0 และไม่เกิน 2 GiB');
+  }
+  const key = reviewVideoKey(projectId, stageId, file);
+  let upload = uploads.get(key);
+  const persisted = persistence?.getItem(key);
+  if (!upload) {
+    const id = validId(persisted) ? persisted : makeId();
+    upload = { id };
+    uploads.set(key, upload);
+    try { persistence?.setItem(key, id); } catch {}
+  }
+  const reserved = await request('/review/media/reservations', 'POST', {
+    id: upload.id, project_id: projectId, stage_id: stageId, filename: file.name, byte_size: file.size,
+  });
+  if (reserved.committed === true && reserved.artifact?.id === upload.id && reserved.artifact.uploaded === true) return upload.id;
+  if (reserved.artifact?.id !== upload.id || reserved.artifact?.media_state !== 'reserved' ||
+      typeof reserved.agent_origin !== 'string' || typeof reserved.ticket !== 'string') {
+    throw new Error('Media Agent reservation ไม่ถูกต้อง');
+  }
+  const result = await transfer({
+    url: reserved.agent_origin + '/v1/media/' + encodeURIComponent(upload.id), token: reserved.ticket,
+    body: file, onProgress,
+  });
+  if (result?.state !== 'committed') throw new Error('วิดีโอกำลังรอ Media Agent ยืนยัน กรุณาลองส่งอีกครั้ง');
+  return upload.id;
+}
+
+export function reviewDeepLink(projectId, submissionId) {
+  return validId(projectId) && validId(submissionId)
+    ? '/review.html?project=' + encodeURIComponent(projectId) + '&submission=' + encodeURIComponent(submissionId)
+    : '';
+}
+
 const statuses = {
   draft: 'แบบร่าง', active: 'กำลังดำเนินการ', closed: 'ปิดโครงการแล้ว',
   waiting: 'รอขั้นตอนก่อนหน้า', assigned: 'รอส่งงาน', review: 'กำลังตรวจ',
@@ -214,6 +278,7 @@ const names = {
   submission_kind: 'รูปแบบการส่ง', reviewer_id: 'ผู้ตรวจ', backup_id: 'ผู้ตรวจสำรอง',
   cutoff: 'เวลาตัดรอบ', day_policy: 'วิธีนับวัน', mode: 'รูปแบบ', weekdays: 'วันทำการ', holidays: 'วันหยุด',
   artifact_ids: 'ไฟล์หลักฐาน', reason: 'เหตุผล', link: 'ลิงก์อ้างอิง', proposed_due_on: 'กำหนดที่เสนอ',
+  review_video: 'วิดีโอสำหรับตรวจแบบเฟรม',
   project_capacity: 'พื้นที่ข้อมูลโครงการ'
 };
 const validationText = {
@@ -352,7 +417,9 @@ function stageFields(stage, index, count, people) {
     + '<div class="field-grid">'
     + field('ผู้รับมอบหมาย', select(path + 'assignee_id', peopleOptions(people, stage.assignee_id, 'เลือกผู้รับมอบหมาย'), stage.assignee_id), true)
     + field('รูปแบบการส่ง', select(path + 'submission_kind', Object.entries(kinds), stage.submission_kind))
-    + '</div><div class="field-grid">' + intervals + '</div>'
+    + '</div><label class="check-label"><input type="checkbox" name="review_video" data-path="' + path + 'review_video"'
+    + (stage.review_video ? ' checked' : '') + '> ใช้หน้า Review วิดีโอและคอมเมนต์ตามเฟรม</label>'
+    + '<div class="field-grid">' + intervals + '</div>'
     + '<fieldset class="wf-editor"><legend>ผู้ตรวจที่ต้องอนุมัติทั้งหมด</legend><ol class="wf-reviewers">' + slots
     + '</ol><div data-stage="' + esc(stage.id) + '">'
     + button('+ เพิ่มผู้ตรวจ', 'slot-add', disabled(stage.reviewers.length >= 8)) + '</div></fieldset></li>';
@@ -377,14 +444,16 @@ export function locateArtifact(detail, id) {
   return null;
 }
 
-function revisionCard(submission) {
+function revisionCard(submission, projectId, reviewVideo = false) {
   if (!submission) return '';
   const url = webLink(submission.link);
+  const reviewUrl = reviewVideo ? reviewDeepLink(projectId, submission.id) : '';
   return '<div class="wf-revision wf-stack"><p><strong>ฉบับที่ ' + esc(submission.revision)
     + '</strong> · ส่งเมื่อ ' + time(submission.submitted_at) + '</p>'
     + '<p class="muted">กำหนดเมื่อส่ง ' + displayDate(submission.due_on)
     + ' · แผนเริ่มต้น ' + displayDate(submission.baseline_due_on) + '</p>'
     + (submission.body ? readable(submission.body) : '')
+    + (reviewUrl ? '<p><a class="wf-review-link" href="' + esc(reviewUrl) + '">เปิดหน้า Review วิดีโอและคอมเมนต์ →</a></p>' : '')
     + (url ? '<p><a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">เปิดลิงก์อ้างอิง ↗</a></p>' : '')
     + artifactLinks(submission.artifact_ids) + '</div>';
 }
@@ -482,6 +551,7 @@ function projectActions(detail, who, userId) {
   const prior = detail.runtime.stages?.[index - 1];
   const priorEvidence = prior?.submissions.find(revision => revision.id === prior.approved_revision_id);
   const evidence = round && live.submissions.find(revision => revision.id === round.revision_id);
+  const latestSubmission = live?.submissions?.at(-1);
   const lastRound = live?.rounds?.at(-1);
   const returned = lastRound?.status === 'returned' ? lastRound.slots.find(slot => slot.status === 'rejected') : null;
   const actions = [];
@@ -501,9 +571,11 @@ function projectActions(detail, who, userId) {
     + '<span>ส่ง ' + displayDate(stage?.work_due) + '</span><span>ตรวจ ' + displayDate(stage?.review_due) + '</span></div>'
     + (stage?.brief ? readable(stage.brief) : '')
     + (stage?.deliverable ? '<p><strong>สิ่งที่ต้องส่ง</strong> · ' + esc(stage.deliverable) + '</p>' : '')
-    + (priorEvidence ? '<h3>ฉบับอนุมัติจากขั้นตอนก่อนหน้า</h3>' + revisionCard(priorEvidence) : '')
+    + (priorEvidence ? '<h3>ฉบับอนุมัติจากขั้นตอนก่อนหน้า</h3>'
+      + revisionCard(priorEvidence, detail.id, detail.plan.stages[index - 1]?.review_video === true) : '')
     + (returned ? '<p><strong>เหตุผลที่ส่งกลับ · ' + esc(who(returned.reviewer_id)) + '</strong></p>' + readable(returned.reason) : '')
-    + (evidence ? '<h3>ฉบับที่กำลังตรวจ</h3>' + revisionCard(evidence) : '')
+    + (returned && latestSubmission ? '<h3>ฉบับที่ถูกส่งกลับ</h3>' + revisionCard(latestSubmission, detail.id, stage.review_video === true) : '')
+    + (evidence ? '<h3>ฉบับที่กำลังตรวจ</h3>' + revisionCard(evidence, detail.id, stage.review_video === true) : '')
     + (round ? '<section><h3>ผู้ตรวจที่ต้องอนุมัติครบ ' + round.slots.length + ' คน</h3><p>'
       + (pending.length ? 'รอ ' + pending.map(slot => esc(who(slot.reviewer_id))).join(', ') : 'ครบแล้ว')
       + '</p><ul class="wf-reviewers">' + round.slots.map(slot => '<li><div class="row" data-slot="' + esc(slot.id) + '">'
@@ -525,7 +597,7 @@ function publishedPlan(detail, titleFor, who) {
       + (slot.backup_id ? ' (สำรอง ' + esc(who(slot.backup_id)) + ')' : '')).join(', ');
     const revisions = (live?.submissions ?? []).map(revision => {
       const round = live.rounds.find(round => round.revision_id === revision.id);
-      return revisionCard(revision) + (round ? '<p>ผลรอบตรวจ · ' + statusLabel(round.status) + '</p><ul class="wf-ledger">'
+      return revisionCard(revision, detail.id, stage.review_video === true) + (round ? '<p>ผลรอบตรวจ · ' + statusLabel(round.status) + '</p><ul class="wf-ledger">'
         + round.slots.map(slot => '<li>' + esc(who(slot.reviewer_id)) + ' · ' + statusLabel(slot.status)
           + (slot.decision_at ? ' · ' + time(slot.decision_at) : '')
           + (slot.reason ? readable(slot.reason) : '') + '</li>').join('') + '</ul>' : '');
@@ -589,6 +661,7 @@ function initialize() {
   const request = window.uatRequest;
   const mutate = retryingMutation(request);
   const uploads = new WeakMap();
+  const videoUploads = new Map();
   let context, detail, list, draft, defaults, action;
   let preview, previewTimer, previewGeneration = 0;
   let readGeneration = 0;
@@ -1003,6 +1076,7 @@ function initialize() {
     let entry = config;
     for (const key of keys) entry = entry[key];
     if (path === 'day_policy.holidays') entry[last] = target.value.split(/[\n,]+/).map(item => item.trim()).filter(Boolean);
+    else if (target.type === 'checkbox') entry[last] = target.checked;
     else if (target.type === 'number') entry[last] = target.value === '' ? null : target.valueAsNumber;
     else if (last.endsWith('_id')) entry[last] = target.value || null;
     else entry[last] = target.value;
@@ -1200,14 +1274,21 @@ function initialize() {
           stage.submission_kind === 'link')
         + (stage.submission_kind === 'link'
           ? '<p class="muted">แนบไฟล์สำเนาที่เก็บไว้สำหรับอนุมัติ เช่น เอกสารส่งออกหรือวิดีโอพร็อกซี</p>' : '')
+        + (stage.review_video ? field('วิดีโอ Draft สำหรับ Review',
+          '<input type="file" name="review_video" accept="video/mp4,.mp4" required aria-describedby="wf-review-video-help">', true)
+          + '<p class="muted" id="wf-review-video-help">MP4/H.264 สูงสุด 2 GiB · ระบบจะตรวจ codec ก่อนเปิดรอบ Review</p>'
+          + '<div class="wf-upload-progress"><progress id="wf-video-progress" max="1" value="0"></progress>'
+          + '<span id="wf-video-progress-label">ยังไม่ได้อัปโหลด</span></div>' : '')
         + field(stage.submission_kind === 'text' ? 'ไฟล์ประกอบ' : 'ไฟล์หลักฐานที่เก็บไว้',
-          '<input type="file" name="artifacts" multiple accept="' + MIME.join(',') + '" aria-describedby="wf-file-limit"'
+          '<input type="file" name="artifacts" multiple accept="'
+          + (stage.review_video ? MIME.filter(type => !type.startsWith('video/')) : MIME).join(',')
+          + '" aria-describedby="wf-file-limit"'
           + (stage.submission_kind === 'text' ? '' : ' required') + '>', stage.submission_kind !== 'text')
         + '<p class="muted" id="wf-file-limit">' + fileHelp + '</p>';
     } else if (['approve', 'return'].includes(type) && detail.capabilities.review && slot) {
       title = type === 'approve' ? 'อนุมัติฉบับที่ส่ง' : 'ส่งฉบับกลับแก้ไข';
       save = title;
-      body = revisionCard(live.submissions.find(item => item.id === round.revision_id))
+      body = revisionCard(live.submissions.find(item => item.id === round.revision_id), detail.id, stage.review_video === true)
         + (type === 'return' ? notes('เหตุผลที่ส่งกลับ') : '<p>ขั้นตอนจะผ่านเมื่อผู้ตรวจที่กำหนดอนุมัติครบทุกคน</p>');
     } else if (type === 'replace' && detail.capabilities.replace && slot) {
       title = 'เปลี่ยนผู้ตรวจ · ' + who(slot.reviewer_id);
@@ -1278,14 +1359,35 @@ function initialize() {
         const body = String(data.get('body') ?? '').trim();
         const link = String(data.get('link') ?? '').trim();
         const selected = [...dialogForm.elements.artifacts.files];
+        const reviewFile = stage.review_video ? dialogForm.elements.review_video.files[0] : null;
         if (stage.submission_kind === 'text' && !body) throw new Error('กรุณากรอกข้อความที่ต้องส่ง');
         if ((link || stage.submission_kind === 'link') && !webLink(link)) throw new Error('กรุณาระบุลิงก์ http หรือ https');
         if (stage.submission_kind !== 'text' && !selected.length) throw new Error('กรุณาแนบไฟล์หลักฐาน');
         if (selected.length > 20) throw new Error('แนบไฟล์ได้สูงสุด 20 ไฟล์ต่อฉบับ');
+        if (stage.review_video && !reviewFile) throw new Error('กรุณาเลือกวิดีโอ MP4 สำหรับ Review');
+        if (stage.review_video && selected.some(file => file.type.startsWith('video/'))) {
+          throw new Error('วิดีโอสำหรับ Review ต้องมีเพียงไฟล์ MP4 หลักหนึ่งไฟล์');
+        }
         const artifactIds = [];
+        let reviewArtifactId;
+        if (reviewFile) {
+          const progress = byId('wf-video-progress');
+          const label = byId('wf-video-progress-label');
+          setFeedback('กำลังส่งวิดีโอไปยัง LAN Media Agent…', false, dialogFeedback);
+          reviewArtifactId = await uploadReviewVideo(request, videoUploads, projectId, stageId, reviewFile, {
+            persistence: window.sessionStorage,
+            onProgress(loaded, total) {
+              if (progress) { progress.max = total || 1; progress.value = loaded; }
+              if (label) label.textContent = 'อัปโหลด ' + Math.floor(loaded / (total || 1) * 100) + '%';
+            },
+          });
+          artifactIds.push(reviewArtifactId);
+          if (label) label.textContent = 'Media Agent ตรวจและยืนยันแล้ว';
+        }
         if (selected.length) setFeedback('กำลังเก็บไฟล์หลักฐาน…', false, dialogFeedback);
         for (const file of selected) artifactIds.push(await uploadArtifact(request, uploads, projectId, stageId, file));
         payload = { stage_id: stageId, body, link, artifact_ids: artifactIds };
+        if (reviewArtifactId) payload.review_artifact_id = reviewArtifactId;
       } else if (type === 'approve' || type === 'return') {
         command = 'decide';
         payload = { stage_id: stageId, round_id: roundId, slot_id: slotId, decision: type, reason };
@@ -1314,6 +1416,11 @@ function initialize() {
       }
       sending = true;
       await runCommand(command, payload, dialogFeedback);
+      if (type === 'submit' && payload.review_artifact_id) {
+        const submitted = detail.runtime?.stages?.find(stage => stage.id === stageId)?.submissions?.at(-1);
+        const destination = reviewDeepLink(projectId, submitted?.id);
+        if (destination) window.location.assign(destination);
+      }
     } catch (error) {
       showError(error, dialogFeedback);
       if (sending && type === 'submit' && (!error.status || error.status >= 500)) {

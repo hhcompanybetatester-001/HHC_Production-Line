@@ -59,6 +59,9 @@ test('workflow requests reject malformed identities, versions and idempotency ke
  const calls=mock(t,{});
  for(const path of ['/api/workflows/not-a-uuid','/api/workflows/'+project+'/other'])assert.equal((await request(path)).status,404);
  for(const bad of [{...command,version:-1},{...command,version:1.5},{...command,request_id:'title'},{...command,action:'arbitrary_sql'},{...command,payload:[]},{...command,version:Number.MAX_SAFE_INTEGER+1}])assert.equal((await request('/api/workflows/'+project+'/commands','POST',bad)).status,400);
+ assert.equal((await request('/api/workflows/'+project+'/commands','POST',{
+  ...command,action:'submit',payload:{artifact_ids:[],review_artifact_id:artifact}
+ })).status,400);
  assert.equal((await request('/api/workflows/preview','POST','{broken')).status,400);
  assert.equal((await request('/api/workflows/preview','POST',{config:'not-object'})).status,400);
  assert.equal((await request('/api/workflows/preview','POST','x'.repeat(600000))).status,413);

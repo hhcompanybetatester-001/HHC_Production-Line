@@ -458,6 +458,12 @@ async function projectApi(request, db, url, segments) {
     if (!version(input.version) || !actions.has(input.action) || !object(input.payload) || !request_id) {
       fail(400, 'workflow_invalid');
     }
+    if (input.action === 'submit' && input.payload.review_artifact_id !== undefined) {
+      const reviewArtifact = asUuid(input.payload.review_artifact_id);
+      if (!reviewArtifact || !Array.isArray(input.payload.artifact_ids) || !input.payload.artifact_ids.includes(reviewArtifact)) {
+        fail(400, 'workflow_invalid');
+      }
+    }
     const result = await db.rpc('command', {
       target_project: id, expected_version: input.version, action: input.action, payload: input.payload, request_id
     });

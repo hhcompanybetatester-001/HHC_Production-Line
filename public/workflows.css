@@ -70,6 +70,9 @@
 .workflow-page dialog::backdrop { background: rgb(0 0 0 / .65); }
 .workflow-page dialog h2 { margin: 0; }
 .workflow-page input[type="file"] { max-width: 100%; }
+.wf-upload-progress { display: grid; grid-template-columns: minmax(140px, 1fr) auto; align-items: center; gap: 10px; }
+.wf-upload-progress progress { width: 100%; accent-color: var(--accent); }
+.wf-review-link { font-weight: 700; }
 .workflow-page [id^="wf-"] { scroll-margin-top: 75px; }
 .wf-inbox { margin-block: 0 16px; }
 .wf-inbox ul { list-style: none; padding: 0; margin: 0; }

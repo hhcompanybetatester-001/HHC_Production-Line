@@ -184,7 +184,9 @@ async function snapshot(db, scopeId, url) {
 function reservation(value, input) {
   if (!object(value) || value.id !== input.artifact_id || value.project_id !== input.target_project || value.stage_id !== input.target_stage ||
       value.filename !== input.filename || value.mime_type !== 'video/mp4' || value.byte_size !== input.byte_size ||
-      value.sha256_hex !== null || value.storage_kind !== 'lan' || value.media_state !== 'reserved' || value.uploaded !== false) {
+      value.storage_kind !== 'lan' || !['reserved', 'committed'].includes(value.media_state) ||
+      (value.media_state === 'reserved' && (value.sha256_hex !== null || value.uploaded !== false)) ||
+      (value.media_state === 'committed' && (!digestPattern.test(value.sha256_hex ?? '') || value.uploaded !== true))) {
     fail(502, 'review_invalid_response');
   }
   return value;
@@ -199,6 +201,7 @@ async function mediaReservation(request, env, db) {
       !integer(input.byte_size, 1, mediaLimit) || input.sha256_hex !== undefined) fail(400, 'review_invalid');
   const args = { target_project, target_stage, artifact_id, filename: input.filename, byte_size: input.byte_size, sha256_hex: null };
   const artifact = reservation(await db.rpc('media_reserve', args), args);
+  if (artifact.media_state === 'committed') return json({ artifact, committed: true });
   const now = Math.floor(Date.now() / 1000);
   const ticket = await signMediaTicket(env, {
     artifact_id,

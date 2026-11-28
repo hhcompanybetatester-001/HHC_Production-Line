@@ -380,6 +380,7 @@ async function main() {
     ffprobePath: process.env.FFPROBE_PATH ?? 'ffprobe',
   });
   await agent.retryPending();
+  setInterval(() => { agent.retryPending().catch(() => {}); }, 5000).unref();
   await agent.listen({ key: readFileSync(process.env.REVIEW_MEDIA_TLS_KEY), cert: readFileSync(process.env.REVIEW_MEDIA_TLS_CERT) });
   process.stdout.write(`Hamhang LAN Media Agent listening at ${origin.origin}\n`);
 }
