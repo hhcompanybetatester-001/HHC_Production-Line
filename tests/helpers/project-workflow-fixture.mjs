@@ -15,7 +15,7 @@ export function configuration() {
     })) };
 }
 
-export async function createWorkflowFixture() {
+export async function createWorkflowFixture({ includeMigration = () => true } = {}) {
   const db = new PGlite({extensions:{pgcrypto}});
   await db.exec(`
     create schema auth;
@@ -34,7 +34,7 @@ export async function createWorkflowFixture() {
     grant select, insert, update, delete on storage.objects to authenticated;
   `);
   const directory = new URL('../../supabase/migrations/', import.meta.url);
-  for (const file of (await readdir(directory)).filter(name=>name.endsWith('.sql')).sort()) {
+  for (const file of (await readdir(directory)).filter(name=>name.endsWith('.sql') && includeMigration(name)).sort()) {
     await db.exec(await readFile(new URL(file,directory), 'utf8'));
   }
   for (const [name,id] of Object.entries(users)) {

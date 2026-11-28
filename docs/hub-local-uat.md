@@ -1,0 +1,48 @@
+# Production Line Local UAT for Hamhang Hub
+
+Run these commands from the integration worktree with Node.js, the locked npm dependencies and Docker Desktop running.
+
+```powershell
+npm.cmd ci
+npm.cmd run hub-local
+```
+
+Open http://127.0.0.1:56420. Sign in with the email address and generated password for the account you need. The ignored `.wrangler/hub-local-56420/identities.env` file contains the synthetic credentials and each GoTrue user ID.
+
+| Identity | Email | Role |
+| --- | --- | --- |
+| User A | `hub-uat-a@hamhang.test` | Planner team member A |
+| User B | `hub-uat-b@hamhang.test` | Planner team member B |
+| Admin | `hub-uat-admin@hamhang.test` | Planner and account administrator |
+
+The runner stages the checked-in migrations in an isolated Supabase CLI work directory, starts the project's own stack, and creates the three synthetic accounts. The generated Worker config uses `worker-entry.mjs` and `public/`, enables the Hub source routes, and persists the local Planner Durable Object under the same ignored directory. Hub uses http://localhost:56419, giving Hub and Production Line separate session-cookie hosts. The Supabase API is on port `56421`, Postgres is on `56422`, and the local Worker inspector is on `56431`. Email sign-in goes through the app's `/api/login` and GoTrue. Studio, SMTP and edge functions are disabled for this stack.
+
+If another service owns a required port, use `$env:HHC_HUB_LOCAL_PORT = '56440'` in each PowerShell window. This selects a separate project, Worker on `56440`, Supabase API on `56441`, Postgres on `56442`, inspector on `56451`, and credentials under `.wrangler/hub-local-56440/`.
+
+## Persistence check
+
+With the Worker listening, save one synthetic Work item through the app.
+
+```powershell
+npm.cmd run check:hub-local -- save
+```
+
+The check signs in all three accounts, writes through `PUT /api/planner` as User A, and checks that only User A and the administrator can read that Work. Stop the Worker with Ctrl+C, then stop and start only this Supabase project. The stop command preserves the project's data.
+
+```powershell
+npm.cmd run hub-local:stop-db
+npm.cmd run hub-local:db
+npm.cmd run hub-local:worker
+```
+
+In a separate terminal, run `npm.cmd run check:hub-local -- read`. The check uses fresh sessions and compares the stored Work to the pre-restart receipt. For a simulated two-hour interval on the SQL clock, run `node --test tests/work-persistence-db.test.mjs`. That test advances PGlite's clock by two hours. A two-hour wall-clock observation under a hosted account is a separate acceptance check.
+
+## Schema verification
+
+```powershell
+node --test tests/hub-local-uat.test.mjs tests/hub-local-schema.test.mjs tests/workflow-dependency-mode.test.mjs tests/video-review-workflow.test.mjs tests/video-review-db.test.mjs
+```
+
+The dependency and Review tests use a fresh database with migrations applied by filename. The upgrade test constructs the `5a53a4f` schema, saves a Review-enabled workflow, then applies the two older Single Line migrations followed by Review return threads. It verifies the existing workflow survives, the draft persists, the Review media requirement still applies, and a plain-text return rejects an unrelated Review thread. The bootstrap uses the Supabase CLI's local migration path with `--include-all` to include older pending migrations.
+
+The Hosted Drive provider, Inventory Hold bridge, production credentials and cloud deployment are outside this local stack.
