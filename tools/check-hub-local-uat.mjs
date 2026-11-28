@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
-import { envPath, localUat } from './hub-local-uat.mjs';
+import { envPath, hubBindingsEnv, localUat } from './hub-local-uat.mjs';
 
 const local = localUat(process.env.HHC_HUB_LOCAL_PORT);
 const action = process.argv[2] ?? 'read';
-if (!['save', 'read'].includes(action)) throw new Error('Use save before restart and read afterwards.');
+if (!['save', 'read', 'bindings'].includes(action)) throw new Error('Use save, read or bindings.');
 const credentials = parseEnv(await readFile(envPath(local, 'identities'), 'utf8'));
 const receiptFile = envPath(local, 'planner-receipt') + '.json';
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok', dateStyle: 'short' }).format(new Date());
@@ -37,7 +37,7 @@ async function login(actor) {
   const session = cookie.split(';')[0];
   const { value: profile } = await request('/api/me', { cookie: session });
   assert.equal(profile.user_id, credentials[prefix + '_ID']);
-  return session;
+  return { cookie: session, token: session.slice('hamhang_dev_session='.length) };
 }
 
 function pathFor(row) {
@@ -48,22 +48,29 @@ async function planner(cookie, row) {
   return (await request(pathFor(row), { cookie })).value;
 }
 
-await request('/api/me', { status: 401 });
-const [userA, userB, admin] = await Promise.all(['A', 'B', 'ADMIN'].map(login));
-const expected = action === 'read' ? JSON.parse(await readFile(receiptFile, 'utf8')) : { work };
-if (action === 'save') {
-  const current = await planner(userA, work);
-  const { value: saved } = await request('/api/planner', { method: 'PUT', cookie: userA, body: {
-    tab: 'w', version: current.version, changes: { w: { upsert: [work], remove: [] } },
-  } });
-  expected.version = saved.version;
-  await writeFile(receiptFile, JSON.stringify(expected, null, 2));
+if (action === 'bindings') {
+  const [userA, userB] = await Promise.all(['A', 'B'].map(login));
+  const filename = envPath(local, 'hub-bindings');
+  await writeFile(filename, hubBindingsEnv(local, { A: userA.token, B: userB.token }), { mode: 0o600 });
+  console.log('Fresh temporary backend bindings written to ' + filename);
+} else {
+  await request('/api/me', { status: 401 });
+  const sessions = await Promise.all(['A', 'B', 'ADMIN'].map(login));
+  const expected = action === 'read' ? JSON.parse(await readFile(receiptFile, 'utf8')) : { work };
+  if (action === 'save') {
+    const [{ cookie }] = sessions;
+    const current = await planner(cookie, work);
+    const { value: saved } = await request('/api/planner', { method: 'PUT', cookie, body: {
+      tab: 'w', version: current.version, changes: { w: { upsert: [work], remove: [] } },
+    } });
+    expected.version = saved.version;
+    await writeFile(receiptFile, JSON.stringify(expected, null, 2));
+  }
+  const [assigned, outsider, owner] = await Promise.all(sessions.map(({ cookie }) => planner(cookie, expected.work)));
+  const matchingWork = slice => slice.state.w.find(row => row.id === expected.work.id);
+  assert.ok(assigned.version >= expected.version);
+  assert.deepEqual(matchingWork(assigned), expected.work);
+  assert.equal(matchingWork(outsider), undefined);
+  assert.deepEqual(matchingWork(owner), expected.work);
+  console.log(`Local UAT ${action}: real account sessions and scoped Work persisted at version ${assigned.version}.`);
 }
-
-const [assigned, outsider, owner] = await Promise.all([userA, userB, admin].map(cookie => planner(cookie, expected.work)));
-const matchingWork = slice => slice.state.w.find(row => row.id === expected.work.id);
-assert.ok(assigned.version >= expected.version);
-assert.deepEqual(matchingWork(assigned), expected.work);
-assert.equal(matchingWork(outsider), undefined);
-assert.deepEqual(matchingWork(owner), expected.work);
-console.log(`Local UAT ${action}: real account sessions and scoped Work persisted at version ${assigned.version}.`);

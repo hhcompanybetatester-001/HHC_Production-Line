@@ -81,6 +81,15 @@ export function supabaseKeys(local, status) {
   return { publishable, service };
 }
 
+export function hubBindingsEnv(local, { A, B }) {
+  const token = /^[A-Za-z0-9_.-]+$/;
+  if (typeof A !== 'string' || typeof B !== 'string' || !token.test(A) || !token.test(B) || A === B) {
+    throw new Error('Hub bindings require two distinct local session tokens.');
+  }
+  const bindings = JSON.stringify({ creative: { token: A }, executive: { token: B } });
+  return `HHC_PRODUCTION_ORIGIN=${local.origin}\nHHC_PRODUCTION_BINDINGS_JSON='${bindings}'\n`;
+}
+
 async function command(binary, args, { capture = false, env = process.env, label = binary, progress = false } = {}) {
   const child = spawn(binary, args, { cwd: root, env, windowsHide: true, stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit' });
   let stdout = '';

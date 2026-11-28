@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { localUat, supabaseConfig, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
+import { parseEnv } from 'node:util';
+import { hubBindingsEnv, localUat, supabaseConfig, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
 
 test('Hub Local UAT has its own Supabase project and rejects the existing shared ports', () => {
   const local = localUat();
@@ -30,4 +31,13 @@ test('Hub Local UAT accepts credentials only for its own local Supabase API', ()
   assert.deepEqual(supabaseKeys(localUat(), payload), { publishable: payload.PUBLISHABLE_KEY, service: payload.SECRET_KEY });
   assert.throws(() => supabaseKeys(localUat(), { ...payload, API_URL: 'http://127.0.0.1:55321' }), /isolated/);
   assert.throws(() => supabaseKeys(localUat(), { ...payload, SECRET_KEY: '' }), /credentials/);
+});
+
+test('local Hub bindings preserve separate per-user tokens when loaded by a Hub process', () => {
+  const saved = parseEnv(hubBindingsEnv(localUat(), { A: 'a.synthetic.token', B: 'b.synthetic.token' }));
+  assert.equal(saved.HHC_PRODUCTION_ORIGIN, 'http://127.0.0.1:56420');
+  assert.deepEqual(JSON.parse(saved.HHC_PRODUCTION_BINDINGS_JSON), {
+    creative: { token: 'a.synthetic.token' }, executive: { token: 'b.synthetic.token' },
+  });
+  assert.throws(() => hubBindingsEnv(localUat(), { A: 'a.synthetic.token', B: 'a.synthetic.token' }), /distinct/);
 });

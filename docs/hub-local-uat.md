@@ -19,6 +19,10 @@ The runner stages the checked-in migrations in an isolated Supabase CLI work dir
 
 If another service owns a required port, use `$env:HHC_HUB_LOCAL_PORT = '56440'` in each PowerShell window. This selects a separate project, Worker on `56440`, Supabase API on `56441`, Postgres on `56442`, inspector on `56451`, and credentials under `.wrangler/hub-local-56440/`.
 
+## Connect the local Hub
+
+With Production Line running, use `npm.cmd run check:hub-local -- bindings` to sign in through the app and generate the ignored `.wrangler/hub-local-56420/hub-bindings.env` file. It provides `HHC_PRODUCTION_ORIGIN` and the server-side `HHC_PRODUCTION_BINDINGS_JSON` mapping from Hub creative to User A and executive to User B. Load this file in the local Hub backend process. Each bearer follows the local session lifetime. Regenerate the file before a joint test and reload the Hub backend when the sessions expire.
+
 ## Persistence check
 
 With the Worker listening, save one synthetic Work item through the app.
