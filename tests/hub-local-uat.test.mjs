@@ -148,6 +148,17 @@ test('isolated Supabase startup excludes Realtime and retains the application se
   }
 });
 
+test('isolated Supabase config disables Realtime while retaining Auth and Storage', () => {
+  for (const local of [localUat(), localUat('56440'), localUat('56540', '56533')]) {
+    const config = supabaseConfig(local);
+    assert.match(config, /^\[realtime\]\nenabled = false$/m, 'Supabase Realtime must be disabled in TOML');
+    assert.ok(config.includes(`[auth]\nsite_url = "${local.origin}"\nenable_signup = false`));
+    assert.match(config, /^\[auth\.email\]\nenabled = true\nenable_confirmations = false$/m);
+    const storage = config.split('\n\n').find(section => section.startsWith('[storage]\n'));
+    assert.doesNotMatch(storage ?? '', /^enabled = false$/m);
+  }
+});
+
 test('Hub Local UAT runs the real Worker entry with the Planner Durable Object and source feature enabled', () => {
   const config = workerConfig(localUat());
   assert.match(config.main, /[/\\]worker-entry\.mjs$/);

@@ -44,6 +44,9 @@ major_version = 17
 [db.seed]
 enabled = false
 
+[realtime]
+enabled = false
+
 [studio]
 enabled = false
 
