@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { copyFile, link, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -66,7 +66,7 @@ enable_confirmations = false
 `;
 }
 
-export function workerConfig({ projectId }) {
+export function workerConfig({ projectId, managedAccess }) {
   return {
     name: projectId, main: join(root, 'worker-entry.mjs'), compatibility_date: '2026-11-15',
     workers_dev: false, preview_urls: false,
@@ -78,7 +78,8 @@ export function workerConfig({ projectId }) {
     ],
     assets: { directory: join(root, 'public'), binding: 'ASSETS', run_worker_first: true },
     vars: {
-      APP_ENV: 'UAT', APP_MODULES: 'planner', HUB_SOURCE_API_ENABLED: 'true', HUB_UI_ORIGIN: 'http://localhost:56419',
+      APP_ENV: 'UAT', APP_MODULES: 'planner', HUB_SOURCE_API_ENABLED: 'true',
+      HUB_UI_ORIGIN: managedAccess ? 'http://localhost:56531' : 'http://localhost:56419',
       ACCOUNT_ACTIVATION_ENABLED: 'false',
     },
   };
@@ -193,33 +194,56 @@ async function assertPortFree(port) {
 }
 
 export const envPath = (local, filename) => join(local.stateDir, filename + '.env');
-export const readEnv = filename => readFile(filename, 'utf8').then(parseEnv).catch(error => {
+export const readEnv = (filename, absent = {}) => readFile(filename, 'utf8').then(parseEnv).catch(error => {
   if (error.code !== 'ENOENT') throw error;
-  return {};
+  return absent;
 });
-const writeEnv = (filename, values) => writeFile(filename, Object.entries(values).map(([key, value]) => `${key}=${JSON.stringify(value)}\n`).join(''), { mode: 0o600 });
+const envText = values => Object.entries(values).map(([key, value]) => `${key}=${JSON.stringify(value)}\n`).join('');
+const writeEnv = (filename, values) => writeFile(filename, envText(values), { mode: 0o600 });
+
+async function publishEnv(filename, values, install = rename) {
+  const tmp = filename + '.' + randomUUID() + '.tmp';
+  try {
+    await writeFile(tmp, envText(values), { mode: 0o600, flag: 'wx', flush: true });
+    await install(tmp, filename);
+  } finally {
+    await unlink(tmp).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  }
+}
+
 const secret = () => randomBytes(32).toString('hex');
 export const isAccessProvisioningToken = token => typeof token === 'string' && /^[a-f\d]{64}$/i.test(token);
 const fixtureUuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-export function accessProvisioningEnv(local, worker, backend = {}) {
-  if (!local.managedAccess) throw new Error('Access provisioning requires the isolated 56540/56533 profile.');
-  const workerToken = worker.ACCESS_PROVISIONING_TOKEN;
-  const backendToken = backend.HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN;
-  const storedWorkerToken = isAccessProvisioningToken(workerToken) ? workerToken : null;
-  const storedBackendToken = isAccessProvisioningToken(backendToken) ? backendToken : null;
-  if (storedBackendToken && (backend.HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN !== local.origin ||
-      (storedWorkerToken && storedWorkerToken !== storedBackendToken))) {
-    throw new Error('The ignored Worker and backend access provisioning settings disagree.');
+async function canonicalAccessToken(local) {
+  const backend = await readEnv(envPath(local, 'access-provisioning'), null);
+  if (!backend) return null;
+  const token = backend.HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN;
+  if (backend.HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN !== local.origin || !isAccessProvisioningToken(token)) {
+    throw new Error('The isolated access provisioning handoff is invalid.');
   }
-  const token = storedWorkerToken ?? storedBackendToken ?? secret();
-  return {
-    worker: { ...worker, ACCESS_PROVISIONING_MANAGED: 'true', ACCESS_PROVISIONING_TOKEN: token },
-    backend: {
-      HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN: local.origin,
-      HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN: token,
-    },
-  };
+  return token;
+}
+
+export async function prepareAccessProvisioning(local, worker, accounts, { install = link, execute } = {}) {
+  if (!local.managedAccess) throw new Error('Access provisioning requires the isolated 56540/56533 profile.');
+  let token = await canonicalAccessToken(local);
+  if (!token) {
+    const candidate = isAccessProvisioningToken(worker.ACCESS_PROVISIONING_TOKEN) ? worker.ACCESS_PROVISIONING_TOKEN : secret();
+    try {
+      // A hard link installs only the complete file and cannot replace another initializer's choice.
+      await publishEnv(envPath(local, 'access-provisioning'), {
+        HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN: local.origin,
+        HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN: candidate,
+      }, install);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    token = await canonicalAccessToken(local);
+    if (!token) throw new Error('The isolated access provisioning handoff was not installed.');
+  }
+  await publishEnv(envPath(local, 'worker'), { ...worker, ACCESS_PROVISIONING_MANAGED: 'true', ACCESS_PROVISIONING_TOKEN: token });
+  await configureAccessProvisioning(local, accounts, token, { execute });
 }
 
 function localPsql(local, input, label) {
@@ -358,11 +382,7 @@ async function seed(local, keys, resetPasswords) {
   await rotateFixturePasswords(local, rotations);
   await writeEnv(accountsFile, saved);
   if (local.managedAccess) {
-    const backendFile = envPath(local, 'access-provisioning');
-    const provision = accessProvisioningEnv(local, worker, await readEnv(backendFile));
-    await writeEnv(workerFile, provision.worker);
-    await configureAccessProvisioning(local, fixtureAccountIds(saved), provision.worker.ACCESS_PROVISIONING_TOKEN);
-    await writeEnv(backendFile, provision.backend);
+    await prepareAccessProvisioning(local, worker, fixtureAccountIds(saved));
   } else {
     await writeEnv(workerFile, worker);
   }
@@ -412,11 +432,11 @@ async function serve(local) {
     throw new Error('Run hub-local:db before starting the Worker.');
   }
   if (local.managedAccess) {
-    if (credentials.ACCESS_PROVISIONING_MANAGED !== 'true' || !isAccessProvisioningToken(credentials.ACCESS_PROVISIONING_TOKEN)) {
+    const token = await canonicalAccessToken(local);
+    if (!token || credentials.ACCESS_PROVISIONING_MANAGED !== 'true' || credentials.ACCESS_PROVISIONING_TOKEN !== token) {
       throw new Error('Run hub-local:db to configure managed access provisioning before starting the Worker.');
     }
-    await configureAccessProvisioning(local, fixtureAccountIds(await readEnv(envPath(local, 'identities'))),
-      credentials.ACCESS_PROVISIONING_TOKEN, { verifyOnly: true });
+    await configureAccessProvisioning(local, fixtureAccountIds(await readEnv(envPath(local, 'identities'))), token, { verifyOnly: true });
   } else if (credentials.ACCESS_PROVISIONING_MANAGED === 'true') {
     throw new Error('Managed access provisioning requires the isolated 56540/56533 profile.');
   }

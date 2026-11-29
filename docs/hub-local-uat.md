@@ -53,6 +53,7 @@ npm.cmd run check:access-local
 | Component | Address or port |
 | --- | --- |
 | Production Line Worker | `http://127.0.0.1:56533` |
+| Hub UI return origin | `http://localhost:56531` |
 | Supabase API | `http://127.0.0.1:56541` |
 | PostgreSQL | `127.0.0.1:56542` |
 | Supabase shadow database configuration | `56543` |
@@ -62,7 +63,7 @@ The isolated project is `hhc-production-line-hub-56540`. Its Worker persistence 
 
 - `identities.env` holds the three synthetic app logins and UUIDs. The backend maps `creative` to `hub-uat-a@hamhang.test` and `executive` to `hub-uat-b@hamhang.test`. The protected synthetic primary Admin has no Hub provisioning mapping.
 - `worker.env` holds the Supabase values and enables managed mode with `ACCESS_PROVISIONING_MANAGED` and `ACCESS_PROVISIONING_TOKEN`. The database stores that token's SHA-256 digest.
-- `access-provisioning.env` provides `HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN` and `HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN`. Load it directly into the local Hub backend environment. The token authenticates the backend connector. The synthetic app logins are separate.
+- `access-provisioning.env` provides `HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN` and `HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN`. The bootstrap installs this file atomically and reuses its token on retries. Load it directly into the local Hub backend environment after database bootstrap succeeds. The token authenticates the backend connector. The synthetic app logins are separate.
 
 Managed mode makes the Hub Admin Console responsible for employee access changes. Production Line continues to authorize business actions at the source. The Worker checks the database and the stable private mappings before serving. Routine startup preserves the connector token, employee passwords, mappings, versions, and receipts. The checker reads the managed catalog and both identities, replays an `assign_role access` no-op for `creative`, and confirms current access through a fresh read. The no-op requires `creative` to already have access and records a receipt. The `56420` and `56440` profiles continue to serve the earlier unmanaged UAT flow.
 

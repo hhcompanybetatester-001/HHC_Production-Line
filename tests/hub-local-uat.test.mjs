@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rmdir } from 'node:fs/promises';
+import { link, mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
-import { accessProvisioningEnv, configureAccessProvisioning, envPath, hubBindingsEnv, localUat, seedFixtureMembers, supabaseConfig, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
+import { configureAccessProvisioning, envPath, hubBindingsEnv, localUat, prepareAccessProvisioning, seedFixtureMembers, supabaseConfig, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
 import { assertLoopbackPublications, loopbackContainerRequest, publishedServices, withLocalDocker, withLoopbackDocker } from '../tools/hub-local-docker.mjs';
 import { PGlite } from '@electric-sql/pglite';
 
@@ -180,6 +180,7 @@ test('the new access profile only permits the exact database and Worker tuple', 
   assert.equal(local.origin, 'http://127.0.0.1:56533');
   assert.equal(local.supabaseOrigin, 'http://127.0.0.1:56541');
   assert.equal(local.inspectorPort, 56544);
+  assert.equal(workerConfig(local).vars.HUB_UI_ORIGIN, 'http://localhost:56531');
   assert.equal(local.projectId, 'hhc-production-line-hub-56540');
   assert.match(envPath(local, 'access-provisioning'), /[\\/]\.wrangler[\\/]hub-local-56540[\\/]access-provisioning\.env$/);
   assert.match(supabaseConfig(local), /\[db\]\nport = 56542\nshadow_port = 56543/);
@@ -191,6 +192,7 @@ test('the new access profile only permits the exact database and Worker tuple', 
       assert.equal(legacy.managedAccess, false);
       assert.equal(legacy.inspectorPort, Number(worker) + 11);
       assert.equal(workerConfig(legacy).vars.ACCESS_PROVISIONING_MANAGED, undefined);
+      assert.equal(workerConfig(legacy).vars.HUB_UI_ORIGIN, 'http://localhost:56419');
     }
   }
   for (const [base, worker] of [['56540', undefined], ['56540', '56420'], ['56540', '56534'],
@@ -199,21 +201,72 @@ test('the new access profile only permits the exact database and Worker tuple', 
   }
 });
 
-test('the managed profile writes matching ignored Worker and backend env values and reuses its token', () => {
-  const local = localUat('56540', '56533');
-  const provision = accessProvisioningEnv(local, { SUPABASE_URL: local.supabaseOrigin });
-  assert.equal(provision.worker.ACCESS_PROVISIONING_MANAGED, 'true');
-  assert.equal(provision.worker.SUPABASE_URL, local.supabaseOrigin);
-  assert.deepEqual(Object.keys(provision.backend).sort(), [
-    'HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN', 'HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN',
+async function provisioningProfile(t) {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hhc-access-init-test-'));
+  const local = { ...localUat('56540', '56533'), stateDir };
+  t.after(async () => {
+    for (const name of ['worker', 'access-provisioning']) {
+      await unlink(envPath(local, name)).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    }
+    await rmdir(stateDir);
+  });
+  return {
+    local,
+    accounts: { A: randomUUID(), B: randomUUID(), ADMIN: randomUUID() },
+    worker: { SUPABASE_URL: local.supabaseOrigin },
+    load: name => readFile(envPath(local, name), 'utf8').then(parseEnv),
+  };
+}
+
+test('concurrent initializers publish one complete handoff and always write its token and DB digest', async t => {
+  const { local, accounts, worker, load } = await provisioningProfile(t);
+  const backendKey = 'HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN';
+  const ready = Promise.withResolvers();
+  const candidates = [];
+  const digests = [];
+  async function install(temp, destination) {
+    assert.equal(destination, envPath(local, 'access-provisioning'));
+    candidates.push(parseEnv(await readFile(temp, 'utf8'))[backendKey]);
+    if (candidates.length === 2) ready.resolve();
+    await ready.promise;
+    await link(temp, destination);
+  }
+  const execute = (_settings, input) => { digests.push(input.split(/\n\\bind |\n\\g\n/)[1].split(' ')[2]); };
+  await Promise.all([
+    prepareAccessProvisioning(local, worker, accounts, { install, execute }),
+    prepareAccessProvisioning(local, worker, accounts, { install, execute }),
   ]);
-  assert.equal(provision.backend.HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN, local.origin);
-  const workerToken = provision.worker.ACCESS_PROVISIONING_TOKEN;
-  assert.ok(/^[a-f\d]{64}$/.test(workerToken), 'expected a 64-hex connector credential');
-  assert.ok(provision.backend.HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN === workerToken, 'backend credential matches Worker');
-  assert.ok(accessProvisioningEnv(local, provision.worker).worker.ACCESS_PROVISIONING_TOKEN === workerToken, 'reuses the Worker credential');
-  assert.ok(accessProvisioningEnv(local, {}, provision.backend).worker.ACCESS_PROVISIONING_TOKEN === workerToken, 'recovers the ignored backend credential');
-  assert.throws(() => accessProvisioningEnv(localUat(), {}, provision.backend), /isolated/i);
+  const backend = await load('access-provisioning');
+  const configured = await load('worker');
+  const canonical = backend[backendKey];
+  assert.deepEqual(Object.keys(backend).sort(), ['HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN', backendKey]);
+  assert.equal(backend.HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN, local.origin);
+  assert.equal(candidates.length, 2);
+  assert.ok(candidates[0] !== candidates[1], 'both processes proposed a distinct candidate');
+  assert.ok(/^[a-f\d]{64}$/.test(canonical) && candidates.includes(canonical), 'one complete valid candidate won');
+  assert.equal(configured.ACCESS_PROVISIONING_MANAGED, 'true');
+  assert.equal(configured.SUPABASE_URL, local.supabaseOrigin);
+  assert.ok(configured.ACCESS_PROVISIONING_TOKEN === canonical, 'Worker uses the canonical credential');
+  assert.equal(digests.length, 2);
+  assert.ok(digests.every(digest => digest === createHash('sha256').update(canonical).digest('hex')),
+    'both processes only use the canonical digest');
+});
+
+test('a retry after setup failure reuses the published handoff and a first run preserves a valid legacy Worker token', async t => {
+  const { local, accounts, worker, load } = await provisioningProfile(t);
+  const token = createHash('sha256').update(randomUUID()).digest('hex');
+  await assert.rejects(prepareAccessProvisioning(local, { ...worker, ACCESS_PROVISIONING_TOKEN: token }, accounts, {
+    execute: () => { throw new Error('fixture setup interrupted'); },
+  }), /setup failed/i);
+  const handoff = await load('access-provisioning');
+  assert.ok(handoff.HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN === token, 'initialization preserves the previous Worker credential');
+  const staleToken = createHash('sha256').update(randomUUID()).digest('hex');
+  await prepareAccessProvisioning(local, { ...worker, ACCESS_PROVISIONING_TOKEN: staleToken }, accounts, {
+    install: () => assert.fail('a retry must reuse the existing handoff'),
+    execute: () => {},
+  });
+  assert.ok((await load('worker')).ACCESS_PROVISIONING_TOKEN === token, 'retry configures from the canonical handoff');
+  await assert.rejects(prepareAccessProvisioning(localUat(), worker, accounts), /isolated/i);
 });
 
 test('managed routine seed skips member inserts once the source guard is active', async () => {
