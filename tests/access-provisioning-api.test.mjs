@@ -91,14 +91,20 @@ test('Worker serves the exact gated catalog after an independent database readin
   assert.equal(response.status, 200);
   securityHeaders(response);
   assert.deepEqual(await response.json(), catalog);
-  for (const unavailable of [Response.json({ managed: false }), Response.json({ managed: true }, { status: 503 })]) {
+  const unavailableStatuses = [
+    ['unmanaged', Response.json({ managed: false })],
+    ['malformed managed type', Response.json({ managed: 'true' })],
+    ['failed HTTP status', Response.json({ managed: true }, { status: 503 })],
+    ['database bearer rejection', Response.json({ code: 'PT403', message: 'internal status check' }, { status: 403 })],
+  ];
+  for (const [reason, unavailable] of unavailableStatuses) {
     readiness = unavailable;
     const rejected = await request('/catalog');
-    assert.equal(rejected.status, 503);
+    assert.equal(rejected.status, 503, reason);
     securityHeaders(rejected);
     assert.deepEqual(await rejected.json(), { error: 'access_provisioning_unavailable' });
   }
-  assert.equal(ready.mock.callCount(), 3);
+  assert.equal(ready.mock.callCount(), 5);
 });
 
 test('managed configuration is mandatory and service credentials protect every route', async t => {

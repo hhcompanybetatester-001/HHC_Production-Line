@@ -118,6 +118,7 @@ export function accessProvisioningDatabase(call, readBody) {
     const upstream = await call('access_provisioning_' + operation, payload, token);
     const result = JSON.parse(await readUtf8(upstream, maximumSourceBytes, readBody));
     if (upstream.ok) return result;
+    if (operation === 'status') throw unavailable();
     // Only registered database failures can set the public status or error code.
     if (result?.code === 'PT404') throw new ProvisioningFailure(404, 'identity_not_found');
     if (result?.code === 'PT403') throw new ProvisioningFailure(403, 'identity_forbidden');
