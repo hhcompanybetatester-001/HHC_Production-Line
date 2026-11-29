@@ -13,6 +13,7 @@
     "hub-local:worker": "node tools/hub-local-uat.mjs worker",
     "hub-local:stop-db": "node tools/hub-local-uat.mjs stop-db",
     "check:hub-local": "node tools/check-hub-local-uat.mjs",
+    "check:access-local": "node tools/check-access-provisioning-uat.mjs",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs",
     "vendor:exports": "node tools/vendor-export-library.mjs",
     "deploy:uat": "wrangler deploy --config wrangler.planner-uat.jsonc"

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rmdir } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
@@ -10,8 +10,9 @@ import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
-import { hubBindingsEnv, localUat, supabaseConfig, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
-import { assertLoopbackPublications, loopbackContainerRequest, withLocalDocker, withLoopbackDocker } from '../tools/hub-local-docker.mjs';
+import { accessProvisioningEnv, configureAccessProvisioning, envPath, hubBindingsEnv, localUat, seedFixtureMembers, supabaseConfig, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
+import { assertLoopbackPublications, loopbackContainerRequest, publishedServices, withLocalDocker, withLoopbackDocker } from '../tools/hub-local-docker.mjs';
+import { PGlite } from '@electric-sql/pglite';
 
 test('rejects a remote Docker host before running discovery or an operation', async () => {
   const commands = [];
@@ -171,4 +172,134 @@ test('local Hub bindings preserve separate per-user tokens when loaded by a Hub 
     creative: { token: 'a.synthetic.token' }, executive: { token: 'b.synthetic.token' },
   });
   assert.throws(() => hubBindingsEnv(localUat(), { A: 'a.synthetic.token', B: 'a.synthetic.token' }), /distinct/);
+});
+
+test('the new access profile only permits the exact database and Worker tuple', () => {
+  const local = localUat('56540', '56533');
+  assert.equal(local.managedAccess, true);
+  assert.equal(local.origin, 'http://127.0.0.1:56533');
+  assert.equal(local.supabaseOrigin, 'http://127.0.0.1:56541');
+  assert.equal(local.inspectorPort, 56544);
+  assert.equal(local.projectId, 'hhc-production-line-hub-56540');
+  assert.match(envPath(local, 'access-provisioning'), /[\\/]\.wrangler[\\/]hub-local-56540[\\/]access-provisioning\.env$/);
+  assert.match(supabaseConfig(local), /\[db\]\nport = 56542\nshadow_port = 56543/);
+  assert.deepEqual(publishedServices(local).map(service => service.hostPort), ['56541', '56542']);
+
+  for (const base of ['56420', '56440']) {
+    for (const worker of ['56420', '56440']) {
+      const legacy = localUat(base, worker);
+      assert.equal(legacy.managedAccess, false);
+      assert.equal(legacy.inspectorPort, Number(worker) + 11);
+      assert.equal(workerConfig(legacy).vars.ACCESS_PROVISIONING_MANAGED, undefined);
+    }
+  }
+  for (const [base, worker] of [['56540', undefined], ['56540', '56420'], ['56540', '56534'],
+    ['56540', '56542'], ['56440', '56533'], ['56533', '56533'], ['56540', 'localhost:56533']]) {
+    assert.throws(() => localUat(base, worker), /port/i);
+  }
+});
+
+test('the managed profile writes matching ignored Worker and backend env values and reuses its token', () => {
+  const local = localUat('56540', '56533');
+  const provision = accessProvisioningEnv(local, { SUPABASE_URL: local.supabaseOrigin });
+  assert.equal(provision.worker.ACCESS_PROVISIONING_MANAGED, 'true');
+  assert.equal(provision.worker.SUPABASE_URL, local.supabaseOrigin);
+  assert.deepEqual(Object.keys(provision.backend).sort(), [
+    'HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN', 'HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN',
+  ]);
+  assert.equal(provision.backend.HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN, local.origin);
+  const workerToken = provision.worker.ACCESS_PROVISIONING_TOKEN;
+  assert.ok(/^[a-f\d]{64}$/.test(workerToken), 'expected a 64-hex connector credential');
+  assert.ok(provision.backend.HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN === workerToken, 'backend credential matches Worker');
+  assert.ok(accessProvisioningEnv(local, provision.worker).worker.ACCESS_PROVISIONING_TOKEN === workerToken, 'reuses the Worker credential');
+  assert.ok(accessProvisioningEnv(local, {}, provision.backend).worker.ACCESS_PROVISIONING_TOKEN === workerToken, 'recovers the ignored backend credential');
+  assert.throws(() => accessProvisioningEnv(localUat(), {}, provision.backend), /isolated/i);
+});
+
+test('managed routine seed skips member inserts once the source guard is active', async () => {
+  const profiles = Array.from({ length: 3 }, () => ({ user_id: randomUUID() }));
+  const existing = [...profiles];
+  const requests = [];
+  async function call(path, method, body) {
+    requests.push({ path, method, body });
+    return existing;
+  }
+  await seedFixtureMembers(localUat('56540', '56533'), profiles, call);
+  assert.deepEqual(requests.map(request => request.method), ['GET']);
+  assert.equal(requests[0].path, '/rest/v1/uat_members?select=user_id&user_id=in.(' +
+    profiles.map(({ user_id }) => user_id).join(',') + ')');
+
+  requests.length = 0;
+  existing.pop();
+  await seedFixtureMembers(localUat('56540', '56533'), profiles, call);
+  assert.deepEqual(requests.map(request => request.method), ['GET', 'POST']);
+  assert.deepEqual(requests[1].body, profiles.slice(-1));
+
+  requests.length = 0;
+  await seedFixtureMembers(localUat(), profiles, call);
+  assert.deepEqual(requests.map(request => request.method), ['POST']);
+  assert.deepEqual(requests[0].body, profiles);
+});
+
+test('private provisioning bootstrap preserves mappings and versions and fails safely on mismatch', async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  const local = localUat('56540', '56533');
+  const token = createHash('sha256').update(randomUUID()).digest('hex');
+  const digest = createHash('sha256').update(token).digest('hex');
+  const accounts = { A: randomUUID(), B: randomUUID(), ADMIN: randomUUID() };
+  await db.exec(`
+    create schema uat_private;
+    create table uat_private.access_provisioning_config(id boolean primary key, managed boolean, token_digest text);
+    insert into uat_private.access_provisioning_config values(true, false, null);
+    create table uat_private.access_provisioning_identity(
+      external_subject text primary key, user_id uuid not null unique, source_version integer default 1);
+  `);
+  const statements = [];
+  async function execute(settings, input) {
+    assert.equal(settings.projectId, local.projectId);
+    assert.ok(!input.includes(token), 'psql input must carry only the token digest');
+    const [prelude, bind, end] = input.split(/\n\\bind |\n\\g\n/);
+    const query = prelude.slice(prelude.lastIndexOf('\nselect ')).trim();
+    assert.match(query, /\$1.*\$2.*\$3/);
+    const values = bind.trim().split(' ');
+    assert.ok(!values.includes(accounts.ADMIN), 'protected primary Admin UUID is never bound');
+    statements.push(values);
+    await db.transaction(async tx => {
+      await tx.exec(prelude.slice(0, prelude.lastIndexOf('\nselect ')).replace(/^begin(?: read only)?;\n/, ''));
+      await tx.query(query, values);
+      await tx.exec('drop function pg_temp.bootstrap_access_provisioning(uuid, uuid, text, boolean)');
+      assert.equal(end.trim(), 'commit;');
+    });
+  }
+
+  await assert.rejects(configureAccessProvisioning(local, accounts, token, { execute, verifyOnly: true }), /readiness/i);
+  await configureAccessProvisioning(local, accounts, token, { execute });
+  const readMappings = () => db.query('select * from uat_private.access_provisioning_identity order by external_subject');
+  assert.deepEqual((await readMappings()).rows, [
+    { external_subject: 'creative', user_id: accounts.A, source_version: 1 },
+    { external_subject: 'executive', user_id: accounts.B, source_version: 1 },
+  ]);
+  assert.deepEqual((await db.query('select managed, token_digest from uat_private.access_provisioning_config')).rows,
+    [{ managed: true, token_digest: digest }]);
+  assert.ok(statements.every(values => values.includes(digest)), 'binds the SHA-256 digest');
+  await db.exec("update uat_private.access_provisioning_identity set source_version=17 where external_subject='creative'");
+  await configureAccessProvisioning(local, accounts, token, { execute });
+  await configureAccessProvisioning(local, accounts, token, { execute, verifyOnly: true });
+  const before = await readMappings();
+  assert.equal(before.rows[0].source_version, 17);
+
+  await assert.rejects(configureAccessProvisioning(local, { ...accounts, A: randomUUID() }, token, { execute }), /mapping/i);
+  assert.deepEqual(await readMappings(), before);
+  const beforeAdmin = statements.length;
+  await assert.rejects(configureAccessProvisioning(local, { ...accounts, A: accounts.ADMIN }, token, { execute }), /identity/i);
+  assert.equal(statements.length, beforeAdmin);
+
+  await assert.rejects(configureAccessProvisioning(local, accounts, token, {
+    execute: () => { throw new Error(token + ' ' + digest); },
+  }), error => {
+    assert.ok(!String(error).includes(token) && !String(error).includes(digest) && !error.cause,
+      'bootstrap failures never disclose the token, digest or psql details');
+    return true;
+  });
 });

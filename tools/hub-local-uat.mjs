@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
@@ -18,13 +18,15 @@ const identities = [
 
 export function localUat(port = '56420', workerPort = port) {
   const ports = ['56420', '56440'];
-  if (!ports.includes(String(port)) || !ports.includes(String(workerPort))) {
-    throw new Error('Use the isolated ports 56420 or 56440.');
+  const managedAccess = String(port) === '56540' && String(workerPort) === '56533';
+  if (!managedAccess && (!ports.includes(String(port)) || !ports.includes(String(workerPort)))) {
+    throw new Error('Use isolated ports 56420 or 56440, or database base 56540 with Worker port 56533.');
   }
   const base = Number(port);
   const origin = `http://${loopback}:${workerPort}`;
   const stateDir = join(root, '.wrangler', `hub-local-${base}`);
-  return { base, workerPort: Number(workerPort), origin, supabaseOrigin: `http://${loopback}:${base + 1}`, stateDir,
+  return { base, workerPort: Number(workerPort), inspectorPort: Number(workerPort) + 11, managedAccess,
+    origin, supabaseOrigin: `http://${loopback}:${base + 1}`, stateDir,
     projectId: `hhc-production-line-hub-${base}` };
 }
 
@@ -191,17 +193,91 @@ async function assertPortFree(port) {
 }
 
 export const envPath = (local, filename) => join(local.stateDir, filename + '.env');
-const readEnv = filename => readFile(filename, 'utf8').then(parseEnv).catch(error => {
+export const readEnv = filename => readFile(filename, 'utf8').then(parseEnv).catch(error => {
   if (error.code !== 'ENOENT') throw error;
   return {};
 });
 const writeEnv = (filename, values) => writeFile(filename, Object.entries(values).map(([key, value]) => `${key}=${JSON.stringify(value)}\n`).join(''), { mode: 0o600 });
 const secret = () => randomBytes(32).toString('hex');
+export const isAccessProvisioningToken = token => typeof token === 'string' && /^[a-f\d]{64}$/i.test(token);
+const fixtureUuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+export function accessProvisioningEnv(local, worker, backend = {}) {
+  if (!local.managedAccess) throw new Error('Access provisioning requires the isolated 56540/56533 profile.');
+  const workerToken = worker.ACCESS_PROVISIONING_TOKEN;
+  const backendToken = backend.HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN;
+  const storedWorkerToken = isAccessProvisioningToken(workerToken) ? workerToken : null;
+  const storedBackendToken = isAccessProvisioningToken(backendToken) ? backendToken : null;
+  if (storedBackendToken && (backend.HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN !== local.origin ||
+      (storedWorkerToken && storedWorkerToken !== storedBackendToken))) {
+    throw new Error('The ignored Worker and backend access provisioning settings disagree.');
+  }
+  const token = storedWorkerToken ?? storedBackendToken ?? secret();
+  return {
+    worker: { ...worker, ACCESS_PROVISIONING_MANAGED: 'true', ACCESS_PROVISIONING_TOKEN: token },
+    backend: {
+      HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN: local.origin,
+      HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN: token,
+    },
+  };
+}
+
+function localPsql(local, input, label) {
+  const db = publishedServices(local)[1].name;
+  return docker(local, ['exec', '-i', db, 'psql', '-X', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+    { capture: true, input, label });
+}
+
+export async function configureAccessProvisioning(local, { A, B, ADMIN }, token, { execute = localPsql, verifyOnly = false } = {}) {
+  if (!local.managedAccess || !isAccessProvisioningToken(token)) {
+    throw new Error('Access provisioning requires isolated state and a valid connector credential.');
+  }
+  if (![A, B, ADMIN].every(id => fixtureUuid.test(id)) || new Set([A, B, ADMIN]).size !== 3) {
+    throw new Error('Invalid local fixture identity for access provisioning.');
+  }
+  const digest = createHash('sha256').update(token).digest('hex');
+  const input = `begin;
+set local log_parameter_max_length = 0;
+set local log_parameter_max_length_on_error = 0;
+create function pg_temp.bootstrap_access_provisioning(creative_id uuid, executive_id uuid, credential_digest text, apply_setup boolean)
+returns void language plpgsql set search_path = '' as $provision$
+begin
+  if apply_setup then
+    perform pg_advisory_xact_lock(hashtextextended('uat_account_control',0));
+    insert into uat_private.access_provisioning_identity(external_subject, user_id)
+      values ('creative', creative_id), ('executive', executive_id)
+      on conflict (external_subject) do nothing;
+    update uat_private.access_provisioning_config set managed = true, token_digest = credential_digest
+      where id and (managed is distinct from true or token_digest is distinct from credential_digest);
+  end if;
+  if not exists (select 1 from uat_private.access_provisioning_identity where external_subject = 'creative' and user_id = creative_id)
+     or not exists (select 1 from uat_private.access_provisioning_identity where external_subject = 'executive' and user_id = executive_id) then
+    raise exception 'Local access provisioning fixture mapping mismatch';
+  end if;
+  if not exists (select 1 from uat_private.access_provisioning_config where id and managed and token_digest = credential_digest) then
+    raise exception 'Local access provisioning config is missing or invalid';
+  end if;
+end;
+$provision$;
+select pg_temp.bootstrap_access_provisioning($1::uuid, $2::uuid, $3::text, $4::boolean)
+\\bind ${A} ${B} ${digest} ${!verifyOnly}
+\\g
+commit;`;
+  try {
+    await execute(local, input, 'Local access provisioning');
+  } catch {
+    throw new Error(verifyOnly
+      ? 'Local access provisioning readiness failed. Run hub-local:db for profile 56540/56533 before starting the Worker.'
+      : 'Local access provisioning setup failed. Check the isolated migration, fixture mappings and database configuration.');
+  }
+}
+
+const fixtureAccountIds = saved => ({ A: saved.HUB_LOCAL_A_ID, B: saved.HUB_LOCAL_B_ID, ADMIN: saved.HUB_LOCAL_ADMIN_ID });
 
 async function rotateFixturePasswords(local, accounts) {
   if (!accounts.length) return;
   const credentialCalls = accounts.map(({ id, email, password }) => {
-    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
+    if (!fixtureUuid.test(id) ||
         !/^hub-uat-(?:a|b|admin)@hamhang\.test$/.test(email) || !/^[a-f0-9]{64}Aa7!$/.test(password)) {
       throw new Error('Refusing to rotate a non-fixture credential.');
     }
@@ -227,9 +303,20 @@ end;
 $rotate$;
 ${credentialCalls.join('\n')}
 commit;`;
-  const db = publishedServices(local)[1].name;
-  await docker(local, ['exec', '-i', db, 'psql', '-X', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
-    { capture: true, input, label: 'Managed fixture password rotation' });
+  await localPsql(local, input, 'Managed fixture password rotation');
+}
+
+export async function seedFixtureMembers(local, profiles, call) {
+  const path = '/rest/v1/uat_members';
+  if (local.managedAccess) {
+    const ids = profiles.map(({ user_id }) => user_id);
+    if (!ids.every(id => fixtureUuid.test(id))) throw new Error('Invalid local fixture member identity.');
+    // The managed member guard runs before PostgreSQL can ignore an insert conflict.
+    const existing = await call(path + '?select=user_id&user_id=in.(' + ids.join(',') + ')', 'GET');
+    const existingIds = new Set(existing.map(({ user_id }) => user_id));
+    profiles = profiles.filter(({ user_id }) => !existingIds.has(user_id));
+  }
+  if (profiles.length) await call(path + '?on_conflict=user_id', 'POST', profiles, 'resolution=ignore-duplicates,return=minimal');
 }
 
 async function seed(local, keys, resetPasswords) {
@@ -240,7 +327,7 @@ async function seed(local, keys, resetPasswords) {
         prefer },
       body: data === undefined ? undefined : JSON.stringify(data),
     });
-    if (!response.ok) throw new Error(`Synthetic fixture ${method} ${path.split('?')[0]} returned ${response.status}: ${(await response.text()).slice(0, 250)}`);
+    if (!response.ok) throw new Error(`Synthetic fixture ${method} ${path.split('?')[0]} returned ${response.status}.`);
     const text = await response.text();
     return text ? JSON.parse(text) : undefined;
   }
@@ -248,7 +335,7 @@ async function seed(local, keys, resetPasswords) {
   const accountsFile = envPath(local, 'identities');
   const saved = await readEnv(accountsFile);
   const workerFile = envPath(local, 'worker');
-  const worker = await readEnv(workerFile);
+  const worker = { ...await readEnv(workerFile), SUPABASE_URL: local.supabaseOrigin, SUPABASE_PUBLISHABLE_KEY: keys.publishable };
   const { users } = await call('/auth/v1/admin/users?per_page=100', 'GET');
   const profiles = [];
   const rotations = [];
@@ -267,10 +354,18 @@ async function seed(local, keys, resetPasswords) {
     const tabs = profile.system_role === 'admin' ? ['l', 'c', 's', 'd', 'w', 'e', 'ec', 'k', 'tm'] : ['w', 'c', 'd'];
     profiles.push({ user_id: user.id, department: 'Production Local UAT', planner_tabs: tabs, ...profile });
   }
-  await call('/rest/v1/uat_members?on_conflict=user_id', 'POST', profiles, 'resolution=ignore-duplicates,return=minimal');
+  await seedFixtureMembers(local, profiles, call);
   await rotateFixturePasswords(local, rotations);
   await writeEnv(accountsFile, saved);
-  await writeEnv(workerFile, { ...worker, SUPABASE_URL: local.supabaseOrigin, SUPABASE_PUBLISHABLE_KEY: keys.publishable });
+  if (local.managedAccess) {
+    const backendFile = envPath(local, 'access-provisioning');
+    const provision = accessProvisioningEnv(local, worker, await readEnv(backendFile));
+    await writeEnv(workerFile, provision.worker);
+    await configureAccessProvisioning(local, fixtureAccountIds(saved), provision.worker.ACCESS_PROVISIONING_TOKEN);
+    await writeEnv(backendFile, provision.backend);
+  } else {
+    await writeEnv(workerFile, worker);
+  }
   console.log((resetPasswords ? 'Reset all three synthetic account passwords. ' : '') +
     'Synthetic email accounts and Worker credentials are in ' + local.stateDir);
 }
@@ -310,17 +405,30 @@ async function database(local, resetPasswords = false) {
 }
 
 async function serve(local) {
-  await Promise.all([local.workerPort, local.workerPort + 11].map(assertPortFree));
+  await Promise.all([local.workerPort, local.inspectorPort].map(assertPortFree));
   await verifyPublications(local);
   const credentials = await readEnv(envPath(local, 'worker'));
   if (credentials.SUPABASE_URL !== local.supabaseOrigin || !credentials.SUPABASE_PUBLISHABLE_KEY) {
     throw new Error('Run hub-local:db before starting the Worker.');
   }
+  if (local.managedAccess) {
+    if (credentials.ACCESS_PROVISIONING_MANAGED !== 'true' || !isAccessProvisioningToken(credentials.ACCESS_PROVISIONING_TOKEN)) {
+      throw new Error('Run hub-local:db to configure managed access provisioning before starting the Worker.');
+    }
+    await configureAccessProvisioning(local, fixtureAccountIds(await readEnv(envPath(local, 'identities'))),
+      credentials.ACCESS_PROVISIONING_TOKEN, { verifyOnly: true });
+  } else if (credentials.ACCESS_PROVISIONING_MANAGED === 'true') {
+    throw new Error('Managed access provisioning requires the isolated 56540/56533 profile.');
+  }
+  const env = { ...local.dockerEnv, WRANGLER_SEND_METRICS: 'false' };
+  if (local.managedAccess) {
+    env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV = 'true';
+    env.CLOUDFLARE_INCLUDE_PROCESS_ENV = 'false';
+  }
   const wrangler = join(root, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
   await command(process.execPath, [wrangler, 'dev', '--config', join(local.stateDir, 'wrangler.json'), '--local',
-    '--ip', loopback, '--port', String(local.workerPort), '--inspector-port', String(local.workerPort + 11),
-    '--env-file', envPath(local, 'worker'), '--persist-to', join(local.stateDir, 'worker-state')],
-  { env: { ...local.dockerEnv, WRANGLER_SEND_METRICS: 'false' } });
+    '--ip', loopback, '--port', String(local.workerPort), '--inspector-port', String(local.inspectorPort),
+    '--env-file', envPath(local, 'worker'), '--persist-to', join(local.stateDir, 'worker-state')], { env });
 }
 
 function inspectDockerContext(context, env) {

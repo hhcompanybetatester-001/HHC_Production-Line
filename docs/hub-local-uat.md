@@ -31,6 +31,41 @@ The live regression command `npm.cmd run check:hub-local -- rotation` temporaril
 
 With Production Line running, use `npm.cmd run check:hub-local -- bindings` to sign in through the app and generate the ignored `.wrangler/hub-local-56420/hub-bindings.env` file. It provides `HHC_PRODUCTION_ORIGIN` and the server-side `HHC_PRODUCTION_BINDINGS_JSON` mapping from Hub creative to User A and executive to User B. Load this file in the local Hub backend process. Each bearer follows the local session lifetime. Regenerate the file before a joint test and reload the Hub backend when the sessions expire.
 
+## Managed access provisioning profile
+
+Use this profile only for Local UAT with synthetic identities. From the Production Line checkout root, run these PowerShell commands after installing the locked dependencies with `npm.cmd ci`.
+
+```powershell
+$env:HHC_HUB_LOCAL_PORT = '56540'
+$env:HHC_HUB_LOCAL_WORKER_PORT = '56533'
+npm.cmd run hub-local:db
+npm.cmd run hub-local:worker
+```
+
+Run the checker in a second PowerShell window from the same checkout.
+
+```powershell
+$env:HHC_HUB_LOCAL_PORT = '56540'
+$env:HHC_HUB_LOCAL_WORKER_PORT = '56533'
+npm.cmd run check:access-local
+```
+
+| Component | Address or port |
+| --- | --- |
+| Production Line Worker | `http://127.0.0.1:56533` |
+| Supabase API | `http://127.0.0.1:56541` |
+| PostgreSQL | `127.0.0.1:56542` |
+| Supabase shadow database configuration | `56543` |
+| Worker inspector | `127.0.0.1:56544` |
+
+The isolated project is `hhc-production-line-hub-56540`. Its Worker persistence and ignored env files are under `.wrangler/hub-local-56540/`.
+
+- `identities.env` holds the three synthetic app logins and UUIDs. The backend maps `creative` to `hub-uat-a@hamhang.test` and `executive` to `hub-uat-b@hamhang.test`. The protected synthetic primary Admin has no Hub provisioning mapping.
+- `worker.env` holds the Supabase values and enables managed mode with `ACCESS_PROVISIONING_MANAGED` and `ACCESS_PROVISIONING_TOKEN`. The database stores that token's SHA-256 digest.
+- `access-provisioning.env` provides `HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN` and `HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN`. Load it directly into the local Hub backend environment. The token authenticates the backend connector. The synthetic app logins are separate.
+
+Managed mode makes the Hub Admin Console responsible for employee access changes. Production Line continues to authorize business actions at the source. The Worker checks the database and the stable private mappings before serving. Routine startup preserves the connector token, employee passwords, mappings, versions, and receipts. The checker reads the managed catalog and both identities, replays an `assign_role access` no-op for `creative`, and confirms current access through a fresh read. The no-op requires `creative` to already have access and records a receipt. The `56420` and `56440` profiles continue to serve the earlier unmanaged UAT flow.
+
 ## Persistence check
 
 With the Worker listening, save one synthetic Work item through the app.
