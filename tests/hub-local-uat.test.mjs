@@ -10,7 +10,7 @@ import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
-import { configureAccessProvisioning, envPath, hubBindingsEnv, localUat, prepareAccessProvisioning, seedFixtureMembers, supabaseConfig, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
+import { configureAccessProvisioning, envPath, hubBindingsEnv, localUat, prepareAccessProvisioning, seedFixtureMembers, supabaseConfig, supabaseStartArgs, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
 import { assertLoopbackPublications, loopbackContainerRequest, publishedServices, withLocalDocker, withLoopbackDocker } from '../tools/hub-local-docker.mjs';
 import { PGlite } from '@electric-sql/pglite';
 
@@ -134,6 +134,17 @@ test('Hub Local UAT has its own Supabase project and rejects the existing shared
   assert.equal(localUat('56440').supabaseOrigin, 'http://127.0.0.1:56441');
   for (const bad of ['55321', '56321', '56421', 'https://localhost:56420', '65535']) {
     assert.throws(() => localUat(bad), /port/);
+  }
+});
+
+test('isolated Supabase startup excludes Realtime and retains the application services', () => {
+  const args = supabaseStartArgs('dedicated-loopback-network');
+  const excludeIndex = args.indexOf('-x');
+  assert.notEqual(excludeIndex, -1);
+  const exclusions = args[excludeIndex + 1].split(',');
+  assert.ok(exclusions.includes('realtime'), 'unused Supabase Realtime must be excluded');
+  for (const required of ['gotrue', 'auth', 'postgrest', 'storage-api', 'storage', 'kong']) {
+    assert.ok(!exclusions.includes(required), required + ' remains enabled');
   }
 });
 

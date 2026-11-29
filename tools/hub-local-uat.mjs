@@ -144,6 +144,11 @@ function supabase(local, args, dockerHost = local.dockerHost) {
   });
 }
 
+export function supabaseStartArgs(network) {
+  return ['start', '--network-id', network, '-x',
+    'imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor,realtime'];
+}
+
 async function verifyPublications(local) {
   const names = publishedServices(local).map(service => service.name);
   const data = await docker(local, ['inspect', '--format', '{{json .NetworkSettings.Ports}}', ...names], { capture: true });
@@ -409,9 +414,7 @@ async function database(local, resetPasswords = false) {
     console.log('Starting isolated Supabase ' + local.projectId + ' at ' + local.supabaseOrigin);
     const network = await dockerLoopbackNetwork(local);
     try {
-      await withLoopbackDocker(local, local.dockerHost, host => supabase(local, [
-        'start', '--network-id', network, '-x', 'imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor',
-      ], host));
+      await withLoopbackDocker(local, local.dockerHost, host => supabase(local, supabaseStartArgs(network), host));
       await verifyPublications(local);
     } catch (error) {
       await stopDatabase(local);
