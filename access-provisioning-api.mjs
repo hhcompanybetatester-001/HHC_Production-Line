@@ -9,7 +9,7 @@ const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const catalog = {
   applicationId: 'production',
   assignmentModel: 'multi_entitlement',
-  capabilities: ['read_actual', 'assign_role', 'revoke_role'],
+  capabilities: ['read_actual', 'assign_role', 'revoke_role', 'managed_mode_enforced'],
   entitlements: [
     { key: 'access', label: 'เข้าใช้ Production Line', risk: 'sensitive' },
     { key: 'co_admin', label: 'ผู้ดูแลร่วม Production Line', risk: 'privileged' },

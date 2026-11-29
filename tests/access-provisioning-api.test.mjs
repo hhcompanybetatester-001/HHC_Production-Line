@@ -23,7 +23,7 @@ const command = { type: 'assign_role', externalSubject: subject, role: 'planner_
 const catalog = {
   applicationId: 'production',
   assignmentModel: 'multi_entitlement',
-  capabilities: ['read_actual', 'assign_role', 'revoke_role'],
+  capabilities: ['read_actual', 'assign_role', 'revoke_role', 'managed_mode_enforced'],
   entitlements: [
     { key: 'access', label: 'เข้าใช้ Production Line', risk: 'sensitive' },
     { key: 'co_admin', label: 'ผู้ดูแลร่วม Production Line', risk: 'privileged' },
@@ -75,6 +75,7 @@ function securityHeaders(response) {
 
 test('Worker serves the exact gated catalog after an independent database readiness check', async t => {
   cryptoShim(t);
+  let readiness = Response.json({ managed: true });
   const ready = source(t, (url, options) => {
     assert.equal(url.href, backend + '/rest/v1/rpc/uat_access_provisioning_status');
     assert.equal(options.method, 'POST');
@@ -84,13 +85,20 @@ test('Worker serves the exact gated catalog after an independent database readin
     assert.equal(options.headers.get('x-access-provisioning-token'), serviceToken);
     assert.equal(options.headers.get('cookie'), null);
     assert.deepEqual(options.body, {});
-    return Response.json({ managed: true });
+    return readiness;
   });
   const response = await request('/catalog');
   assert.equal(response.status, 200);
   securityHeaders(response);
   assert.deepEqual(await response.json(), catalog);
-  assert.equal(ready.mock.callCount(), 1);
+  for (const unavailable of [Response.json({ managed: false }), Response.json({ managed: true }, { status: 503 })]) {
+    readiness = unavailable;
+    const rejected = await request('/catalog');
+    assert.equal(rejected.status, 503);
+    securityHeaders(rejected);
+    assert.deepEqual(await rejected.json(), { error: 'access_provisioning_unavailable' });
+  }
+  assert.equal(ready.mock.callCount(), 3);
 });
 
 test('managed configuration is mandatory and service credentials protect every route', async t => {
