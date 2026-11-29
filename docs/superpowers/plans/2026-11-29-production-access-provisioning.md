@@ -54,10 +54,13 @@ Test the only new allowed tuple: database base `56540`, Worker `56533`, API `565
 **Files:**
 - Modify: `tests/access-provisioning-db.test.mjs`
 - Modify: `tools/check-access-provisioning-uat.mjs`
+- Create: `tools/check-access-provisioning-live-uat.mjs`
+- Create: `tests/check-access-provisioning-live-uat.test.mjs`
+- Modify: `docs/hub-local-uat.md`
+- Modify: `package.json`
 
 With one retained browser/session identity, prove Planner action succeeds before a relevant entitlement revoke and fails after it. Prove general-task assignment remains business-owned, reviewer/approver maker-checker still applies, and access revoke invalidates the existing source session. Restart the isolated stack and confirm mapping, entitlements, versions, and receipts persist.
 
 ### Task 6: Full verification and handoff
 
 Run focused tests, `npm test`, the isolated database/Worker check, listener/publication checks, and Codex Browser against the normal UI entry. Inspect `git diff --check`, status, and secret/log output. Request independent code review, resolve findings, rerun the full suite, commit, and send Integration the SHA, checkout, non-secret env names, launcher commands, exact origin, catalog, supported/unsupported scopes, and disclosed five-minute media-ticket limitation.
-

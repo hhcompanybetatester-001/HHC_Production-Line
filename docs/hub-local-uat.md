@@ -50,6 +50,26 @@ $env:HHC_HUB_LOCAL_WORKER_PORT = '56533'
 npm.cmd run check:access-local
 ```
 
+The command above is non-mutating and is safe for routine readiness checks. Run the explicit synthetic acceptance separately when the isolated fixture is not being used by another tester.
+
+```powershell
+npm.cmd run check:access-local:acceptance
+```
+
+The tracked acceptance signs in through the normal application route, creates and completes one synthetic task, then proves that the same app session cannot create another task after `assign_tasks` is revoked and cannot read its profile after `access` is revoked. It also sends two commands with one `expectedVersion` and requires exactly one success and one conflict. A `finally` cleanup restores every tested entitlement to its starting state and retries completion of the synthetic task if an intermediate assertion fails. The command reads credentials only from the ignored fixture files and never prints a password, app session, or connector token.
+
+To reproduce the provisioning persistence check, record a credential-free fingerprint, restart only this isolated database profile, and compare a fresh source read. Keep the Worker terminal running; it reconnects after the database returns.
+
+```powershell
+npm.cmd run check:access-local:persistence:snapshot
+npm.cmd run hub-local:stop-db
+npm.cmd run hub-local:db
+npm.cmd run check:access-local:persistence:verify
+npm.cmd run check:access-local
+```
+
+The snapshot is stored under ignored `.wrangler/hub-local-56540/` state and contains only the source version, a SHA-256 fingerprint of the canonical entitlement readback, and a non-secret idempotency key/receipt pair for an `access` no-op. The verify command fails if the identity changes or replaying that exact command does not return the same receipt after restart.
+
 | Component | Address or port |
 | --- | --- |
 | Production Line Worker | `http://127.0.0.1:56533` |
@@ -65,7 +85,7 @@ The isolated project is `hhc-production-line-hub-56540`. Its Worker persistence 
 - `worker.env` holds the Supabase values and enables managed mode with `ACCESS_PROVISIONING_MANAGED` and `ACCESS_PROVISIONING_TOKEN`. The database stores that token's SHA-256 digest.
 - `access-provisioning.env` provides `HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN` and `HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN`. The bootstrap installs this file atomically and reuses its token on retries. Load it directly into the local Hub backend environment after database bootstrap succeeds. The token authenticates the backend connector. The synthetic app logins are separate.
 
-Managed mode makes the Hub Admin Console responsible for employee access changes. Production Line continues to authorize business actions at the source. The Worker checks the database and the stable private mappings before serving. Routine startup preserves the connector token, employee passwords, mappings, versions, and receipts. The checker reads the managed catalog and both identities, replays an `assign_role access` no-op for `creative`, and confirms current access through a fresh read. The no-op requires `creative` to already have access and records a receipt. The `56420` and `56440` profiles continue to serve the earlier unmanaged UAT flow.
+Managed mode makes the Hub Admin Console responsible for employee access changes. Production Line continues to authorize business actions at the source. The Worker checks the database and the stable private mappings before serving. Routine startup preserves the connector token, employee passwords, mappings, versions, and receipts. The routine checker reads the managed catalog and both identities, replays an `assign_role access` no-op for `creative`, and confirms current access through a fresh read. The no-op requires `creative` to already have access and records a receipt. The explicit acceptance and persistence commands above carry the reversible mutation and restart checks. The `56420` and `56440` profiles continue to serve the earlier unmanaged UAT flow.
 
 ## Persistence check
 

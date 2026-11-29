@@ -21,7 +21,7 @@ const backend = {
   HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN: token,
 };
 
-function mockSource(t, responses) {
+function mockSource(t, responses, options = {}) {
   const calls = [];
   const fetchImpl = async (url, options) => {
     const parsed = new URL(url);
@@ -36,7 +36,9 @@ function mockSource(t, responses) {
     return next instanceof Response ? next : Response.json(next);
   };
   const reports = [];
-  return { calls, reports, verify: () => runAccessProvisioningCheck(local, backend, { fetchImpl, report: line => reports.push(line) }) };
+  return { calls, reports, verify: () => runAccessProvisioningCheck(local, backend, {
+    fetchImpl, report: line => reports.push(line), ...options,
+  }) };
 }
 
 test('the access checker uses Worker routes, tests command idempotency, and confirms unchanged current access', async t => {
@@ -87,4 +89,16 @@ test('the checker fails closed on unmanaged catalog, missing mapping, or unconfi
     assert.equal(calls.length, count);
     assert.deepEqual(reports, []);
   }
+});
+
+test('the checker gives only the cold catalog request a bounded 30 second window', async t => {
+  const command = { outcome: 'already_applied', receiptId, sourceVersion: identity.sourceVersion };
+  const timeouts = [];
+  const timeoutSignal = milliseconds => {
+    timeouts.push(milliseconds);
+    return AbortSignal.abort();
+  };
+  const { verify } = mockSource(t, [catalog, identity, identity, command, command, identity], { timeoutSignal });
+  await verify();
+  assert.deepEqual(timeouts, [30_000, 10_000, 10_000, 10_000, 10_000, 10_000]);
 });

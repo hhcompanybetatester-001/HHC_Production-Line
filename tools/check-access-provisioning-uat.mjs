@@ -19,7 +19,9 @@ function assertProfile(local) {
   }
 }
 
-export async function runAccessProvisioningCheck(local, backend, { fetchImpl = fetch, report = console.log } = {}) {
+export async function runAccessProvisioningCheck(local, backend, {
+  fetchImpl = fetch, report = console.log, timeoutSignal = AbortSignal.timeout,
+} = {}) {
   assertProfile(local);
   const origin = backend.HHC_PRODUCTION_ACCESS_PROVISIONING_ORIGIN;
   if (origin !== profile.origin) throw new Error('The backend handoff must name the exact isolated Worker origin.');
@@ -36,7 +38,7 @@ export async function runAccessProvisioningCheck(local, backend, { fetchImpl = f
     try {
       response = await fetchImpl(origin + routes + path, {
         method: input ? 'POST' : 'GET', headers, body: input ? JSON.stringify(input) : undefined,
-        redirect: 'error', signal: AbortSignal.timeout(10_000),
+        redirect: 'error', signal: timeoutSignal(path === '/catalog' ? 30_000 : 10_000),
       });
     } catch {
       throw new Error(label + ' request failed.');

@@ -1,7 +1,7 @@
 # Production Line Access Provisioning Design
 
-**Date:** 2026-11-29  
-**Baseline:** `c2bd566`  
+**Date:** 2026-11-29
+**Baseline:** `c2bd566`
 **Scope:** isolated Local UAT with synthetic identities only
 
 ## Outcome
@@ -92,7 +92,8 @@ The protected primary Admin remains unchanged and outside employee provisioning 
 - `supabase/migrations/20261129093000_uat_access_provisioning.sql`: authoritative mapping/version/idempotency/audit, effective entitlement projection, transactional command, legacy DB guards.
 - `public/admin.js` and `public/admin.html`: managed notice and removal of legacy human access editors, while preserving identity recovery and team-group workflows.
 - `tools/hub-local-uat.mjs`: explicit isolated profile only: Worker `127.0.0.1:56533`, Supabase API/DB/shadow `56541/56542/56543`, inspector `56544`; secret files remain ignored.
-- `tools/check-access-provisioning-uat.mjs`: normal service-route contract and before/after action checks using synthetic identities.
+- `tools/check-access-provisioning-uat.mjs`: non-mutating normal service-route contract and idempotency readiness check.
+- `tools/check-access-provisioning-live-uat.mjs`: explicit reversible same-session revoke, version-conflict, task cleanup, and restart fingerprint acceptance using synthetic identities.
 - tests: API contract/security, SQL concurrency/idempotency/legacy denial, Admin UI managed state, bootstrap isolation, and real action revocation.
 
 ## Acceptance
@@ -103,4 +104,3 @@ The protected primary Admin remains unchanged and outside employee provisioning 
 4. An already signed-in synthetic user can perform an allowed native action; after scope revoke the same session is denied. After `access` revoke the session is invalidated.
 5. General task, Planner assignment, Workflow review/approval, maker-checker, checklist, and Review authorization rules remain source-owned.
 6. Fresh and incremental schema tests, focused tests, full `npm test`, isolated local restart/readback, and Codex Browser checks all pass.
-
