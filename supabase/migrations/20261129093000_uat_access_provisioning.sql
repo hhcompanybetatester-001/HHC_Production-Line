@@ -9,7 +9,7 @@ insert into uat_private.access_provisioning_config(id) values(true);
 create function uat_private.access_valid_subject(subject text) returns boolean
 language sql immutable set search_path = '' as $$
   -- Match the service contract's Unicode Cc and ECMAScript trim set independent of database locale.
-  select subject is not null and char_length(subject) between 1 and 160
+  select subject is not null and char_length(subject) between 1 and 160 and subject not in ('.','..')
      and subject collate "C" !~ U&'[/\0001-\001F\007F-\009F]'
      and subject = btrim(subject, U&' \00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')
 $$;
@@ -251,8 +251,7 @@ begin
     (entitlement_key='assign_tasks' and target.system_role='co_admin')) then
     raise exception 'entitlement_inherited' using errcode='PT422';
   end if;
-  if ((adding and entitlement_key in ('planner_access','planner_admin')) or
-    (not adding and entitlement_key='planner_admin' and target.planner_role='admin')) and
+  if adding and entitlement_key in ('planner_access','planner_admin') and
     (target.planner_person_id is null or target.planner_person_id collate "C" !~ '^[A-Za-z0-9_-]{1,100}$') then
     raise exception 'planner_person_required' using errcode='PT422';
   end if;

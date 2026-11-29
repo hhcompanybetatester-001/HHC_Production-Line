@@ -41,11 +41,11 @@ before(async () => {
   ({ db, as } = await createWorkflowFixture());
   await db.query("update public.uat_members set planner_tabs=array['w','l'], planner_role='none', can_assign_tasks=true where user_id=$1", [users.author]);
   await db.query("update public.uat_members set planner_role='none', planner_person_id='invalid person' where user_id=$1", [users.noWork]);
-  await db.query("update public.uat_members set planner_person_id='legacy invalid person' where user_id=$1", [users.backup]);
+  await db.query("update public.uat_members set planner_role='admin', planner_person_id='legacy invalid person' where user_id=$1", [users.backup]);
   await db.query('update public.uat_members set active=false,deleted_at=now() where user_id=$1', [users.successor]);
   await map(subject, users.author);
   await map('invalid-person', users.noWork);
-  await map('invalid-team-member', users.backup);
+  await map('legacy-planner', users.backup);
   await map('session-test', users.reviewA);
   await map('co-admin', users.planner);
   await enable(db);
@@ -67,9 +67,10 @@ test('each source RPC requires the backend credential, and mappings reject inval
     await assert.rejects(provisioning('identity', [subject], credential), forbidden);
     await assert.rejects(provisioning('command', ['assign_role', subject, 'co_admin', '1', randomUUID()], credential), forbidden);
   }
-  for (const id of ['a/b', ' x', 'x\u00a0', '\ufeffx', 'a\u0085b', '🎬'.repeat(161), '']) {
+  for (const id of ['.', '..', 'a/b', ' x', 'x\u00a0', '\ufeffx', 'a\u0085b', '🎬'.repeat(161), '']) {
     await assert.rejects(read(id), { code: 'PT422' });
-    await assert.rejects(map(id, users.reviewB));
+    await assert.rejects(map(id, users.reviewB), { code: '23514' });
+    await assert.rejects(change(id, 'assign_role', 'access', '1'), { code: 'PT422' });
   }
   const longest = '🎬'.repeat(160);
   await map(longest, users.reviewB);
@@ -126,7 +127,7 @@ test('commands record changed and no-op receipts, exact retries and immutable au
 test('inherited assignment does not change hidden direct grants and team access needs a valid row scope', async () => {
   await assert.rejects(change('invalid-person', 'assign_role', 'planner_access', '1'),
     { code: 'PT422', message: 'planner_person_required' });
-  await assert.rejects(change('invalid-team-member', 'assign_role', 'planner_access', '1'),
+  await assert.rejects(change('legacy-planner', 'assign_role', 'planner_access', '1'),
     { code: 'PT422', message: 'planner_person_required' });
   const inheritedNoop = await change('co-admin', 'assign_role', 'assign_tasks', '1');
   assert.equal(inheritedNoop.outcome, 'already_applied');
@@ -135,6 +136,24 @@ test('inherited assignment does not change hidden direct grants and team access 
   assert.ok(!(await read('co-admin')).entitlements.includes('assign_tasks'));
   await change('co-admin', 'assign_role', 'co_admin', '2');
   assert.ok((await read('co-admin')).entitlements.includes('assign_tasks'));
+});
+
+test('downgrading a historical Planner Admin immediately removes clip restoration from the same session', async () => {
+  await db.exec(`insert into uat_private.deleted_clip(clip,position,daily) values('{"id":"synthetic-clip"}',0,'[]')`);
+  const slice = () => native(users.backup,
+    "select public.uat_planner_slice('l',date '2026-11-01',date '2026-11-15') as value");
+  const before = await slice();
+  assert.equal(before.can_restore, true);
+  const result = await change('legacy-planner', 'revoke_role', 'planner_admin', '1');
+  assert.equal(result.outcome, 'applied');
+  assert.equal(result.sourceVersion, '2');
+  const { entitlements } = await read('legacy-planner');
+  assert.ok(entitlements.includes('planner_access'));
+  assert.ok(!entitlements.includes('planner_admin'));
+  const after = await slice();
+  assert.equal(after.can_restore, false);
+  await assert.rejects(native(users.backup, "select public.uat_planner_restore_scoped($1,'l') as value", [after.version]),
+    { code: '42501', message: 'planner_forbidden' });
 });
 
 test('SQL independently rejects invalid commands and serializes competing versions', async () => {
