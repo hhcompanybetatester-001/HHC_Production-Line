@@ -25,7 +25,7 @@ The effective employee authorization record is `public.uat_members`:
 
 ## Catalog
 
-`GET /api/access-provisioning/catalog` returns `applicationId: "production"`, `assignmentModel: "multi_entitlement"`, capabilities `read_actual`, `assign_role`, and `revoke_role`, and these source-approved keys:
+`GET /api/access-provisioning/catalog` returns `applicationId: "production"`, `assignmentModel: "multi_entitlement"`, capabilities `read_actual`, `assign_role`, `revoke_role`, and `managed_mode_enforced`, and these source-approved keys. The last capability is returned only after the database independently authenticates the connector and confirms managed mode; an unmanaged, mismatched, malformed, or unavailable status returns `503` and no catalog.
 
 | Key | Meaning | Risk |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ While managed mode is enabled:
 - Team-group editing remains a business directory operation.
 - Database wrappers reject direct authenticated calls to `uat_admin_update_user`, `uat_admin_bulk_planner_access`, `uat_account_creation_check`, and account registration when managed mode is on. Provisioning uses a separate secret-authenticated RPC, so connector outage cannot reopen the legacy path.
 
-The protected primary Admin remains unchanged. Soft deletion is not used for ordinary revocation; `access` only suspends/reactivates the membership and preserves history.
+The protected primary Admin remains unchanged and outside employee provisioning because it is the source break-glass identity, not an ordinary employee role. Managed mode still blocks that Admin, every Co-Admin, and every other human from changing employee access in Production Line. The provisioning bearer is a separate backend integration credential represented in Postgres only by its digest; it is not an employee service principal and grants no interactive session. Soft deletion is not used for ordinary revocation; `access` only suspends/reactivates the membership and preserves history. No project ownership transfer or business-assignment migration is added.
 
 ## File architecture
 
