@@ -132,6 +132,8 @@ export async function runAccessProvisioningAcceptance(local, backend, identities
 
   let taskId = null;
   let taskCompleted = false;
+  let taskTitle = null;
+  let taskDescription = null;
   let failure = null;
   const cleanupFailures = [];
   try {
@@ -141,10 +143,12 @@ export async function runAccessProvisioningAcceptance(local, backend, identities
     assert((await api.app(cookieA, '/api/me', 'Creative profile')).ok,
       'Creative normal session could not read its profile.');
 
-    const title = 'Access acceptance ' + randomId();
+    const taskMarker = randomId();
+    taskTitle = 'Access acceptance ' + taskMarker;
+    taskDescription = 'Synthetic Local UAT access acceptance [' + taskMarker + ']';
     const create = await api.app(cookieA, '/api/tasks', 'Task creation before revoke', {
       method: 'POST', body: JSON.stringify({
-        title, description: 'Synthetic Local UAT access acceptance', assignee_id: identities.HUB_LOCAL_B_ID,
+        title: taskTitle, description: taskDescription, assignee_id: identities.HUB_LOCAL_B_ID,
         due_at: new Date(Date.now() + 86_400_000).toISOString(),
       }),
     });
@@ -187,18 +191,36 @@ export async function runAccessProvisioningAcceptance(local, backend, identities
 
     await api.setRole('access', false);
     const deniedProfile = await api.app(cookieA, '/api/me', 'Profile after access revoke');
-    assert(!deniedProfile.ok, 'Existing app session remained usable after access revoke.');
+    assert(deniedProfile.status === 403,
+      'Profile after access revoke returned HTTP ' + deniedProfile.status + ' instead of the definitive 403 denial.');
     report('PASS same session denied after access revoke');
   } catch (error) {
     failure = safeFailure(error);
   } finally {
-    if (taskId && !taskCompleted) {
+    if (taskTitle && taskDescription && !taskCompleted) {
       try {
         const cookieB = await api.login(identities.HUB_LOCAL_B_EMAIL, identities.HUB_LOCAL_B_PASSWORD, 'Executive');
-        const complete = await api.app(cookieB, '/api/tasks/complete', 'Synthetic task cleanup', {
-          method: 'POST', body: JSON.stringify({ id: taskId, done: true }),
-        });
-        assert(complete.ok, 'Synthetic task cleanup returned HTTP ' + complete.status + '.');
+        let cleanupId = taskId;
+        if (!cleanupId) {
+          const list = await api.app(cookieB, '/api/tasks?active=1', 'Synthetic task recovery');
+          assert(list.ok, 'Synthetic task recovery returned HTTP ' + list.status + '.');
+          let value = null;
+          try { value = await list.json(); } catch {}
+          assert(Array.isArray(value?.tasks), 'Synthetic task recovery returned invalid task data.');
+          const matches = value.tasks.filter(task => task?.title === taskTitle && task?.description === taskDescription);
+          assert(matches.length <= 1, 'Synthetic task recovery found duplicate exact markers.');
+          if (matches.length === 1) {
+            assert(typeof matches[0].id === 'string' && matches[0].id,
+              'Synthetic task recovery found an invalid task ID.');
+            cleanupId = matches[0].id;
+          }
+        }
+        if (cleanupId) {
+          const complete = await api.app(cookieB, '/api/tasks/complete', 'Synthetic task cleanup', {
+            method: 'POST', body: JSON.stringify({ id: cleanupId, done: true }),
+          });
+          assert(complete.ok, 'Synthetic task cleanup returned HTTP ' + complete.status + '.');
+        }
       } catch (error) { cleanupFailures.push(safeFailure(error)); }
     }
     for (const role of [...candidates.slice(0, 2), 'assign_tasks', 'access']) {

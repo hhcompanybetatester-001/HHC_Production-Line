@@ -22,12 +22,18 @@ const identities = {
   HUB_LOCAL_B_ID: '00000000-0000-4000-8000-000000000002',
 };
 
-function liveFixture({ failDeniedCreate = false, failCompleteOnce = false } = {}) {
-  const original = ['access', 'assign_tasks', 'planner_tab_w'];
+function liveFixture({
+  failDeniedCreate = false, failCompleteOnce = false, profileDeniedStatus = 403,
+  ambiguousCreate = null, initialEntitlements = ['access', 'assign_tasks', 'planner_tab_w'],
+  unrelatedTasks = [],
+} = {}) {
+  const original = [...initialEntitlements];
   const entitlements = new Set(original);
   let version = 1;
   let taskCompleted = false;
   let completionAttempts = 0;
+  let createdTasks = 0;
+  const tasks = unrelatedTasks.map(task => ({ ...task }));
   const calls = [];
   const reports = [];
   const response = (body, init) => Response.json(body, init);
@@ -60,19 +66,32 @@ function liveFixture({ failDeniedCreate = false, failCompleteOnce = false } = {}
       return response({ ok: true }, { headers: { 'set-cookie': 'hamhang_dev_session=' + session + '; Path=/; HttpOnly' } });
     }
     if (parsed.pathname === '/api/me') {
-      return entitlements.has('access') ? response({ user_id: 'creative' }) : response({ error: 'sign_in_required' }, { status: 401 });
+      return entitlements.has('access') ? response({ user_id: 'creative' }) :
+        response({ error: profileDeniedStatus === 403 ? 'forbidden' : 'source_unavailable' }, { status: profileDeniedStatus });
     }
     if (parsed.pathname === '/api/tasks' && options.method === 'POST') {
       if (!entitlements.has('access') || !entitlements.has('assign_tasks')) {
         return response({ error: 'forbidden' }, { status: failDeniedCreate ? 500 : 403 });
       }
-      return response({ id: 'task:acceptance' }, { status: 201 });
+      const task = { id: 'task:acceptance:' + (++createdTasks), title: body.title,
+        description: body.description, done: false };
+      tasks.push(task);
+      if (ambiguousCreate === 'lost') throw new Error('connection lost after commit');
+      if (ambiguousCreate === 'malformed') return response({}, { status: 201 });
+      return response({ id: task.id }, { status: 201 });
+    }
+    if (parsed.pathname === '/api/tasks' && (!options.method || options.method === 'GET')) {
+      assert.equal(headers.get('cookie'), 'hamhang_dev_session=session-b');
+      return response({ tasks: tasks.filter(task => !task.done) });
     }
     if (parsed.pathname === '/api/tasks/complete') {
       assert.equal(headers.get('cookie'), 'hamhang_dev_session=session-b');
       completionAttempts++;
       if (failCompleteOnce && completionAttempts === 1) return response({ error: 'temporary' }, { status: 503 });
-      taskCompleted = true;
+      const task = tasks.find(item => item.id === body.id);
+      assert.ok(task, 'completes only an existing fixture task');
+      task.done = true;
+      taskCompleted = task.id.startsWith('task:acceptance:');
       return response({ ok: true });
     }
     throw new Error('unexpected request ' + parsed.pathname);
@@ -83,7 +102,7 @@ function liveFixture({ failDeniedCreate = false, failCompleteOnce = false } = {}
     fetchImpl,
     report: line => reports.push(line),
     randomId: (() => { let value = 0; return () => 'acceptance-' + (++value); })(),
-    taskCompleted: () => taskCompleted,
+    taskCompleted: () => taskCompleted, tasks,
   };
 }
 
@@ -116,6 +135,33 @@ test('live acceptance restores roles and completes its task when a post-revoke a
 test('live acceptance retries cleanup in finally after its first task completion fails', async () => {
   const fixture = liveFixture({ failCompleteOnce: true });
   await assert.rejects(runAccessProvisioningAcceptance(local, backend, identities, fixture), /cleanup.*503/i);
+  assert.deepEqual([...fixture.entitlements].sort(), [...fixture.original].sort());
+  assert.equal(fixture.taskCompleted(), true);
+});
+
+test('a 503 profile response does not prove access revoke and cleanup still restores roles', async () => {
+  const fixture = liveFixture({ profileDeniedStatus: 503 });
+  await assert.rejects(runAccessProvisioningAcceptance(local, backend, identities, fixture), /access revoke.*503/i);
+  assert.deepEqual([...fixture.entitlements].sort(), [...fixture.original].sort());
+  assert.equal(fixture.taskCompleted(), true);
+});
+
+test('ambiguous committed task creation finds and completes only its exact marker before surfacing failure', async () => {
+  const unrelated = { id: 'task:unrelated', title: 'Access acceptance',
+    description: 'Synthetic Local UAT access acceptance unrelated', done: false };
+  const fixture = liveFixture({ ambiguousCreate: 'lost', initialEntitlements: ['planner_tab_w'],
+    unrelatedTasks: [unrelated] });
+  await assert.rejects(runAccessProvisioningAcceptance(local, backend, identities, fixture), /creation before revoke.*failed/i);
+  assert.deepEqual([...fixture.entitlements].sort(), [...fixture.original].sort());
+  assert.equal(fixture.tasks.find(task => task.id === unrelated.id).done, false, 'leaves unrelated task untouched');
+  assert.equal(fixture.tasks.filter(task => task.id.startsWith('task:acceptance:') && task.done).length, 1);
+  const output = fixture.reports.join('\n');
+  assert.doesNotMatch(output, new RegExp(connectorToken + '|' + secretPassword + '|session-[ab]'));
+});
+
+test('malformed 201 task response still recovers the exact committed task and fails honestly', async () => {
+  const fixture = liveFixture({ ambiguousCreate: 'malformed' });
+  await assert.rejects(runAccessProvisioningAcceptance(local, backend, identities, fixture), /did not return.*source ID/i);
   assert.deepEqual([...fixture.entitlements].sort(), [...fixture.original].sort());
   assert.equal(fixture.taskCompleted(), true);
 });
