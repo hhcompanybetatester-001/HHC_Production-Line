@@ -381,3 +381,115 @@ test('bulk account updates forward the actor’s session and requested changes t
   assert.deepEqual(await response.json(), { updated_count: 1 });
 });
 
+test('Hub-managed access denies every legacy mutation before reading the body or calling upstream', async t => {
+  const upstream = t.mock.method(globalThis, 'fetch', () => {
+    throw new Error('legacy account upstream called');
+  });
+  const env = { ACCESS_PROVISIONING_MANAGED: 'true' };
+  let bodyReads = 0;
+  for (const [method, path] of [
+    ['POST', '/api/admin/users'],
+    ['PUT', '/api/admin/users'],
+    ['PUT', '/api/admin/users/bulk'],
+  ]) {
+    for (const actor of ['primary-admin', 'co-admin']) {
+      const request = new Request(origin + path, {
+        method, headers: { origin, cookie: '__Host-hamhang_session=' + actor },
+        body: 'invalid JSON',
+      });
+      const stream = request.body;
+      Object.defineProperty(request, 'body', { get() { bodyReads++; return stream; } });
+      const response = await worker.fetch(request, env);
+      assert.equal(response.status, 403, method + ' ' + path + ' (' + actor + ')');
+      assert.deepEqual(await response.json(), { error: 'access_managed_by_hub' });
+    }
+  }
+  assert.equal(bodyReads, 0);
+  assert.equal(upstream.mock.callCount(), 0);
+});
+
+test('unmanaged legacy account mutations retain their actor, upstream payloads and response', async t => {
+  const target = '00000000-0000-4000-8000-000000000002';
+  const env = { ACCESS_PROVISIONING_MANAGED: 'TRUE', SUPABASE_URL: 'https://supabase.example.test',
+    SUPABASE_PUBLISHABLE_KEY: 'test' };
+  const headers = { origin, cookie: '__Host-hamhang_session=test.jwt.token' };
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url.pathname, options.headers.authorization, JSON.parse(options.body)]);
+    return Response.json({ fixture: true });
+  });
+  const create = { username: 'synthetic', full_name: 'Synthetic user', department: 'Fixture' };
+  const update = { target_id: target, changes: { can_assign_tasks: true } };
+  const bulk = { target_ids: [target], action: 'revoke_tabs', planner_tabs: ['k'] };
+  for (const [method, suffix, payload, status] of [
+    ['POST', '', create, 201], ['PUT', '', update, 200], ['PUT', '/bulk', bulk, 200],
+  ]) {
+    const response = await worker.fetch(new Request(origin + '/api/admin/users' + suffix, {
+      method, headers, body: JSON.stringify(payload),
+    }), env);
+    assert.equal(response.status, status);
+    assert.equal(await response.text(), '{"fixture":true}');
+  }
+  assert.deepEqual(calls, [
+    ['/functions/v1/uat-accounts', 'Bearer test.jwt.token', { ...create, action: 'create' }],
+    ['/rest/v1/rpc/uat_admin_update_user', 'Bearer test.jwt.token', update],
+    ['/rest/v1/rpc/uat_admin_bulk_planner_access', 'Bearer test.jwt.token',
+      { target_ids: [target], access_action: 'revoke_tabs', requested_tabs: ['k'] }],
+  ]);
+});
+
+test('managed access preserves roster, credential recovery and team-group routes', async t => {
+  const target = '00000000-0000-4000-8000-000000000002';
+  const group = '00000000-0000-4000-8000-000000000003';
+  const env = { ACCESS_PROVISIONING_MANAGED: 'true', APP_ENV: 'UAT', APP_MODULES: 'planner',
+    SUPABASE_URL: 'https://supabase.example.test', SUPABASE_PUBLISHABLE_KEY: 'test',
+    SETUP_WORKER_KEY: 'a'.repeat(64), SETUP_RATE_LIMIT: { limit: () => ({ success: true }) } };
+  const headers = { origin, cookie: '__Host-hamhang_session=test.jwt.token' };
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.headers.authorization, 'Bearer test.jwt.token');
+    calls.push([url.pathname.split('/').at(-1), JSON.parse(options.body)]);
+    return Response.json({});
+  });
+  for (const [method, path, payload, status] of [
+    ['GET', '/users', undefined, 200],
+    ['GET', '/people', undefined, 200],
+    ['GET', '/users/password-history', undefined, 200],
+    ['POST', '/users/password-reset', { target_id: target }, 200],
+    ['GET', '/team-groups', undefined, 200],
+    ['POST', '/team-groups', { name: 'Synthetic group', member_ids: [target] }, 201],
+    ['PUT', '/team-groups', { id: group, name: 'Renamed group', member_ids: [] }, 200],
+    ['DELETE', '/team-groups', { id: group }, 200],
+  ]) {
+    const response = await worker.fetch(new Request(origin + '/api/admin' + path, {
+      method, headers, body: JSON.stringify(payload),
+    }), env);
+    assert.equal(response.status, status, method + ' ' + path);
+  }
+  assert.deepEqual(calls, [
+    ['uat_admin_users', {}],
+    ['uat_admin_people', {}],
+    ['uat_admin_password_history', {}],
+    ['uat_account_reset_password', { target_id: target }],
+    ['uat_admin_team_groups', {}],
+    ['uat_admin_save_team_group', { target_id: null, group_name: 'Synthetic group', member_ids: [target] }],
+    ['uat_admin_save_team_group', { target_id: group, group_name: 'Renamed group', member_ids: [] }],
+    ['uat_admin_delete_team_group', { target_id: group }],
+  ]);
+});
+
+test('the session profile exposes the managed-mode boolean without provisioning configuration', async t => {
+  const profile = { user_id: 'synthetic', system_role: 'co_admin' };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(profile));
+  const env = { SUPABASE_URL: 'https://supabase.example.test', SUPABASE_PUBLISHABLE_KEY: 'test',
+    ACCESS_PROVISIONING_TOKEN: 'fixture-connector-token' };
+  const request = () => new Request(origin + '/api/me', {
+    headers: { cookie: '__Host-hamhang_session=test.jwt.token' },
+  });
+  for (const configured of ['true', 'false', undefined]) {
+    const response = await worker.fetch(request(), { ...env, ACCESS_PROVISIONING_MANAGED: configured });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ...profile, access_managed: configured === 'true', can_reset_password: false });
+  }
+});
+

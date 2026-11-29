@@ -554,6 +554,13 @@ async function redeemHubLaunch(request, env, url) {
 async function api(request, env, url, ctx) {
   const { pathname } = url;
   const { method } = request;
+  const accessManaged = env.ACCESS_PROVISIONING_MANAGED === 'true';
+  if (accessManaged && (
+    (pathname === '/api/admin/users' && (method === 'POST' || method === 'PUT')) ||
+    (pathname === '/api/admin/users/bulk' && method === 'PUT')
+  )) {
+    throw new Failure(403, 'access_managed_by_hub');
+  }
   if (isAccessProvisioningApi(pathname)) {
     const database = accessProvisioningDatabase(env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY
       ? (name, payload, token) => supabase(env, '/rest/v1/rpc/uat_' + name, {
@@ -671,7 +678,8 @@ async function api(request, env, url, ctx) {
   if (pathname === '/api/me' && method === 'GET') {
     const profile = visibleProfile(await rpc(env, token, 'profile'), env);
     return json(['admin', 'co_admin'].includes(profile?.system_role)
-      ? { ...profile, can_reset_password: passwordActivationConfigured(env) } : profile);
+      ? { ...profile, can_reset_password: passwordActivationConfigured(env), access_managed: accessManaged }
+      : { ...profile, access_managed: accessManaged });
   }
   if (pathname === '/api/tasks' && method === 'GET') {
     const view = url.searchParams.get('active') === '1' ? 'tasks_active' : 'tasks';

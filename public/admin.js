@@ -3,12 +3,14 @@
   const search = document.getElementById('user-search');
   const stateFilter = document.getElementById('user-state-filter');
   const empty = document.getElementById('user-empty');
+  const bulkTools = document.getElementById('bulk-access-tools');
   const bulkSelectVisible = document.getElementById('bulk-select-visible');
   const bulkClear = document.getElementById('bulk-clear');
   const bulkCount = document.getElementById('bulk-count');
   const bulkForm = document.getElementById('bulk-access-form');
   const bulkAction = document.getElementById('bulk-access-action');
   const message = document.getElementById('admin-message');
+  const accessManagedNotice = document.getElementById('access-managed-notice');
   const form = document.getElementById('user-form');
   const openForm = document.getElementById('open-user-form');
   const activationDialog = document.getElementById('activation-dialog');
@@ -31,6 +33,7 @@
   const newGroup = document.getElementById('new-team-group');
   const deleteGroup = document.getElementById('delete-team-group');
   let currentUser;
+  let accessManaged = false;
   let roster = [];
   let users = [];
   let groups = [];
@@ -213,6 +216,21 @@
       return card;
     }
 
+    if (!accessManaged) body.append(accessSettings(user, self));
+    if (!self && user.active) {
+      const reset = button('รีเซ็ตรหัสผ่าน');
+      reset.setAttribute('aria-label', 'รีเซ็ตรหัสผ่าน ' + user.username);
+      const credentials = element('div', undefined, 'row actions');
+      credentials.append(reset);
+      reset.disabled = currentUser.can_reset_password !== true;
+      if (reset.disabled) credentials.append(element('span', 'รีเซ็ตไม่ได้ขณะระบบตั้งรหัสผ่านใหม่ยังไม่พร้อม', 'muted'));
+      else reset.addEventListener('click', () => void resetPassword(user, reset));
+      body.append(credentials);
+    }
+    return card;
+  }
+
+  function accessSettings(user, self) {
     const settings = element('form', undefined, 'edit user-settings');
     const grid = element('div', undefined, 'field-grid');
     const role = selectField('system_role', 'สิทธิ์จัดการบัญชี',
@@ -279,18 +297,7 @@
       actions.append(toggle, remove);
     }
     settings.append(actions);
-    body.append(settings);
-    if (!self && user.active) {
-      const reset = button('รีเซ็ตรหัสผ่าน');
-      reset.setAttribute('aria-label', 'รีเซ็ตรหัสผ่าน ' + user.username);
-      const credentials = element('div', undefined, 'row actions');
-      credentials.append(reset);
-      reset.disabled = currentUser.can_reset_password !== true;
-      if (reset.disabled) credentials.append(element('span', 'รีเซ็ตไม่ได้ขณะระบบตั้งรหัสผ่านใหม่ยังไม่พร้อม', 'muted'));
-      else reset.addEventListener('click', () => void resetPassword(user, reset));
-      body.append(credentials);
-    }
-    return card;
+    return settings;
   }
 
   const bulkTabFields = plannerTabFields([], 'แท็บที่จะเปลี่ยนสิทธิ์');
@@ -302,7 +309,7 @@
 
   function accountRow(user, openId) {
     const row = element('div', undefined, 'account-row');
-    const canSelect = selectable(user);
+    const canSelect = !accessManaged && selectable(user);
     const choice = element(canSelect ? 'label' : 'div', undefined, 'bulk-account-choice');
     if (canSelect) {
       const input = element('input', undefined, 'bulk-account-checkbox');
@@ -324,6 +331,7 @@
   }
 
   function refreshBulkSelection() {
+    if (accessManaged) return;
     const visible = [...list.querySelectorAll('.bulk-account-checkbox')];
     visible.forEach(input => { input.checked = bulkSelection.has(input.value); });
     const count = bulkSelection.size;
@@ -388,7 +396,7 @@
   });
   bulkForm.addEventListener('submit', async event => {
     event.preventDefault();
-    if (busy || !bulkSelection.size) return;
+    if (accessManaged || busy || !bulkSelection.size) return;
     const selectedIds = [...bulkSelection];
     const action = bulkAction.value;
     const tabs = isTabAction(action) ? bulkTabFields.selected() : [];
@@ -537,6 +545,7 @@
   });
 
   function toggleForm(show) {
+    if (accessManaged) return;
     form.hidden = !show;
     openForm.setAttribute('aria-expanded', String(show));
     if (show) form.elements.username.focus();
@@ -547,6 +556,7 @@
   document.getElementById('close-user-form').addEventListener('click', () => toggleForm(false));
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (accessManaged) return;
     const data = Object.fromEntries(new FormData(form));
     const control = event.submitter || form.querySelector('[type="submit"]');
     await submit(control, async () => {
@@ -579,10 +589,13 @@
         updateMessage('บัญชีนี้ไม่มีสิทธิ์จัดการผู้ใช้', true);
         return;
       }
+      accessManaged = currentUser.access_managed === true;
+      accessManagedNotice.hidden = !accessManaged;
       passwordHistory.hidden = false;
-      roster = await uatRequest('/admin/people');
+      if (!accessManaged) roster = await uatRequest('/admin/people');
       await loadUsers();
-      openForm.hidden = false;
+      openForm.hidden = accessManaged;
+      bulkTools.hidden = accessManaged;
       updateMessage('');
       groupPanel.hidden = false;
       await loadGroups().catch(error => showGroupMessage(error.message, true));

@@ -33,6 +33,7 @@
       <button type="button" id="open-user-form" class="primary" aria-expanded="false" aria-controls="user-form" hidden>สร้างบัญชี</button>
     </div>
     <p class="feedback" id="admin-message" role="status"></p>
+    <p class="feedback" id="access-managed-notice" hidden>สิทธิ์การเข้าใช้และบทบาทพนักงานจัดการผ่าน Hamhang Hub Admin Console เท่านั้น</p>
     <form id="user-form" class="panel edit spaced-panel" hidden>
       <div class="field-grid">
         <label>Username<input name="username" required minlength="3" maxlength="50" autocapitalize="none" spellcheck="false" autocomplete="off"></label>
@@ -91,7 +92,7 @@
           <select id="user-group-filter"><option value="">ทุกกลุ่ม</option></select>
         </div>
       </div>
-      <div class="bulk-access-tools row">
+      <div class="bulk-access-tools row" id="bulk-access-tools" hidden>
         <button type="button" id="bulk-select-visible">เลือกทุกบัญชีที่แสดง</button>
         <button type="button" id="bulk-clear" disabled>ล้างการเลือกบัญชี</button>
         <span id="bulk-count" class="muted" role="status">เลือก 0 บัญชี</span>
