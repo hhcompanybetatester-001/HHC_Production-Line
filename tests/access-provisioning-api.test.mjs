@@ -203,6 +203,7 @@ test('command validation rejects invalid or extra fields, malformed JSON and inv
     { ...command, extra: true }, { type: command.type },
     { ...command, type: 'rewrite_role' }, { ...command, role: 'planner_person_id' },
     { ...command, externalSubject: 'staff/one' }, { ...command, externalSubject: 'staff\n' },
+    { ...command, externalSubject: '.' }, { ...command, externalSubject: '..' },
     { ...command, externalSubject: ' staff' }, { ...command, externalSubject: '\ud800' },
     { ...command, externalSubject: '😀'.repeat(161) },
     { ...command, expectedVersion: 0 }, { ...command, expectedVersion: '' },
@@ -311,4 +312,50 @@ test('source failures and unusable replies produce safe errors without leaking a
   }
   assert.equal(log.mock.callCount(), 0);
   assert.equal(warn.mock.callCount(), 0);
+});
+
+for (const status of [200, 409]) {
+  test(`oversized streamed source reply with status ${status} is stopped and becomes a sanitized 503`, async t => {
+    cryptoShim(t);
+    let cancelled = false;
+    source(t, () => {
+      const fields = status === 200
+        ? { outcome: 'applied', entitlements: ['access'], sourceVersion: '1' }
+        : { code: 'PT409' };
+      const encoder = new TextEncoder();
+      const padding = encoder.encode('a'.repeat(40_000));
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(JSON.stringify(fields).slice(0, -1) + ',"private":"'));
+          controller.enqueue(padding);
+          controller.enqueue(padding);
+          controller.enqueue(encoder.encode('"}'));
+          controller.close();
+        },
+        cancel() { cancelled = true; },
+      });
+      return new Response(stream, { status });
+    });
+    const response = await request('/identities/alice');
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: 'access_provisioning_unavailable' });
+    securityHeaders(response);
+    assert.equal(cancelled, true);
+  });
+}
+
+test('identity readback permits all distinct catalog keys and rejects repeated entitlement keys', async t => {
+  cryptoShim(t);
+  let entitlements = catalog.entitlements.map(({ key }) => key);
+  source(t, () => Response.json({ outcome: 'applied', sourceVersion: '1', entitlements }));
+  const valid = await request('/identities/alice');
+  assert.equal(valid.status, 200);
+  assert.deepEqual(await valid.json(), { outcome: 'applied', sourceVersion: '1', entitlements });
+  for (const invalid of [['access', 'access'], [...entitlements, 'access']]) {
+    entitlements = invalid;
+    const response = await request('/identities/alice');
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: 'access_provisioning_unavailable' });
+    securityHeaders(response);
+  }
 });

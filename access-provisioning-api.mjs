@@ -1,6 +1,7 @@
 const prefix = '/api/access-provisioning';
 const identityPrefix = prefix + '/identities/';
 const maximumCommandBytes = 64 * 1024;
+const maximumSourceBytes = 64 * 1024;
 const commandFields = ['type', 'externalSubject', 'role', 'expectedVersion'];
 const versionPattern = /^[\x20-\x7e]{1,80}$/;
 const idempotencyPattern = /^[A-Za-z0-9._:-]{16,128}$/;
@@ -55,7 +56,7 @@ async function secretsMatch(provided, expected) {
 }
 
 function validSubject(subject) {
-  return typeof subject === 'string' && subject.length > 0 && subject.length <= 320 &&
+  return typeof subject === 'string' && subject.length > 0 && subject.length <= 320 && subject !== '.' && subject !== '..' &&
     [...subject].length <= 160 && subject.isWellFormed() && subject.trim() === subject && !/[\/\p{Cc}]/u.test(subject);
 }
 
@@ -71,12 +72,16 @@ function validVersion(version) {
   return typeof version === 'string' && versionPattern.test(version);
 }
 
+async function readUtf8(message, maximum, readBody) {
+  const bytes = await readBody(message, maximum);
+  return new TextDecoder('utf-8', { fatal: true }).decode(await bytes.arrayBuffer());
+}
+
 async function parseCommand(request, readBody) {
   let input;
   let source;
   try {
-    const bytes = await readBody(request, maximumCommandBytes);
-    source = new TextDecoder('utf-8', { fatal: true }).decode(await bytes.arrayBuffer());
+    source = await readUtf8(request, maximumCommandBytes, readBody);
     input = JSON.parse(source);
   } catch (error) {
     if (error?.status === 413) throw new ProvisioningFailure(413, 'body_too_large');
@@ -107,11 +112,11 @@ export function isAccessProvisioningApi(pathname) {
   return pathname === prefix || pathname.startsWith(prefix + '/');
 }
 
-export function accessProvisioningDatabase(call) {
+export function accessProvisioningDatabase(call, readBody) {
   if (!call) return null;
   async function rpc(operation, payload, token) {
     const upstream = await call('access_provisioning_' + operation, payload, token);
-    const result = await upstream.json().catch(() => null);
+    const result = JSON.parse(await readUtf8(upstream, maximumSourceBytes, readBody));
     if (upstream.ok) return result;
     // Only registered database failures can set the public status or error code.
     if (result?.code === 'PT404') throw new ProvisioningFailure(404, 'identity_not_found');
@@ -172,9 +177,11 @@ export async function accessProvisioningApi(request, env, { pathname, database, 
     }
     const subject = decodeSubject(pathname.slice(identityPrefix.length));
     const result = await database.identity(token, subject);
-    if (result?.outcome !== 'applied' || !Array.isArray(result.entitlements) ||
-        !result.entitlements.every(role => roles.has(role)) || !validVersion(result.sourceVersion)) throw unavailable();
-    return json({ outcome: 'applied', entitlements: result.entitlements, sourceVersion: result.sourceVersion });
+    const entitlements = result?.entitlements;
+    if (result?.outcome !== 'applied' || !Array.isArray(entitlements) || entitlements.length > roles.size ||
+        new Set(entitlements).size !== entitlements.length || !entitlements.every(role => roles.has(role)) ||
+        !validVersion(result.sourceVersion)) throw unavailable();
+    return json({ outcome: 'applied', entitlements, sourceVersion: result.sourceVersion });
   } catch (error) {
     const failure = error instanceof ProvisioningFailure ? error : unavailable();
     return json({ error: failure.message }, failure.status);

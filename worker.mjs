@@ -558,7 +558,7 @@ async function api(request, env, url, ctx) {
     const database = accessProvisioningDatabase(env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY
       ? (name, payload, token) => supabase(env, '/rest/v1/rpc/uat_' + name, {
         token: env.SUPABASE_PUBLISHABLE_KEY, payload, extraHeaders: { 'x-access-provisioning-token': token },
-      }) : null);
+      }) : null, body);
     return accessProvisioningApi(request, env, {
       pathname, database, readBody: body,
       disconnect: userId => bestEffortSync(env, ctx, hub => hub.disconnect({ userIds: [userId] })),
