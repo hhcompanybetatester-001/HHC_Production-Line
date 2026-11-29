@@ -89,7 +89,7 @@ await mkdir(output, { recursive: true });
 await writeFile(join(output, 'worker.mjs'), handler + '\n' + adapter + '\n', 'utf8');
 await copyFile(new URL('../calendar-feed.mjs', import.meta.url), join(output, 'calendar-feed.mjs'));
 for (const file of ['sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
-  'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs']) {
+  'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs', 'access-provisioning-api.mjs']) {
   await copyFile(new URL('../' + file, import.meta.url), join(output, file));
 }
 

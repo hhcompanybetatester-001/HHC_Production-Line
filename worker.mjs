@@ -4,6 +4,7 @@ import { googleCalendarApi, googleCalendarCallback, kickCalendarSync, syncGoogle
 import { isWorkflowApi, isWorkflowAsset, workflowApi, workflowErrorResponse } from './workflow-api.mjs';
 import { isReviewApi, isReviewAsset, reviewApi } from './review-api.mjs';
 import { isHubSourceApi, hubSourceApi, resolveHubLaunchTarget } from './hub-source-api.mjs';
+import { isAccessProvisioningApi, accessProvisioningApi, accessProvisioningDatabase } from './access-provisioning-api.mjs';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const username = /^[a-z0-9][a-z0-9._-]{2,49}$/i;
@@ -553,6 +554,16 @@ async function redeemHubLaunch(request, env, url) {
 async function api(request, env, url, ctx) {
   const { pathname } = url;
   const { method } = request;
+  if (isAccessProvisioningApi(pathname)) {
+    const database = accessProvisioningDatabase(env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY
+      ? (name, payload, token) => supabase(env, '/rest/v1/rpc/uat_' + name, {
+        token: env.SUPABASE_PUBLISHABLE_KEY, payload, extraHeaders: { 'x-access-provisioning-token': token },
+      }) : null);
+    return accessProvisioningApi(request, env, {
+      pathname, database, readBody: body,
+      disconnect: userId => bestEffortSync(env, ctx, hub => hub.disconnect({ userIds: [userId] })),
+    });
+  }
   if (isHubSourceApi(pathname)) {
     return hubSourceApi(request, env, {
       rpc: (token, name, payload) => rpc(env, token, name, payload),
