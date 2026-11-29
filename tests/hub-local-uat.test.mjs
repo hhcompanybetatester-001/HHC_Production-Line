@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { link, mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
@@ -272,6 +272,47 @@ test('concurrent initializers publish one complete handoff and always write its 
   assert.equal(digests.length, 2);
   assert.ok(digests.every(digest => digest === createHash('sha256').update(canonical).digest('hex')),
     'both processes only use the canonical digest');
+});
+
+test('a concurrent initializer accepts a complete Worker env under a Windows read-sharing lock', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const { local, accounts, worker, load } = await provisioningProfile(t);
+  const published = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const first = prepareAccessProvisioning(local, worker, accounts, {
+    execute: () => { published.resolve(); return finish.promise; },
+  });
+  const updated = { ...worker, SUPABASE_PUBLISHABLE_KEY: 'updated-fixture-key' };
+  try {
+    await Promise.race([published.promise, first]);
+    // A Windows reader can allow reads while denying replacement of this path.
+    const reader = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "$ErrorActionPreference='Stop'; $f=[IO.File]::Open($env:HHC_TEST_WORKER_ENV,'Open','Read','Read'); " +
+      "try { [Console]::WriteLine('locked'); [void][Console]::ReadLine() } finally { $f.Dispose() }"],
+    { env: { ...process.env, HHC_TEST_WORKER_ENV: envPath(local, 'worker') }, windowsHide: true });
+    const exited = once(reader, 'exit');
+    try {
+      const [signal] = await Promise.race([once(reader.stdout, 'data'), exited]);
+      assert.equal(String(signal).trim(), 'locked');
+      await prepareAccessProvisioning(local, worker, accounts, { execute: () => {} });
+      await assert.rejects(prepareAccessProvisioning(local, updated, accounts, {
+        execute: () => assert.fail('a stale Worker env must not reach SQL setup'),
+      }), { code: 'EPERM' });
+    } finally {
+      reader.stdin.end('\n');
+      await exited;
+    }
+  } finally {
+    finish.resolve();
+    await first;
+  }
+  await prepareAccessProvisioning(local, updated, accounts, { execute: () => {} });
+  const configured = await load('worker');
+  const handoff = await load('access-provisioning');
+  assert.equal(configured.SUPABASE_PUBLISHABLE_KEY, 'updated-fixture-key');
+  assert.equal(configured.ACCESS_PROVISIONING_MANAGED, 'true');
+  assert.ok(configured.ACCESS_PROVISIONING_TOKEN === handoff.HHC_PRODUCTION_ACCESS_PROVISIONING_TOKEN);
 });
 
 test('a retry after setup failure reuses the published handoff and a first run preserves a valid legacy Worker token', async t => {

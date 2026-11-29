@@ -209,13 +209,31 @@ export const readEnv = (filename, absent = {}) => readFile(filename, 'utf8').the
 const envText = values => Object.entries(values).map(([key, value]) => `${key}=${JSON.stringify(value)}\n`).join('');
 const writeEnv = (filename, values) => writeFile(filename, envText(values), { mode: 0o600 });
 
-async function publishEnv(filename, values, install = rename) {
+async function publishEnv(filename, values, install) {
   const tmp = filename + '.' + randomUUID() + '.tmp';
   try {
     await writeFile(tmp, envText(values), { mode: 0o600, flag: 'wx', flush: true });
     await install(tmp, filename);
   } finally {
     await unlink(tmp).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  }
+}
+
+async function installWorkerEnv(tmp, filename) {
+  // Only one first-time writer installs the complete file. Its peers keep the same file.
+  try {
+    await link(tmp, filename);
+    return;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  const desired = await readFile(tmp);
+  if (desired.equals(await readFile(filename))) return;
+  try {
+    await rename(tmp, filename);
+  } catch (error) {
+    // Windows can deny a competing replacement. Accept only a verified, complete repair.
+    if (error.code !== 'EPERM' || !desired.equals(await readFile(filename))) throw error;
   }
 }
 
@@ -250,7 +268,9 @@ export async function prepareAccessProvisioning(local, worker, accounts, { insta
     token = await canonicalAccessToken(local);
     if (!token) throw new Error('The isolated access provisioning handoff was not installed.');
   }
-  await publishEnv(envPath(local, 'worker'), { ...worker, ACCESS_PROVISIONING_MANAGED: 'true', ACCESS_PROVISIONING_TOKEN: token });
+  await publishEnv(envPath(local, 'worker'), {
+    ...worker, ACCESS_PROVISIONING_MANAGED: 'true', ACCESS_PROVISIONING_TOKEN: token,
+  }, installWorkerEnv);
   await configureAccessProvisioning(local, accounts, token, { execute });
 }
 
