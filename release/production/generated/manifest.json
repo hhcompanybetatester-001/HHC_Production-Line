@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "sourceBaseline": "61661b659b8f9b4f2867b53df1c4efdde5af4953",
+  "sourceBaseline": "caad14bffc10e3d443b07b60acc96148d09c3d45",
   "sourceArchive": {
     "format": "git-tar",
-    "sha256": "b37f389b4472d268f93ad665c9d843e87defe37d9d5ddcda230c602fba744a09",
+    "sha256": "e5a7401187ffdb9124b4f1452f84f6a3d14018fd3d8840cab36c14903fd6d40d",
     "paths": [
       ".gitattributes",
       "package.json",
@@ -20,6 +20,7 @@
       "review-media-protocol.mjs",
       "hub-source-api.mjs",
       "access-provisioning-api.mjs",
+      "admin-document.mjs",
       "public",
       "supabase/migrations",
       "release/production/DEPLOYMENT.md",
@@ -419,8 +420,8 @@
     },
     {
       "path": "worker.mjs",
-      "bytes": 51055,
-      "sha256": "5f3ee841fa0b787e6156741f028ec7fddc8ca1f7071d284142e3eae6315caa25"
+      "bytes": 51804,
+      "sha256": "4352e6e0d0d8e2a375407b7ce28a343947b014094df51b9a4ccd46ebfa9e4a4b"
     },
     {
       "path": "calendar-feed.mjs",
@@ -468,9 +469,9 @@
       "sha256": "0400f6e5e631e65fa70c9025c5a63e240715d385eaf16e01aa004144fde92fb1"
     },
     {
-      "path": "public/admin.html",
-      "bytes": 8686,
-      "sha256": "e3ef3a3b0b761a66a37b41cb2accf09f3fca7b295a16efef065cd1cad27b91e4"
+      "path": "admin-document.mjs",
+      "bytes": 8754,
+      "sha256": "6c1883d20d93f499b16bc3ad449f20c9c9b3b905404bfb8b4ea3fe2559891886"
     },
     {
       "path": "public/admin.js",

@@ -20,6 +20,7 @@ export const releaseSourcePathspecs = Object.freeze([
   'review-media-protocol.mjs',
   'hub-source-api.mjs',
   'access-provisioning-api.mjs',
+  'admin-document.mjs',
   'public',
   'supabase/migrations',
   'release/production/DEPLOYMENT.md',

@@ -11,7 +11,6 @@ const assetTypes = {
   'apple-touch-icon.png': 'image/png',
   'index.html': 'text/html; charset=utf-8',
   'planner.html': 'text/html; charset=utf-8',
-  'admin.html': 'text/html; charset=utf-8',
   'api.js': 'application/javascript; charset=utf-8',
   'auto-refresh.js': 'application/javascript; charset=utf-8',
   'home.js': 'application/javascript; charset=utf-8',
@@ -89,7 +88,8 @@ await mkdir(output, { recursive: true });
 await writeFile(join(output, 'worker.mjs'), handler + '\n' + adapter + '\n', 'utf8');
 await copyFile(new URL('../calendar-feed.mjs', import.meta.url), join(output, 'calendar-feed.mjs'));
 for (const file of ['sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
-  'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs', 'access-provisioning-api.mjs']) {
+  'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs', 'access-provisioning-api.mjs',
+  'admin-document.mjs']) {
   await copyFile(new URL('../' + file, import.meta.url), join(output, file));
 }
 

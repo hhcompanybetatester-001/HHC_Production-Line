@@ -5,6 +5,7 @@ import { isWorkflowApi, isWorkflowAsset, workflowApi, workflowErrorResponse } fr
 import { isReviewApi, isReviewAsset, reviewApi } from './review-api.mjs';
 import { isHubSourceApi, hubSourceApi, resolveHubLaunchTarget } from './hub-source-api.mjs';
 import { isAccessProvisioningApi, accessProvisioningApi, accessProvisioningDatabase } from './access-provisioning-api.mjs';
+import adminDocumentHtml from './admin-document.mjs';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const username = /^[a-z0-9][a-z0-9._-]{2,49}$/i;
@@ -14,6 +15,11 @@ const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[
 const plannerTabs = new Set(['l','c','s','d','w','e','ec','k','tm']);
 const bulkAccessActions = new Set(['grant_tabs','revoke_tabs','suspend','reactivate','grant_co_admin','revoke_co_admin']);
 const calendarPath = '/calendar/subscription/';
+// Preserve the former Cloudflare Assets aliases after removing the privileged
+// document from the public asset namespace.
+const adminDocumentPaths = new Set([
+  '/admin', '/admin.html', '/admin/', '/admin/index', '/admin/index.html',
+]);
 const calendarRpc = {
   apple: 'calendar_subscription',
   google: 'calendar_google_subscription',
@@ -60,6 +66,14 @@ function reviewMediaOrigin(env) {
     if (url.protocol === 'https:' && url.pathname === '/' && !url.search && !url.hash && !url.username && !url.password) return url.origin;
   } catch {}
   return '';
+}
+
+function privateAdminDocument(request) {
+  const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' };
+  if (!['GET', 'HEAD'].includes(request.method)) {
+    return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, HEAD' } });
+  }
+  return new Response(request.method === 'HEAD' ? null : adminDocumentHtml, { headers });
 }
 
 export async function runReviewCleanup(env) {
@@ -865,6 +879,7 @@ export default {
     const url = new URL(request.url);
     const workflow = isWorkflowApi(url.pathname);
     const review = isReviewApi(url.pathname);
+    const adminDocument = adminDocumentPaths.has(url.pathname);
     if ((!workflowDeployment(env) && (workflow || isWorkflowAsset(url.pathname))) ||
         (!reviewDeployment(env) && (review || isReviewAsset(url.pathname)))) {
       return workflowErrorResponse(404, 'not_found');
@@ -900,7 +915,7 @@ export default {
         if (notice) syncInputs.delete(request);
       }
     }
-    if (url.pathname === '/admin.html') {
+    if (adminDocument) {
       try {
         const profile = await rpc(env, session(request), 'profile');
         if (profile.system_role !== 'admin' && profile.system_role !== 'co_admin') {
@@ -913,9 +928,9 @@ export default {
         return json({ error: 'account_unavailable' }, 502);
       }
     }
-    const asset = await env.ASSETS.fetch(request);
+    const asset = adminDocument ? privateAdminDocument(request) : await env.ASSETS.fetch(request);
     const headers = new Headers(asset.headers);
-    if (url.pathname === '/admin.html') headers.set('cache-control', 'no-store');
+    if (adminDocument) headers.set('cache-control', 'no-store');
     headers.set('x-content-type-options', 'nosniff');
     headers.set('referrer-policy', 'no-referrer');
     headers.set('x-frame-options', 'DENY');

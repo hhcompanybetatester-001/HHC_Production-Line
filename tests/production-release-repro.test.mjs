@@ -62,6 +62,8 @@ test('committed manifest identifies a deterministic Git source archive', async (
   assert(Array.isArray(manifest.sourceArchive?.paths));
   assert(manifest.sourceArchive.paths.includes('tools/build-production-release.mjs'));
   assert(manifest.sourceArchive.paths.includes('.gitattributes'));
+  assert(manifest.workerFiles.some(file => file.path === 'admin-document.mjs'));
+  assert(!manifest.workerFiles.some(file => file.path === 'public/admin.html'));
 
   const archived = await execute('git', [
     'archive', '--format=tar', manifest.sourceBaseline, '--', ...manifest.sourceArchive.paths,

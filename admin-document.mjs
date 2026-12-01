@@ -1,4 +1,4 @@
-<!doctype html>
+const adminDocument = String.raw`<!doctype html>
 <html lang="th">
 <head>
   <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=20261123">
@@ -132,4 +132,8 @@
   </dialog>
 </body>
 </html>
+
+`;
+
+export default adminDocument;
 

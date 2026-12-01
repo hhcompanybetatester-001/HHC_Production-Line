@@ -20,7 +20,8 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
     name: environment,
     modulesRoot: directory,
     modules: ['worker.mjs', 'calendar-feed.mjs', 'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
-      'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs', 'access-provisioning-api.mjs'].map(file => ({ type: 'ESModule', path: join(directory, file) })),
+      'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs', 'access-provisioning-api.mjs',
+      'admin-document.mjs'].map(file => ({ type: 'ESModule', path: join(directory, file) })),
     durableObjects: { PLANNER_SYNC: { className: 'PlannerSyncHub', useSQLite: true } },
     compatibilityDate: '2026-11-15',
     bindings: {
@@ -94,7 +95,12 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
     assert.equal((await fetchPage(productionWorkflows, '/review.html')).status, 404);
     assert.equal((await fetchPage(uat, '/api/workflows/context')).status, 401);
     assert.equal((await fetchPage(production, '/api/planner')).status, 401);
-    assert.equal((await fetchPage(production, '/admin.html', { redirect: 'manual' })).status, 303);
+    for (const path of ['/admin', '/admin.html', '/admin/', '/admin/index', '/admin/index.html']) {
+      const response = await fetchPage(production, path, { redirect: 'manual' });
+      assert.equal(response.status, 303, path);
+      assert.equal(response.headers.get('location'), 'https://planner.example.test/', path);
+      assert.equal(response.headers.get('cache-control'), 'no-store', path);
+    }
   } finally {
     await runtime.dispose();
   }

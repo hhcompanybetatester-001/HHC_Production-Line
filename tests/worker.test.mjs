@@ -337,19 +337,45 @@ test('an admin cannot revoke credentials when the activation path is unavailable
 });
 
 test('the user control page is available only with an administrator session', async (t) => {
+  const assetPaths = [];
   const env = {
     SUPABASE_URL: 'https://supabase.example.test', SUPABASE_PUBLISHABLE_KEY: 'test',
-    ASSETS: { fetch: () => new Response('User controls') }
+    ASSETS: { fetch: request => {
+      assetPaths.push(new URL(request.url).pathname);
+      return new Response('User controls');
+    } }
   };
-  const page = origin + '/admin.html';
-  const guest = await worker.fetch(new Request(page), env);
-  assert.equal(guest.headers.get('location'), origin + '/');
+  const paths = ['/admin', '/admin.html', '/admin/', '/admin/index', '/admin/index.html'];
+  for (const path of paths) {
+    const guest = await worker.fetch(new Request(origin + path), env);
+    assert.equal(guest.status, 303, path);
+    assert.equal(guest.headers.get('location'), origin + '/', path);
+    assert.equal(guest.headers.get('cache-control'), 'no-store', path);
+  }
+  assert.deepEqual(assetPaths, []);
   let systemRole = 'user';
   t.mock.method(globalThis, 'fetch', async () => Response.json({ system_role: systemRole }));
-  const request = () => new Request(page, { headers: { cookie: '__Host-hamhang_session=fixture' } });
-  assert.equal((await worker.fetch(request(), env)).headers.get('location'), origin + '/');
+  const request = path => new Request(origin + path, { headers: { cookie: '__Host-hamhang_session=fixture' } });
+  for (const path of paths) {
+    const ordinary = await worker.fetch(request(path), env);
+    assert.equal(ordinary.status, 303, path);
+    assert.equal(ordinary.headers.get('location'), origin + '/', path);
+  }
+  assert.deepEqual(assetPaths, []);
   systemRole = 'co_admin';
-  assert.equal(await (await worker.fetch(request(), env)).text(), 'User controls');
+  for (const path of paths) {
+    const allowed = await worker.fetch(request(path), env);
+    assert.equal(allowed.status, 200, path);
+    assert.equal(allowed.headers.get('cache-control'), 'no-store', path);
+    assert.match(await allowed.text(), /id="account-list"/, path);
+  }
+  assert.deepEqual(assetPaths, []);
+  const head = await worker.fetch(new Request(origin + '/admin', {
+    method: 'HEAD', headers: { cookie: '__Host-hamhang_session=fixture' }
+  }), env);
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('cache-control'), 'no-store');
+  assert.equal((await head.arrayBuffer()).byteLength, 0);
 });
 
 test('planner routes forward the requested tab and surface server denials', async (t) => {

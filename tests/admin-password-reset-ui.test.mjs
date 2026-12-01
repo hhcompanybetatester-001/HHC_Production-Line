@@ -3,10 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import adminDocument from '../admin-document.mjs';
 
-const [source, html] = await Promise.all(['admin.js', 'admin.html'].map(
-  name => readFile(new URL('../public/' + name, import.meta.url), 'utf8')
-));
+const source = await readFile(new URL('../public/admin.js', import.meta.url), 'utf8');
+const html = adminDocument;
 const staff = { user_id: 'staff', username: 'staff', full_name: 'Synthetic staff', active: true,
   system_role: 'user', planner_role: 'team', planner_tabs: ['k'] };
 const primary = { ...staff, user_id: 'primary', username: 'primary', full_name: 'Synthetic primary',
