@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "sourceBaseline": "caad14bffc10e3d443b07b60acc96148d09c3d45",
+  "sourceBaseline": "0cad3bdff14412a89d769aa2c671ab7303479b39",
   "sourceArchive": {
     "format": "git-tar",
-    "sha256": "e5a7401187ffdb9124b4f1452f84f6a3d14018fd3d8840cab36c14903fd6d40d",
+    "sha256": "06eafa51dca1011f24936310cc0a6f635a266d303caaf70c9214b65e50251b0c",
     "paths": [
       ".gitattributes",
       "package.json",
@@ -66,8 +66,8 @@
   },
   "databaseDeploymentLedger": {
     "target": "deployment-ledger.template.json",
-    "sha256": "9add3c375143b0a522c343ae16f293ac7206054419a4d4db75b6afb7ae60950c",
-    "entries": 42
+    "sha256": "d4ce27018ab51f6d7fd6bfb633c38debf94b8115187fbf73c87f6d3d87948cb2",
+    "entries": 43
   },
   "databaseFiles": [
     {
@@ -405,6 +405,15 @@
       "sha256": "1df4b2e499ca7a1b8c7e8c77292de78203a900929414696535953cee0b464330",
       "contentSha256": "cb30bee6f03b7a6136389189ac92758f77d464aa931efb7f6a22f44cc74c0af5",
       "phaseReceiptSha256": "c4274f05e997cfd48fdf691bd71a9e795644790e2fff9a753b53708392ff0a2b"
+    },
+    {
+      "target": "supabase/migrations/20261201090034_production_line_041.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261201090034_workflow_evidence_events.sql",
+      "sha256": "5a7a132367c3c2196038e1ca8004d9d42dcccae470851387c1de2381a107ea9c",
+      "contentSha256": "e738e5d7814e272e9d454da03d7b5ccc8f4f6ef7e26b4959d9eed71d894b1d15",
+      "phaseReceiptSha256": "23568eea3686cc0bc1ac57a4e6b12d42d6f310b290e97860e21ffce7de5f1a59",
+      "sourceSha256": "76020b86c6c36fe1b8a8642842868e2418ca82f462a81dc3c97d5b1dc794610b",
+      "phaseReceiptRangeUpgradeSha256": "0820f93eb89a2ed0ca7d7e019a411879fbccea5238a87f09254ced43ad1a553b"
     }
   ],
   "workerFiles": [

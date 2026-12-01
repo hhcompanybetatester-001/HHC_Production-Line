@@ -5,7 +5,7 @@
 - Git source: private `hhcadmin/HHC_Production-Line`
 - Cloudflare account: `0898cd59640695ae6458cf3d2ce07f27`
 - Worker: `hhc-production-line`
-- Origin: `https://hhc-production-line.hhc-admin.workers.dev`
+- Release target origin: `https://hhc-production-line.hhc-admin.workers.dev`
 - Database source: private `hhcadmin/HHC_SQL-Database`
 - Supabase project: `oxqbyzzojmkoytvkafsp`
 - Supabase URL: `https://oxqbyzzojmkoytvkafsp.supabase.co`
@@ -47,6 +47,17 @@ password trigger. Product logout clears only the Product cookie and sync
 sockets; access revoke is enforced on the next Product request without deleting
 sessions that another HHC application may still use.
 
+`WORKFLOWS_ENABLED=true` exposes the text Plot workflow and its My Tasks inbox
+inside Production Line. `REVIEW_ENABLED=false` only keeps the separate media
+Review surface closed; it does not block text Plot submission or review.
+`HUB_SOURCE_API_ENABLED=false` means the Hub cannot read or launch these tasks
+yet. Integration may set it to `true` and publish the reviewed profile only
+after the Hub has a private per-user backend binding to the release target
+origin. That backend forwards the same employee's source bearer; the browser
+never receives it. Launch redemption must then revalidate an existing normal
+Production Line session for the same actor and must not create, upgrade, or
+silently switch a user session.
+
 ## Build without publishing
 
 ```powershell
@@ -64,15 +75,16 @@ The build validates the canonical central owner migration and generates:
 The SQL directory is the exact ordered input for the separate database
 repository. It contains the canonical owner foundation first, renamed copies of
 the tested Production Line migration history, the shared-Auth safety overlay,
-and the Production authority guard last. It contains no Auth user, employee,
-task, project, media, or other tenant record.
+the Production authority guard, and then the append-only workflow evidence
+migration. It contains no Auth user, employee, task, project, media, or other
+tenant record.
 
 The production builder appends audited, static `REVOKE EXECUTE` postludes to
 the six historical phases that temporarily created legacy Product-owned Auth
 or session RPCs. The postludes contain no dynamic SQL and keep those RPCs
 unavailable to `anon`, `authenticated`, and `service_role` between ordered
 migration commits. The shared-Auth safety phase later removes the inert legacy
-functions. The artifact contains 43 migrations for audit and clean rebuilds.
+functions. The artifact contains 44 migrations for audit and clean rebuilds.
 Do not concatenate or split them for connector limits. The 432,560-byte
 consolidated staging script is not a release input.
 
@@ -102,14 +114,15 @@ owner is already claimed, and no Production Line member cohort is installed.
 The generated package still includes the canonical owner foundation so a clean
 rebuild is complete and auditable. On this existing target, do not reapply `20261130080251_hhc_admin_owner_foundation.sql`.
 
-The current hosted target is a recovery from a clean rollback, not a fresh
-install. Product phase receipts 2–42 are committed and verified; the latest
-connector ledger entry is the shared-Auth safety phase at `20261201051039`.
-The former final guard rolled back before its receipt when Supabase rejected a
-statement-level `DELETE` on the managed Storage bucket table. Do not replay or
-rewrite phases 2–42. The revised final entry is
-`20261201052000_production_authority_guard.sql` (manifest entry 43) and is the
-only Product SQL still to apply.
+The current hosted target is not a fresh install. Product phase receipts 2–43
+are committed and verified, including the shared-Auth safety phase at
+`20261201051039` and the revised authority guard
+`20261201052000_production_authority_guard.sql`.
+Do not replay or rewrite phases 2–43. The append-only workflow evidence entry is
+`20261201090034_production_line_041.sql` (manifest entry 44) and is the only
+Product SQL still to apply. It extends the private receipt constraint from 43
+to 44 in the same transaction before recording its own receipt; receipts 2–43
+and all corresponding SQL bytes and hashes remain unchanged.
 
 The revised guard never mutates `storage.buckets`. If the unused legacy
 `uat-receipts` bucket exists, it must be private, empty, and have no legacy
@@ -126,12 +139,12 @@ supabase db push --linked --include-all --dry-run
 supabase db push --linked --include-all
 ```
 
-Before using the official CLI, the database repository must reconcile the 41
+Before using the official CLI, the database repository must reconcile the 42
 already-applied Product phases with the hosted ledger. The dry run must list
 exactly one file:
-`20261201052000_production_authority_guard.sql`. It must not list phases 2–42,
-the owner foundation, or any unrelated migration. Abort before the apply command
-if the list differs. `--include-all` remains required because the shared ledger
+`20261201090034_production_line_041.sql`. It must not list phases 2–43, the
+owner foundation, or any unrelated migration. Abort before the apply command if
+the list differs. `--include-all` remains required because the shared ledger
 contains later Admin/Cash history that the complete database repository owns.
 
 If the database connector preserves the source migration version, reconcile
@@ -152,35 +165,39 @@ completed sidecar with the database release record.
 1. Confirm the project is the intended shared target, capture the change/backup
    record, and verify the existing central owner and non-Product schemas remain
    healthy.
-2. Reconcile the canonical owner foundation and completed Product receipts 2–42
-   without replaying them. Apply only manifest entry 43, record its connector
+2. Reconcile the canonical owner foundation and completed Product receipts 2–43
+   without replaying them. Apply only manifest entry 44, record its connector
    ledger version/receipt, and run its sidecar `postconditionSql`.
-3. Verify Supabase Auth site URL, exact redirect allow-list, mail delivery,
+3. Coordinate the private `hhc_hr` receiver and source-to-tenant binding with
+   the HR owner. A missing HR tenant binding must hold delivery privately and
+   must not block or rewrite the source submission. Do not grant HR application
+   roles or expose Product evidence tables directly.
+4. Verify Supabase Auth site URL, exact redirect allow-list, mail delivery,
    password/MFA policy, and approved employee account lifecycle.
-4. Sign in as the already-claimed central owner and verify
+5. Sign in as the already-claimed central owner and verify
    `hhc_admin_current_actor()` returns active `policy_admin:*`; do not call the
    claim function again as part of this Product release.
-5. Install Product member/external-subject mappings through the reviewed central
+6. Install Product member/external-subject mappings through the reviewed central
    administration process. New members start inactive with no Planner tabs;
    grant each required entitlement explicitly after mapping. Do not insert a
    Product self-admin.
-6. Generate one cryptographically random 32-byte lowercase hexadecimal
+7. Generate one cryptographically random 32-byte lowercase hexadecimal
    `SETUP_WORKER_KEY`. With that value present only in the operator process,
    run `npm run release:production:secret-sql`, apply the generated
    `.release-build/production-setup-worker.sql`, then install the same value as
    the Worker secret. The generated SQL contains only the SHA-256 digest and is
    not committed. Set the remaining required names from `secrets.example`;
    never supply a service-role key to this Worker.
-7. Verify legacy Product role/tab mutation returns `access_managed_by_hub` and
+8. Verify legacy Product role/tab mutation returns `access_managed_by_hub` and
    the provisioning catalog remains unavailable until its reviewed executor
    credential is installed.
-8. Run the Wrangler publish from the reviewed commit, inspect Workers logs, and
+9. Run the Wrangler publish from the reviewed commit, inspect Workers logs, and
    complete normal-browser acceptance with a real approved employee.
-9. From that normal Product session, open `Production Line_PROD`, retain the
+10. From that normal Product session, open `Production Line_PROD`, retain the
    existing job-specific folder structure, and read an existing project
    document. Record the folder/document readback evidence; do not upload, edit,
    or change sharing during this acceptance step.
-10. Inspect Supabase security/performance advisors and record the result.
+11. Inspect Supabase security/performance advisors and record the result.
 
 ## Current operational blocker
 

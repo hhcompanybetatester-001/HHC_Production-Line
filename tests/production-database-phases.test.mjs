@@ -171,7 +171,7 @@ test('release is an ordered bounded migration package, not a connector-sized SQL
   const manifest = JSON.parse(await readFile(manifestUrl, 'utf8'));
   const targets = manifest.databaseFiles.map(file => file.target.split('/').at(-1));
   assert.deepEqual(targets, files);
-  assert.equal(files.length, 43);
+  assert.equal(files.length, 44);
   assert.equal(files.some(name => /consolidated|combined|bundle/i.test(name)), false);
   const sizes = await Promise.all(files.map(async name => (await stat(new URL(name, migrationsUrl))).size));
   assert.ok(Math.max(...sizes) <= 70 * 1024, `largest migration is ${Math.max(...sizes)} bytes`);
@@ -204,15 +204,43 @@ test('every ordered migration prefix remains closed to Product and shared-Auth m
   assert.equal((await db.query("select count(*)::int as count from pg_policies where schemaname='storage' and tablename='objects' and policyname like 'uat_receipt_%'")).rows[0].count, 0);
 });
 
+test('phase 44 appends to the installed phase 2-43 receipt history', async () => {
+  const currentDb = await createDatabase();
+  try {
+    const evidenceIndex = files.indexOf('20261201090034_production_line_041.sql');
+    assert.equal(evidenceIndex, 43);
+    for (const file of files.slice(0, evidenceIndex)) {
+      await currentDb.exec(await readFile(new URL(file, migrationsUrl), 'utf8'));
+    }
+    const before = (await currentDb.query(
+      'select phase_order,phase_id,target,content_sha256 from uat_private.production_release_phase order by phase_order',
+    )).rows;
+    assert.equal(before.length, 42);
+    assert.deepEqual(before.map(row => row.phase_order), Array.from({ length: 42 }, (_, index) => index + 2));
+
+    await currentDb.exec(await readFile(new URL(files[evidenceIndex], migrationsUrl), 'utf8'));
+    const after = (await currentDb.query(
+      'select phase_order,phase_id,target,content_sha256 from uat_private.production_release_phase order by phase_order',
+    )).rows;
+    assert.deepEqual(after.slice(0, 42), before);
+    assert.equal(after.at(-1).phase_order, 44);
+    assert.equal(after.at(-1).target, 'supabase/migrations/20261201090034_production_line_041.sql');
+  } finally {
+    await currentDb.close();
+  }
+});
+
 test('a late authority-guard failure is non-destructive and the ordered phase can be retried', async () => {
   const retryDb = await createDatabase();
   try {
-    for (const file of files.slice(0, -1)) {
+    const guardIndex = files.indexOf('20261201052000_production_authority_guard.sql');
+    assert.ok(guardIndex > 0);
+    for (const file of files.slice(0, guardIndex)) {
       await retryDb.exec(await readFile(new URL(file, migrationsUrl), 'utf8'));
     }
     await retryDb.query(`insert into public.uat_members(user_id,full_name,department)
       values($1,'Blocked Retry','Production')`, [employeeId]);
-    const finalSql = await readFile(new URL(files.at(-1), migrationsUrl), 'utf8');
+    const finalSql = await readFile(new URL(files[guardIndex], migrationsUrl), 'utf8');
     await assert.rejects(retryDb.exec(finalSql),
       error => error?.message?.startsWith('Production Line first production release requires an empty member roster'));
     await retryDb.exec('rollback').catch(() => {});

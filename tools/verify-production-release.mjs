@@ -22,6 +22,13 @@ const overlayPaths = [
   'release/production/sql/20261130170000_shared_auth_safety.sql',
   'release/production/sql/20261201052000_production_authority_guard.sql',
 ];
+const phaseReceiptRangeUpgrade = Buffer.from(`
+
+-- Production release: preserve installed receipts 2-43 and admit this append-only phase.
+alter table uat_private.production_release_phase
+  drop constraint production_release_phase_phase_order_check,
+  add constraint production_release_phase_phase_order_check check (phase_order between 2 and 44);
+`, 'utf8');
 const fixedWorkerInputs = [
   'wrangler.production.jsonc', 'worker-entry.mjs', 'worker.mjs', 'calendar-feed.mjs',
   'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
@@ -83,7 +90,7 @@ const deploymentEntries = [];
 const sourceMigrations = (await gitFiles(root, manifest.sourceBaseline, 'supabase/migrations'))
   .filter(path => /^supabase\/migrations\/\d{14}_.+\.sql$/.test(path));
 
-for (const [index, path] of sourceMigrations.entries()) {
+async function addExpectedSourceMigration(path, index) {
   const name = path.slice('supabase/migrations/'.length);
   const source = await gitBlob(root, manifest.sourceBaseline, path);
   const rewrite = privilegeRewrites[name];
@@ -102,8 +109,11 @@ for (const [index, path] of sourceMigrations.entries()) {
   const lockdown = lockdownSql
     ? Buffer.from(`\n\n-- Production release: legacy Product-owned Auth mutation stays closed during ordered deployment.\n${lockdownSql}\n`)
     : null;
-  const content = lockdown ? Buffer.concat([rewritten, lockdown]) : rewritten;
-  const targetName = `2026113010${String(index + 1).padStart(4, '0')}_production_line_${String(index + 1).padStart(3, '0')}.sql`;
+  const releaseAddon = index === 40 ? phaseReceiptRangeUpgrade : null;
+  const content = Buffer.concat([rewritten, ...(lockdown ? [lockdown] : []), ...(releaseAddon ? [releaseAddon] : [])]);
+  const targetName = index < 40
+    ? `2026113010${String(index + 1).padStart(4, '0')}_production_line_${String(index + 1).padStart(3, '0')}.sql`
+    : `${name.slice(0, 14)}_production_line_${String(index + 1).padStart(3, '0')}.sql`;
   const target = `supabase/migrations/${targetName}`;
   const phase = addPhaseReceipt(content, target, expectedDatabaseFiles.length + 1);
   expectedDatabaseOutput.set(target, phase.output);
@@ -113,8 +123,9 @@ for (const [index, path] of sourceMigrations.entries()) {
     sha256: sha256(phase.output),
     contentSha256: phase.contentSha256,
     phaseReceiptSha256: sha256(phase.receipt),
-    ...(lockdown || rewrite ? { sourceSha256: sha256(source) } : {}),
+    ...(lockdown || rewrite || releaseAddon ? { sourceSha256: sha256(source) } : {}),
     ...(lockdown ? { phaseLockdownSha256: sha256(lockdown) } : {}),
+    ...(releaseAddon ? { phaseReceiptRangeUpgradeSha256: sha256(releaseAddon) } : {}),
     ...(rewrite ? {
       staticPrivilegeRewrite: {
         source: `HHC_Production-Line/${rewrite.replacement}`,
@@ -134,6 +145,10 @@ for (const [index, path] of sourceMigrations.entries()) {
     applyReceipt: null,
     postconditionSql: `select phase_id, target, content_sha256, applied_at from uat_private.production_release_phase where phase_id = '${phase.phaseId}';`,
   });
+}
+
+for (const [index, path] of sourceMigrations.slice(0, 40).entries()) {
+  await addExpectedSourceMigration(path, index);
 }
 
 for (const path of overlayPaths) {
@@ -161,6 +176,10 @@ for (const path of overlayPaths) {
     applyReceipt: null,
     postconditionSql: `select phase_id, target, content_sha256, applied_at from uat_private.production_release_phase where phase_id = '${phase.phaseId}';`,
   });
+}
+
+for (const [offset, path] of sourceMigrations.slice(40).entries()) {
+  await addExpectedSourceMigration(path, 40 + offset);
 }
 
 const expectedDeploymentLedger = {

@@ -77,11 +77,14 @@ test('shared-target ledger sidecar covers every non-owner migration with a concr
   assert.equal(ledger.schemaVersion, 1);
   assert.equal(ledger.supabaseProject, manifest.targets.supabaseProject);
   assert.equal(ledger.skippedExistingMigration, manifest.databaseFiles[0].target);
-  assert.equal(ledger.entries.length, 42);
+  assert.equal(ledger.entries.length, 43);
   assert.deepEqual(ledger.entries.map(entry => entry.target), manifest.databaseFiles.slice(1).map(file => file.target));
-  assert.equal(ledger.entries.at(-1).target,
+  assert.equal(ledger.entries.at(-2).target,
     'supabase/migrations/20261201052000_production_authority_guard.sql');
-  assert.equal(ledger.entries.at(-1).expectedLedgerVersion, '20261201052000');
+  assert.equal(ledger.entries.at(-2).expectedLedgerVersion, '20261201052000');
+  assert.equal(ledger.entries.at(-1).target,
+    'supabase/migrations/20261201090034_production_line_041.sql');
+  assert.equal(ledger.entries.at(-1).expectedLedgerVersion, '20261201090034');
   for (const [index, entry] of ledger.entries.entries()) {
     assert.equal(entry.sha256, manifest.databaseFiles[index + 1].sha256);
     assert.match(entry.phaseId, /^[0-9a-f]{64}$/);
@@ -90,6 +93,16 @@ test('shared-target ledger sidecar covers every non-owner migration with a concr
     assert.equal(entry.applyReceipt, null);
     assert.match(entry.postconditionSql, /^select phase_id, target, content_sha256, applied_at from uat_private\.production_release_phase where phase_id = '[0-9a-f]{64}';$/);
   }
+});
+
+test('installed production prefix keeps the frozen phase 1-43 identities', async () => {
+  const manifest = JSON.parse(await read('release/production/generated/manifest.json'));
+  const frozen = manifest.databaseFiles.slice(0, 43).map(
+    ({ target, sha256, contentSha256, phaseReceiptSha256 }) =>
+      ({ target, sha256, contentSha256, phaseReceiptSha256 }),
+  );
+  assert.equal(createHash('sha256').update(JSON.stringify(frozen)).digest('hex'),
+    '81fbf0becfce7540845fe326d907d9b56ca28f875ff3519aca86e5c070077fdb');
 });
 
 test('read-only production verifier checks the committed package without rebuilding it', async () => {

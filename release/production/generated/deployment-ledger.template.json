@@ -464,6 +464,17 @@
       "connectorLedgerVersion": null,
       "applyReceipt": null,
       "postconditionSql": "select phase_id, target, content_sha256, applied_at from uat_private.production_release_phase where phase_id = 'a961468022b9279bc5ccfdf2b4b58100f6f58fae422f1bd8c6e76aa959b8a4bf';"
+    },
+    {
+      "order": 44,
+      "target": "supabase/migrations/20261201090034_production_line_041.sql",
+      "sha256": "5a7a132367c3c2196038e1ca8004d9d42dcccae470851387c1de2381a107ea9c",
+      "contentSha256": "e738e5d7814e272e9d454da03d7b5ccc8f4f6ef7e26b4959d9eed71d894b1d15",
+      "phaseId": "c844c9322334b19674322053e513046d5d12ab06db802662c3669d39528cbfda",
+      "expectedLedgerVersion": "20261201090034",
+      "connectorLedgerVersion": null,
+      "applyReceipt": null,
+      "postconditionSql": "select phase_id, target, content_sha256, applied_at from uat_private.production_release_phase where phase_id = 'c844c9322334b19674322053e513046d5d12ab06db802662c3669d39528cbfda';"
     }
   ]
 }
