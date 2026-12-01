@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createWorkflowFixture, configuration, users } from './helpers/project-workflow-fixture.mjs';
+import { createWorkflowFixture, configuration, users, videoTemplateConfiguration } from './helpers/project-workflow-fixture.mjs';
 
 test('dependency workflow starts graphic and filming together; editor waits only for configured inputs',async()=>{
  const fx=await createWorkflowFixture();
@@ -49,5 +49,26 @@ test('dependency workflow starts graphic and filming together; editor waits only
   }
   const bad=configuration();bad.stage_flow='dependencies';bad.stages[0].depends_on=[bad.stages[1].id];
   await assert.rejects(command(users.planner,randomUUID(),0,'create',{config:bad}));
+ } finally {await fx.db.close();}
+});
+
+test('video phase 1 pattern remains an ordered source flow rather than dependency fan-out',async()=>{
+ const fx=await createWorkflowFixture();
+ try {
+  const rpc=(user,name,args)=>fx.as(user,async tx=>(await tx.query(
+    `select public.uat_workflow_${name}(${args.map((_,i)=>'$'+(i+1)).join(',')}) v`,args)).rows[0].v);
+  const templateId=randomUUID();
+  await rpc(users.admin,'template_write',[templateId,0,'save',videoTemplateConfiguration(),randomUUID()]);
+  await rpc(users.admin,'template_write',[templateId,1,'publish',{},randomUUID()]);
+  const applied=await rpc(users.planner,'template_apply',[templateId,1,{Pod:users.author,Editor:users.successor,Lead:users.reviewA}]);
+  const config={...configuration(),title:'No video fan-out',starts_on:'2026-12-10',delivery_on:'2026-12-17',
+    stages:applied.stages,template_source:applied.template,workflow_kind:'video_phase1',required_window_days:7,stage_flow:'dependencies'};
+  config.stages[0].depends_on=[];
+  config.stages[1].depends_on=[config.stages[0].id];
+  config.stages[2].depends_on=[config.stages[1].id];
+  const id=randomUUID();
+  const draft=await rpc(users.planner,'command',[id,0,'create',{config},randomUUID()]);
+  await assert.rejects(rpc(users.planner,'command',[id,draft.version,'start',{},randomUUID()]),error=>
+    error.code==='22023'&&JSON.parse(error.detail).some(item=>item.field==='stage_flow'));
  } finally {await fx.db.close();}
 });

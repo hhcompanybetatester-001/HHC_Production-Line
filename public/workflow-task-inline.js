@@ -25,13 +25,17 @@ export function taskModel(detail, task, user) {
   const inputs = detail.runtime.stages.slice(0,i).flatMap((s,index) => {
     if(graph&&!upstream.has(s.id)) return [];
     const revision = s.submissions?.find(r=>r.id === s.approved_revision_id);
-    return revision ? [{title:detail.plan.stages[index]?.title,stageId:s.id,revision}] : [];
+    const inputStage=detail.plan.stages[index];
+    return revision ? [{title:inputStage?.title,stageId:s.id,completionMode:inputStage?.completion_mode,revision}] : [];
   });
   const pending = mode === 'review' ? live.submissions?.find(r=>r.id===round.revision_id) : null;
   if (mode === 'review' && !pending) return null;
   const previous = live.submissions?.at(-1);
   const returned = live.rounds?.at(-1)?.slots?.find(s=>s.status==='rejected');
   return {mode,stage,round,slot,inputs,pending,previous,returned,submissionCount:live.submissions?.length ?? 0};
+}
+export function inputRevisionTitle(input) {
+  return (input?.completionMode==='submit'?'ฉบับส่งตรง: ':'ฉบับอนุมัติ: ')+(input?.title ?? '—');
 }
 export async function sendFiles(files, receipts, upload, report) {
   const ids = [];
@@ -110,7 +114,7 @@ export async function mountTask(panel, task, profile, {onChanged, isCurrent = ()
     catch {draftUnavailable=true;}
     if(!panel.isConnected || !isCurrent()) return;
   }
-  for(const input of model.inputs) showRevision(panel,'ฉบับอนุมัติ: '+input.title,input.revision,task.project_id,input.stageId);
+  for(const input of model.inputs) showRevision(panel,inputRevisionTitle(input),input.revision,task.project_id,input.stageId);
   if (model.pending) showRevision(panel,'ฉบับที่กำลังตรวจ',model.pending,task.project_id,stage.id);
   if (model.returned?.reason) el('p','เหตุผลที่ส่งกลับ: '+model.returned.reason,panel);
   const pendingReviewHref = reviewLinkForSubmission(task.project_id,stage.id,model.pending);

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "releasePackageCommit": "990a9d4a9dfd3daabe7f8022b24935dd0eceba39",
+  "sourceBaseline": "e2cacab88b3c22fbfb8d78c52352c5ac5aa755ca",
+  "manifestSha256": "c2e964f64792236136dd55ea40f5792c80fe71a5b1805f44b0c58867df74f8fa",
+  "cloudflareAccountId": "0898cd59640695ae6458cf3d2ce07f27",
+  "worker": "hhc-production-line",
+  "workerEntrySha256": "cc436507b31c375d648a3faab1e872a3b5f224a6b12a6bd2f7185dc3408d9915",
+  "assetsSha256": "d76661f471b08b472d01cba5b59569c82034fd0814206bc093c3bb618d077e82",
+  "uploadModuleSha256": "a23e3ac4c03d874225913bf6c0f8d74feb18d996c55f5cb73b05318508be39f1"
+}

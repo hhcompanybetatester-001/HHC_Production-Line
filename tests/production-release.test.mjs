@@ -105,16 +105,18 @@ test('Production runbook recovers the claimed shared database without replaying 
   assert.match(deployment, /supabase_migrations\.schema_migrations/);
   assert.match(deployment, /manifest target filename and SHA-256/i);
   assert.match(deployment, /connector-generated ledger version/i);
-  assert.match(deployment, /artifact contains 44 migrations/i);
+  assert.match(deployment, /artifact contains 46 migrations/i);
   assert.match(deployment, /supabase db push --linked --include-all --dry-run/);
   assert.match(deployment, /supabase db push --linked --include-all(?:\r?\n|`)/);
   assert.match(deployment, /deployment-ledger\.template\.json/);
-  assert.match(deployment, /Product phase receipts 2–43\s+are committed and verified/i);
-  assert.match(deployment, /Do not replay or\s+rewrite phases 2–43/i);
+  assert.match(deployment, /Product phase receipts 2–44\s+are committed and verified/i);
+  assert.match(deployment, /Do not replay or\s+rewrite phases 2–44/i);
   assert.match(deployment, /20261201052000_production_authority_guard\.sql/);
   assert.match(deployment, /20261201090034_production_line_041\.sql/);
-  assert.match(deployment, /only\s+Product SQL still to apply/i);
-  assert.match(deployment, /dry run must list\s+exactly one file/i);
+  assert.match(deployment, /20261202090000_production_line_042\.sql/);
+  assert.match(deployment, /20261202090100_production_line_043\.sql/);
+  assert.match(deployment, /only\s+Product SQL files still to apply/i);
+  assert.match(deployment, /dry run must list\s+exactly two files/i);
   assert.match(deployment, /never mutates `storage\.buckets`/i);
   assert.doesNotMatch(deployment, /apply\s+the 43 files/i);
   assert.doesNotMatch(deployment, /intended empty target|owner is not yet claimed/i);
@@ -127,4 +129,13 @@ test('Production handoff pins the approved Drive folder but keeps acceptance rea
   assert.match(deployment, /read an existing project document/i);
   assert.match(deployment, /do not upload, edit, or change\s+sharing/i);
   assert.match(deployment, /not accepted until/i);
+});
+
+test('Production handoff uploads secrets only through private stdin to the verified same-account profile',async()=>{
+  const deployment=await read('release/production/DEPLOYMENT.md');
+  assert.match(deployment,/private stdin/i);
+  assert.match(deployment,/wrangler secret put SUPABASE_PUBLISHABLE_KEY[^\n]*\.release-build\/production-source\/wrangler\.production\.jsonc/i);
+  assert.match(deployment,/wrangler secret put SETUP_WORKER_KEY[^\n]*\.release-build\/production-source\/wrangler\.production\.jsonc/i);
+  assert.match(deployment,/account `0898cd59640695ae6458cf3d2ce07f27`/i);
+  assert.doesNotMatch(deployment,/echo\s+[^|]+\|\s*(?:npx\s+)?wrangler secret put/i);
 });

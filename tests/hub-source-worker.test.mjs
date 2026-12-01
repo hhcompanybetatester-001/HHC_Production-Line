@@ -13,7 +13,10 @@ test('Worker exposes the gated Hub source API in UAT and explicitly enabled Prod
     calls.push({ name, authorization: options.headers.authorization, body: JSON.parse(options.body) });
     if (name === 'profile') return Response.json({ user_id: '10000000-0000-4000-8000-000000000001', planner_tabs: ['w'] });
     if (name === 'tasks') return Response.json({ tasks: [] });
-    if (name === 'workflow_list') return Response.json({ projects: [], tasks: [], notifications: [], has_more: false, next_cursor: null });
+    if (name === 'workflow_list') return Response.json({
+      projects: [], tasks: [], notifications: [], has_more: false, next_cursor: null,
+      production_tasks_v2: { contract_version: 'production_tasks_v2', active: [], completed: [] },
+    });
     return Response.json({ message: 'unexpected' }, { status: 500 });
   });
   const response = await worker.fetch(new Request(origin + '/api/hub/tasks?view=active&page=1', {
@@ -26,7 +29,9 @@ test('Worker exposes the gated Hub source API in UAT and explicitly enabled Prod
     SUPABASE_PUBLISHABLE_KEY: 'local-publishable-key',
   });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { view: 'active', page: 1, pageSize: 20, total: 0, hasMore: false, items: [] });
+  assert.deepEqual(await response.json(), {
+    contractVersion: 'production_tasks_v2', view: 'active', page: 1, pageSize: 20, total: 0, hasMore: false, items: [],
+  });
   assert.deepEqual(calls.map(call => call.name), ['profile', 'tasks', 'workflow_list']);
   assert(calls.every(call => call.authorization === `Bearer ${bearer}`));
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { taskModel, sendFiles } from '../public/workflow-task-inline.js';
+import { inputRevisionTitle, taskModel, sendFiles } from '../public/workflow-task-inline.js';
 import * as workflow from '../public/workflows.js';
 import * as inline from '../public/workflow-task-inline.js';
 import { randomUUID } from 'node:crypto';
@@ -11,6 +11,14 @@ test('inline editor sees exact approved inputs from all completed stages, not ne
  assert.equal(m.mode,'submit'); assert.deepEqual(m.inputs.map(x=>x.revision.body),['approved plot','approved files']);
  assert.equal(taskModel(detail,{kind:'work',stage_id:'stale'},'editor'),null);
  assert.equal(taskModel({...detail,capabilities:{}},{kind:'work',stage_id:'edit'},'stranger'),null);
+});
+test('inline Editor labels a submit-through Footage input as direct rather than approved',()=>{
+ const detail={status:'active',runtime:{current_index:1,stages:[approved('footage','f1','direct footage'),{id:'edit',status:'assigned'}]},
+  plan:{stages:[{id:'footage',title:'Footage ready',completion_mode:'submit'},{id:'edit',title:'Editor'}]},capabilities:{submit:true}};
+ const model=taskModel(detail,{kind:'work',stage_id:'edit'},'editor');
+ assert.equal(model.inputs[0].completionMode,'submit');
+ assert.equal(inputRevisionTitle(model.inputs[0]),'ฉบับส่งตรง: Footage ready');
+ assert.doesNotMatch(inputRevisionTitle(model.inputs[0]),/อนุมัติ/);
 });
 test('interrupted second file keeps first receipt; only retries missing uploads',async()=>{
  const files=[{name:'clip1'},{name:'clip2'}], receipts=new Map(), attempts=[], states=[];
@@ -54,6 +62,23 @@ test('workflow task links select the exact active dependency stage and reviewer 
   assert.equal(workflow.workflowTaskTarget(detail, stageB, 'workflow:review:'+round+':'+stale, actor), null);
   assert.equal(workflow.workflowTaskTarget(detail, stageA, 'workflow:review:'+round+':'+slot, actor), null);
   assert.equal(workflow.workflowTaskTarget(detail, stageB, 'workflow:review:'+round+':'+slot, stale), null);
+});
+
+test('workflow task links resolve exact completed work revisions and review slots without reopening actions',()=>{
+  const [project,stage,actor,round,slot,revision,other]=Array.from({length:7},randomUUID);
+  const submission={id:revision,revision:2,body:'Completed revision'};
+  const detail={id:project,status:'closed',plan:{stages:[{id:stage,title:'Editor'}]},
+    runtime:{current_index:0,stages:[{id:stage,status:'approved',submissions:[submission],rounds:[{
+      id:round,revision_id:revision,status:'approved',slots:[{id:slot,reviewer_id:actor,status:'approved'}]
+    }]}]},capabilities:{}};
+  const work=workflow.workflowTaskTarget(detail,stage,`workflow:work:${project}:${stage}:${revision}`,actor);
+  assert.equal(work.completed,true);
+  assert.equal(work.submission,submission);
+  const review=workflow.workflowTaskTarget(detail,stage,`workflow:review:${round}:${slot}`,actor);
+  assert.equal(review.completed,true);
+  assert.equal(review.round.id,round);
+  assert.equal(review.slot.id,slot);
+  assert.equal(workflow.workflowTaskTarget(detail,stage,`workflow:work:${project}:${stage}:${other}`,actor),null);
 });
 
 test('review audit links open only the matching original revision and root', () => {

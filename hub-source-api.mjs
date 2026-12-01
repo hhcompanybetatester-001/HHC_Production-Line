@@ -6,6 +6,7 @@ const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const pageSize = 20;
 const responseLimit = 64 * 1024;
 const encoder = new TextEncoder();
+const workflowContractVersion = 'production_tasks_v2';
 
 class HubSourceError extends Error {
   constructor(status, code) {
@@ -78,6 +79,26 @@ function nullableBoolean(value) {
   return value;
 }
 
+function requiredPositiveInteger(value) {
+  if (!Number.isSafeInteger(value) || value < 1) fail(503, 'source_invalid_response');
+  return value;
+}
+
+function nullableUuid(value) {
+  return value === null || value === undefined ? null : requiredUuid(value);
+}
+
+function nullableRevision(value) {
+  if (value === null || value === undefined) return null;
+  return requiredPositiveInteger(value);
+}
+
+function nullableStageType(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(value)) fail(503, 'source_invalid_response');
+  return value;
+}
+
 function nativeDescriptor(task, status, history) {
   if (!task || typeof task !== 'object' || Array.isArray(task) || !nativeSources.has(task.source)) {
     fail(503, 'source_invalid_response');
@@ -102,15 +123,18 @@ function nativeDescriptor(task, status, history) {
   };
 }
 
-function workflowDescriptor(task) {
+function workflowDescriptor(task, status = 'active') {
   if (!task || typeof task !== 'object' || Array.isArray(task)) fail(503, 'source_invalid_response');
   const project = requiredUuid(task.project_id);
   const stage = requiredUuid(task.stage_id);
+  const submission = nullableUuid(task.submission_id ?? task.revision_id);
   let id;
   let source;
   let action;
   if (task.kind === 'work') {
-    id = `workflow:work:${project}:${stage}`;
+    id = status === 'completed'
+      ? `workflow:work:${project}:${stage}:${submission || fail(503, 'source_invalid_response')}`
+      : `workflow:work:${project}:${stage}`;
     source = 'workflow_work';
     action = 'ส่งงาน';
   } else if (task.kind === 'review') {
@@ -124,21 +148,41 @@ function workflowDescriptor(task) {
   } else {
     fail(503, 'source_invalid_response');
   }
+  const queueAt = nullableTimestamp(task.queue_at ?? task.available_at);
+  const originalDueOn = nullableDate(task.original_due_on ?? task.due_on);
+  const revisedDueOn = nullableDate(task.revised_due_on);
+  const completedAt = status === 'completed' ? nullableTimestamp(task.completed_at) : null;
   return {
     id: requiredId(id),
     source,
     title: boundedText(action + ' · ' + task.title, 240) || fail(503, 'source_invalid_response'),
-    description: boundedText([task.project_title, task.brief ?? task.deliverable].filter(Boolean).join(' — '), 2048) ?? '',
+    description: boundedText([task.clip_title, task.brief ?? task.deliverable].filter(Boolean).join(' — '), 2048) ?? '',
     assignedBy: null,
-    assignedAt: nullableTimestamp(task.available_at),
+    assignedAt: queueAt,
     dueAt: null,
-    plannedOn: nullableDate(task.due_on),
-    done: false,
+    plannedOn: revisedDueOn ?? originalDueOn,
+    done: status === 'completed',
     myChecked: null,
     myCheckedAt: null,
-    status: 'active',
-    completedAt: null,
+    status,
+    completedAt,
     canReopen: false,
+    sourceVersion: requiredPositiveInteger(task.project_version),
+    projectId: project,
+    stageId: stage,
+    stageType: nullableStageType(task.stage_type),
+    taskKind: task.kind,
+    clipTitle: boundedText(task.clip_title, 240) || fail(503, 'source_invalid_response'),
+    responsibilityActorId: requiredUuid(task.responsibility_actor_id),
+    queueAt,
+    originalDueOn,
+    revisedDueOn,
+    submissionId: submission,
+    previousSubmissionId: nullableUuid(task.previous_submission_id),
+    revision: nullableRevision(task.revision),
+    roundId: nullableUuid(task.round_id),
+    previousRoundId: nullableUuid(task.previous_round_id),
+    slotId: nullableUuid(task.slot_id),
   };
 }
 
@@ -170,20 +214,51 @@ async function completedHistory(rpc, token) {
   fail(503, 'source_too_large');
 }
 
-async function workflowTasks(rpc, token) {
-  const tasks = [];
+function legacyWorkflowTask(task, project, actorId) {
+  if (!project || typeof project !== 'object' || Array.isArray(project)) fail(503, 'source_invalid_response');
+  return {
+    ...task,
+    stage_type: null,
+    clip_title: project.title,
+    project_version: project.version,
+    responsibility_actor_id: requiredUuid(actorId),
+    queue_at: task.available_at ?? null,
+    original_due_on: task.due_on ?? null,
+    revised_due_on: null,
+    submission_id: task.revision_id ?? null,
+    revision: null,
+    previous_submission_id: null,
+    previous_round_id: null,
+    completed_at: null,
+  };
+}
+
+async function workflowTasks(rpc, token, view, actorId) {
+  const tasks = new Map();
   let after;
   for (let page = 0; page < 100; page++) {
-    const response = await rpc(token, 'workflow_list', { ...(after ? { after_project: after } : {}), page_size: 50 });
+    const response = await rpc(token, 'workflow_list', {
+      ...(after ? { after_project: after } : {}), page_size: 50,
+    });
+    const contract = response?.production_tasks_v2;
     if (!response || !Array.isArray(response.projects) || !Array.isArray(response.tasks) ||
-        !Array.isArray(response.notifications)) fail(503, 'source_invalid_response');
-    const projects = new Map(response.projects.map(project => [requiredUuid(project?.id), boundedText(project?.title, 240)]));
-    for (const task of response.tasks) {
-      const title = projects.get(requiredUuid(task?.project_id));
-      if (!title) fail(503, 'source_invalid_response');
-      tasks.push({ ...task, project_title: title });
+        !Array.isArray(response.notifications) || contract?.contract_version !== workflowContractVersion ||
+        !Array.isArray(contract.active) || !Array.isArray(contract.completed)) fail(503, 'source_invalid_response');
+    if (view === 'active') {
+      const projects = new Map(response.projects.map(project => [requiredUuid(project?.id), project]));
+      for (const task of response.tasks) {
+        const legacy = legacyWorkflowTask(task, projects.get(requiredUuid(task?.project_id)), actorId);
+        const id = workflowDescriptor(legacy, view).id;
+        const existing = tasks.get(id);
+        if (existing && JSON.stringify(existing) !== JSON.stringify(legacy)) fail(503, 'source_conflict');
+        if (!existing) tasks.set(id, legacy);
+      }
     }
-    if (response.has_more !== true) return tasks;
+    for (const task of contract[view]) {
+      const id = workflowDescriptor(task, view).id;
+      tasks.set(id, task);
+    }
+    if (response.has_more !== true) return [...tasks.values()];
     after = requiredUuid(response.next_cursor);
   }
   fail(503, 'source_too_large');
@@ -217,21 +292,23 @@ function sort(items, view) {
   });
 }
 
-async function list(rpc, token, view, page, workflowEnabled) {
+async function list(rpc, token, view, page, workflowEnabled, actorId) {
   const native = await currentNative(rpc, token);
   let items;
   if (view === 'active') {
     const current = native.filter(task => !(task.my_checked ?? task.done)).map(task => nativeDescriptor(task, 'active'));
-    const workflows = workflowEnabled ? (await workflowTasks(rpc, token)).map(workflowDescriptor) : [];
+    const workflows = workflowEnabled ? (await workflowTasks(rpc, token, 'active', actorId)).map(task => workflowDescriptor(task, 'active')) : [];
     items = unique([...current, ...workflows]);
   } else {
     const history = new Map((await completedHistory(rpc, token)).map(task => [requiredId(task.id), task]));
-    items = unique(native.filter(task => task.my_checked ?? task.done)
-      .map(task => nativeDescriptor(task, 'completed', history.get(task.id))));
+    const workflows = workflowEnabled ? (await workflowTasks(rpc, token, 'completed', actorId)).map(task => workflowDescriptor(task, 'completed')) : [];
+    items = unique([...workflows, ...native.filter(task => task.my_checked ?? task.done)
+      .map(task => nativeDescriptor(task, 'completed', history.get(task.id)))]);
   }
   sort(items, view);
   const offset = (page - 1) * pageSize;
   const envelope = {
+    contractVersion: workflowContractVersion,
     view,
     page,
     pageSize,
@@ -243,7 +320,7 @@ async function list(rpc, token, view, page, workflowEnabled) {
   return envelope;
 }
 
-async function resolvedTask(rpc, token, id, workflowEnabled) {
+async function resolvedTask(rpc, token, id, workflowEnabled, actorId) {
   const native = await currentNative(rpc, token);
   const nativeTask = native.find(task => task?.id === id);
   if (nativeTask) {
@@ -254,14 +331,18 @@ async function resolvedTask(rpc, token, id, workflowEnabled) {
   }
   if (workflowEnabled && id.startsWith('workflow:')) {
     const rows = new Map();
-    for (const task of await workflowTasks(rpc, token)) {
-      const descriptor = workflowDescriptor(task);
-      const fingerprint = JSON.stringify(task);
-      const existing = rows.get(descriptor.id);
-      if (existing && (existing.fingerprint !== fingerprint || JSON.stringify(existing.descriptor) !== JSON.stringify(descriptor))) {
-        fail(503, 'source_conflict');
+    const views = /^workflow:work:[0-9a-f-]{36}:[0-9a-f-]{36}:[0-9a-f-]{36}$/i.test(id)
+      ? ['completed'] : ['active', 'completed'];
+    for (const view of views) {
+      for (const task of await workflowTasks(rpc, token, view, actorId)) {
+        const descriptor = workflowDescriptor(task, view);
+        const fingerprint = JSON.stringify(task);
+        const existing = rows.get(descriptor.id);
+        if (existing && (existing.fingerprint !== fingerprint || JSON.stringify(existing.descriptor) !== JSON.stringify(descriptor))) {
+          fail(503, 'source_conflict');
+        }
+        if (!existing) rows.set(descriptor.id, { descriptor, task, fingerprint });
       }
-      if (!existing) rows.set(descriptor.id, { descriptor, task, fingerprint });
     }
     const found = rows.get(id);
     if (found) return { descriptor: found.descriptor, task: found.task };
@@ -269,8 +350,8 @@ async function resolvedTask(rpc, token, id, workflowEnabled) {
   fail(404, 'not_found');
 }
 
-async function detail(rpc, token, id, workflowEnabled) {
-  return (await resolvedTask(rpc, token, id, workflowEnabled)).descriptor;
+async function detail(rpc, token, id, workflowEnabled, actorId) {
+  return { contractVersion: workflowContractVersion, ...(await resolvedTask(rpc, token, id, workflowEnabled, actorId)).descriptor };
 }
 
 function workflowPageHref(task, id) {
@@ -279,11 +360,14 @@ function workflowPageHref(task, id) {
 }
 
 async function launchTarget(rpc, token, id, workflowEnabled, actorId) {
-  const resolved = await resolvedTask(rpc, token, id, workflowEnabled);
+  const resolved = await resolvedTask(rpc, token, id, workflowEnabled, actorId);
   if (!id.startsWith('workflow:')) {
     const query = new URLSearchParams({ task: id });
     if (resolved.descriptor.status === 'completed') query.set('view', 'completed');
     return { descriptor: resolved.descriptor, href: '/?' + query };
+  }
+  if (resolved.descriptor.status === 'completed') {
+    return { descriptor: resolved.descriptor, href: workflowPageHref(resolved.task, id) };
   }
   if (resolved.descriptor.status !== 'active') fail(409, 'task_not_active');
   const actor = requiredUuid(actorId);
@@ -309,7 +393,7 @@ async function launchTarget(rpc, token, id, workflowEnabled, actorId) {
   }
   const roundId = requiredUuid(resolved.task.round_id);
   const slotId = requiredUuid(resolved.task.slot_id);
-  const revisionId = requiredUuid(resolved.task.revision_id);
+  const revisionId = requiredUuid(resolved.task.submission_id ?? resolved.task.revision_id);
   const round = stage?.rounds?.find(item => item?.id === roundId && item?.revision_id === revisionId);
   const slot = round?.slots?.find(item => item?.id === slotId);
   const submission = stage?.submissions?.find(item => item?.id === revisionId);
@@ -397,8 +481,8 @@ export async function hubSourceApi(request, env, deps) {
     const profile = await deps.rpc(token, 'profile');
     if (!profile || !uuidPattern.test(profile.user_id ?? '')) fail(401, 'sign_in_required');
     const workflowEnabled = Array.isArray(profile.planner_tabs) && profile.planner_tabs.includes('w');
-    if (operation.kind === 'list') return json(await list(deps.rpc, token, operation.view, operation.page, workflowEnabled));
-    if (operation.kind === 'detail') return json(await detail(deps.rpc, token, operation.id, workflowEnabled));
+    if (operation.kind === 'list') return json(await list(deps.rpc, token, operation.view, operation.page, workflowEnabled, profile.user_id));
+    if (operation.kind === 'detail') return json(await detail(deps.rpc, token, operation.id, workflowEnabled, profile.user_id));
     await requireEmptyBody(request);
     if (typeof deps.issueLaunch !== 'function') fail(503, 'launch_unavailable');
     const target = await launchTarget(deps.rpc, token, operation.id, workflowEnabled, profile.user_id);

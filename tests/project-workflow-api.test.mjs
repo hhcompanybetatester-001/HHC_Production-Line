@@ -106,6 +106,31 @@ test('workflow inbox rejects invalid cursors and limits before calling Supabase'
  assert.equal(calls.length, 0);
 });
 
+test('Hub keeps the existing task routes while reading Production Tasks v2 through the employee-closed workflow RPC',async t=>{
+ const calls=mock(t,{
+  uat_profile:{user_id:project,planner_tabs:['w']},
+  uat_tasks:{tasks:[]},
+  uat_workflow_list:{projects:[],tasks:[],notifications:[],has_more:false,next_cursor:null,
+   production_tasks_v2:{contract_version:'production_tasks_v2',active:[],completed:[]}}
+ });
+ const headers={authorization:'Bearer synthetic.jwt.token'};
+ const response=await request('/api/hub/tasks?view=active&page=1','GET',undefined,{
+  HUB_SOURCE_API_ENABLED:'true',WORKFLOWS_ENABLED:'true'
+ },headers);
+ assert.equal(response.status,200);
+ const page=await response.json();
+ assert.equal(page.contractVersion,'production_tasks_v2');
+ assert.deepEqual(page.items,[]);
+ assert.deepEqual(calls.map(call=>[call.name,call.body]),[
+  ['uat_profile',{}],['uat_tasks',{}],['uat_workflow_list',{page_size:50}]
+ ]);
+ const before=calls.length;
+ assert.equal((await request('/api/hub/tasks?view=active&page=1','GET',undefined,{
+  HUB_SOURCE_API_ENABLED:'false',WORKFLOWS_ENABLED:'true'
+ },headers)).status,404);
+ assert.equal(calls.length,before);
+});
+
 test('workflow SQL errors expose actionable field errors and safe conflict/reload failures',async t=>{
  const conflict=new Response(JSON.stringify({code:'PT409',message:'workflow_stale'}),{status:409});
  const replies={uat_workflow_command:conflict};mock(t,replies);

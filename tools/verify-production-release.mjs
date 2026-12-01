@@ -22,13 +22,15 @@ const overlayPaths = [
   'release/production/sql/20261130170000_shared_auth_safety.sql',
   'release/production/sql/20261201052000_production_authority_guard.sql',
 ];
-const phaseReceiptRangeUpgrade = Buffer.from(`
+function phaseReceiptRangeUpgrade(order) {
+  return Buffer.from(`
 
--- Production release: preserve installed receipts 2-43 and admit this append-only phase.
+-- Production release: preserve installed receipts 2-${order - 1} and admit this append-only phase.
 alter table uat_private.production_release_phase
   drop constraint production_release_phase_phase_order_check,
-  add constraint production_release_phase_phase_order_check check (phase_order between 2 and 44);
+  add constraint production_release_phase_phase_order_check check (phase_order between 2 and ${order});
 `, 'utf8');
+}
 const fixedWorkerInputs = [
   'wrangler.production.jsonc', 'worker-entry.mjs', 'worker.mjs', 'calendar-feed.mjs',
   'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
@@ -109,13 +111,14 @@ async function addExpectedSourceMigration(path, index) {
   const lockdown = lockdownSql
     ? Buffer.from(`\n\n-- Production release: legacy Product-owned Auth mutation stays closed during ordered deployment.\n${lockdownSql}\n`)
     : null;
-  const releaseAddon = index === 40 ? phaseReceiptRangeUpgrade : null;
+  const phaseOrder = expectedDatabaseFiles.length + 1;
+  const releaseAddon = index >= 40 ? phaseReceiptRangeUpgrade(phaseOrder) : null;
   const content = Buffer.concat([rewritten, ...(lockdown ? [lockdown] : []), ...(releaseAddon ? [releaseAddon] : [])]);
   const targetName = index < 40
     ? `2026113010${String(index + 1).padStart(4, '0')}_production_line_${String(index + 1).padStart(3, '0')}.sql`
     : `${name.slice(0, 14)}_production_line_${String(index + 1).padStart(3, '0')}.sql`;
   const target = `supabase/migrations/${targetName}`;
-  const phase = addPhaseReceipt(content, target, expectedDatabaseFiles.length + 1);
+  const phase = addPhaseReceipt(content, target, phaseOrder);
   expectedDatabaseOutput.set(target, phase.output);
   const databaseFile = {
     target,
@@ -195,6 +198,27 @@ for (const path of [...fixedWorkerInputs, ...await gitFiles(root, manifest.sourc
   const content = await gitBlob(root, manifest.sourceBaseline, path);
   expectedWorkerFiles.push({ path, bytes: content.byteLength, sha256: sha256(content) });
 }
+const expectedWorkerEntrypoint = expectedWorkerFiles.find(file => file.path === 'worker-entry.mjs');
+const expectedWorkerAssetFiles = expectedWorkerFiles.filter(file => file.path.startsWith('public/'));
+const expectedWorkerDeployment = {
+  entrypoint: { path: expectedWorkerEntrypoint.path, sha256: expectedWorkerEntrypoint.sha256 },
+  assets: {
+    directory: 'public',
+    binding: 'ASSETS',
+    sha256: sha256(Buffer.from(JSON.stringify(expectedWorkerAssetFiles), 'utf8')),
+    files: expectedWorkerAssetFiles,
+  },
+  bindingDelta: {
+    added: [],
+    removed: [],
+    changed: {},
+    closedFlags: {
+      HUB_SOURCE_API_ENABLED: 'false',
+      REVIEW_ENABLED: 'false',
+      ACCOUNT_ACTIVATION_ENABLED: 'false',
+    },
+  },
+};
 
 const expectedManifest = {
   schemaVersion: 1,
@@ -236,6 +260,7 @@ const expectedManifest = {
   },
   databaseFiles: expectedDatabaseFiles,
   workerFiles: expectedWorkerFiles,
+  workerDeployment: expectedWorkerDeployment,
 };
 
 const generatedMigrations = join(generated, 'HHC_SQL-Database', 'supabase', 'migrations');

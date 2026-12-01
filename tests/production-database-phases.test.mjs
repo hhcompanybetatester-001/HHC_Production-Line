@@ -171,7 +171,7 @@ test('release is an ordered bounded migration package, not a connector-sized SQL
   const manifest = JSON.parse(await readFile(manifestUrl, 'utf8'));
   const targets = manifest.databaseFiles.map(file => file.target.split('/').at(-1));
   assert.deepEqual(targets, files);
-  assert.equal(files.length, 44);
+  assert.equal(files.length, 46);
   assert.equal(files.some(name => /consolidated|combined|bundle/i.test(name)), false);
   const sizes = await Promise.all(files.map(async name => (await stat(new URL(name, migrationsUrl))).size));
   assert.ok(Math.max(...sizes) <= 70 * 1024, `largest migration is ${Math.max(...sizes)} bytes`);
@@ -228,6 +228,30 @@ test('phase 44 appends to the installed phase 2-43 receipt history', async () =>
   } finally {
     await currentDb.close();
   }
+});
+
+test('phases 45 and 46 append without changing the installed phase 2-44 receipts',async()=>{
+  const currentDb=await createDatabase();
+  try{
+    const phase45=files.indexOf('20261202090000_production_line_042.sql');
+    const phase46=files.indexOf('20261202090100_production_line_043.sql');
+    assert.equal(phase45,44);
+    assert.equal(phase46,45);
+    for(const file of files.slice(0,phase45)) await currentDb.exec(await readFile(new URL(file,migrationsUrl),'utf8'));
+    const before=(await currentDb.query(`select phase_order,phase_id,target,content_sha256
+      from uat_private.production_release_phase order by phase_order`)).rows;
+    assert.equal(before.length,43);
+    assert.equal(before.at(-1).phase_order,44);
+    await currentDb.exec(await readFile(new URL(files[phase45],migrationsUrl),'utf8'));
+    await currentDb.exec(await readFile(new URL(files[phase46],migrationsUrl),'utf8'));
+    const after=(await currentDb.query(`select phase_order,phase_id,target,content_sha256
+      from uat_private.production_release_phase order by phase_order`)).rows;
+    assert.deepEqual(after.slice(0,43),before);
+    assert.deepEqual(after.slice(43).map(row=>[row.phase_order,row.target]),[
+      [45,'supabase/migrations/20261202090000_production_line_042.sql'],
+      [46,'supabase/migrations/20261202090100_production_line_043.sql']
+    ]);
+  }finally{await currentDb.close();}
 });
 
 test('a late authority-guard failure is non-destructive and the ordered phase can be retried', async () => {

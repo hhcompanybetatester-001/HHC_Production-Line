@@ -10,7 +10,7 @@ import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
-import { configureAccessProvisioning, envPath, hubBindingsEnv, localUat, prepareAccessProvisioning, seedFixtureMembers, supabaseConfig, supabaseStartArgs, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
+import { configureAccessProvisioning, configurePhaseOnePlanner, ensurePhaseOneTemplate, envPath, fixtureIdentities, hubBindingsEnv, localUat, phaseOneActorsHandoff, phaseOneActorsPath, phaseOneTemplateConfiguration, phaseOneTemplateId, phaseOneTemplateTitle, prepareAccessProvisioning, seedFixtureMembers, supabaseConfig, supabaseStartArgs, workerConfig, supabaseKeys } from '../tools/hub-local-uat.mjs';
 import { assertLoopbackPublications, loopbackContainerRequest, publishedServices, withLocalDocker, withLoopbackDocker } from '../tools/hub-local-docker.mjs';
 import { PGlite } from '@electric-sql/pglite';
 
@@ -221,6 +221,96 @@ test('the new access profile only permits the exact database and Worker tuple', 
     ['56540', '56542'], ['56440', '56533'], ['56533', '56533'], ['56540', 'localhost:56533']]) {
     assert.throws(() => localUat(base, worker), /port/i);
   }
+});
+
+test('phase one inspection has a dedicated 56940 stack and combined Hub return origin', () => {
+  const local = localUat('56940');
+  assert.equal(local.origin, 'http://127.0.0.1:56940');
+  assert.equal(local.supabaseOrigin, 'http://127.0.0.1:56941');
+  assert.equal(local.inspectorPort, 56951);
+  assert.equal(local.projectId, 'hhc-production-line-hub-56940');
+  assert.equal(local.managedAccess, false);
+  assert.equal(workerConfig(local).vars.HUB_UI_ORIGIN, 'http://127.0.0.2:56960');
+  assert.match(supabaseConfig(local), /\[db\]\nport = 56942\nshadow_port = 56943/);
+  assert.deepEqual(publishedServices(local).map(service => service.hostPort), ['56941', '56942']);
+  for (const worker of ['56420', '56440', '56533', '56941', '127.0.0.1:56940']) {
+    assert.throws(() => localUat('56940', worker), /port/i);
+  }
+  assert.deepEqual(fixtureIdentities(local).map(identity=>[identity.prefix,identity.system_role]),[
+    ['LEAD','user'],['POD','user'],['FOOTAGE','user'],['EDITOR','user'],['ADMIN','admin']
+  ]);
+  assert.deepEqual(fixtureIdentities(localUat()).map(identity=>identity.prefix),['A','B','ADMIN']);
+});
+
+test('phase one grants only the synthetic Lead a private local planner entitlement', async () => {
+  const leadId=randomUUID();
+  let captured;
+  await configurePhaseOnePlanner(localUat('56940'),leadId,{execute:async(local,input,label)=>{
+    captured={local,input,label};
+  }});
+  assert.equal(captured.local.projectId,'hhc-production-line-hub-56940');
+  assert.equal(captured.label,'Local phase-one Lead entitlement');
+  assert.match(captured.input,/insert into uat_private\.workflow_planner_entitlement/);
+  assert.match(captured.input,/synthetic-local-inspection/);
+  assert.match(captured.input,new RegExp(leadId));
+  assert.match(captured.input,/on conflict \(user_id\) do nothing/);
+  assert.doesNotMatch(captured.input,/do update|enabled\s*=\s*true[^)]/i);
+  await assert.rejects(configurePhaseOnePlanner(localUat(),leadId,{execute:async()=>{}}),/phase-one profile/);
+});
+
+test('phase one handoff contains four distinct ordinary actors and excludes Admin',()=>{
+  const local=localUat('56940');
+  const saved={};
+  for(const actor of ['LEAD','POD','FOOTAGE','EDITOR','ADMIN']){
+    saved[`HUB_LOCAL_${actor}_EMAIL`]=actor.toLowerCase()+'@hamhang.test';
+    saved[`HUB_LOCAL_${actor}_PASSWORD`]='private-'+actor;
+    saved[`HUB_LOCAL_${actor}_ID`]=randomUUID();
+  }
+  const handoff=phaseOneActorsHandoff(local,saved);
+  assert.equal(handoff.sourceOrigin,'http://127.0.0.1:56940');
+  assert.deepEqual(Object.keys(handoff.actors),['lead','pod','footage','editor']);
+  assert.equal(handoff.actors.editor.identifier,'editor@hamhang.test');
+  assert.equal(handoff.actors.editor.password,'private-EDITOR');
+  assert.match(handoff.actors.editor.subjectId,/^[a-f0-9-]{36}$/);
+  assert.equal(JSON.stringify(handoff).includes('ADMIN'),false);
+  assert.match(phaseOneActorsPath(local),/[\\\/]\.wrangler[\\\/]hub-local-56940[\\\/]phase-one-actors\.json$/);
+  assert.throws(()=>phaseOneActorsHandoff(localUat(),saved),/phase-one profile/);
+});
+
+test('phase one local catalog publishes one four-actor video pattern through the Admin RPC',async()=>{
+  const config=phaseOneTemplateConfiguration();
+  assert.equal(phaseOneTemplateTitle,'Phase 1 UAT · Four Actor Video');
+  assert.equal(config.name,phaseOneTemplateTitle);
+  assert.equal(config.workflow_kind,'video_phase1');
+  assert.deepEqual(config.stages.map(stage=>stage.assignee.role),['Pod','Footage','Editor']);
+  assert.deepEqual(config.stages.map(stage=>stage.stage_type),['video_pod','footage','editor']);
+  const calls=[];
+  const rpc=async(name,body)=>{
+    calls.push([name,body]);
+    if(name==='uat_workflow_templates') return {templates:[]};
+    if(body.operation==='save') return {id:phaseOneTemplateId,version:1,release:0};
+    return {id:phaseOneTemplateId,version:2,release:1,archived:false,config};
+  };
+  const result=await ensurePhaseOneTemplate(rpc);
+  assert.equal(result.release,1);
+  assert.deepEqual(calls.map(([name,body])=>[name,body.operation,body.expected_version]),[
+    ['uat_workflow_templates',undefined,undefined],
+    ['uat_workflow_template_write','save',0],
+    ['uat_workflow_template_write','publish',1]
+  ]);
+  assert.equal(calls[1][1].target_template,phaseOneTemplateId);
+  assert.deepEqual(calls[1][1].configuration,config);
+});
+
+test('phase one local catalog preserves an existing exact published template',async()=>{
+  const existing={id:phaseOneTemplateId,release:1,archived:false,config:phaseOneTemplateConfiguration()};
+  const calls=[];
+  const result=await ensurePhaseOneTemplate(async(name,body)=>{
+    calls.push([name,body]);
+    return {templates:[existing]};
+  });
+  assert.equal(result,existing);
+  assert.equal(calls.length,1);
 });
 
 async function provisioningProfile(t) {

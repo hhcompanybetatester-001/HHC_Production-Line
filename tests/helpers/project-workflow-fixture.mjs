@@ -15,6 +15,36 @@ export function configuration() {
     })) };
 }
 
+export function videoTemplateConfiguration() {
+  const role = name => ({ role: name });
+  return {
+    name: 'Synthetic video phase 1',
+    job_type: 'video',
+    workflow_kind: 'video_phase1',
+    required_window_days: 7,
+    stages: [
+      {
+        stage_key: 'video-pod', stage_type: 'video_pod', completion_mode: 'review',
+        title: 'Video Pod', brief: 'Prepare the clip package', deliverable: 'Lead-approved package', submission_kind: 'text',
+        work_weight: 1, review_weight: 1, min_work_days: 1, min_review_days: 1,
+        assignee: role('Pod'), reviewers: [{ reviewer: role('Lead'), backup: null }]
+      },
+      {
+        stage_key: 'footage-ready', stage_type: 'footage', completion_mode: 'submit',
+        title: 'Footage ready', brief: 'Confirm the footage is ready for editing', deliverable: 'Footage handoff', submission_kind: 'text',
+        work_weight: 1, review_weight: 0, min_work_days: 1, min_review_days: 0,
+        assignee: role('Pod'), reviewers: []
+      },
+      {
+        stage_key: 'editor-final', stage_type: 'editor', completion_mode: 'review',
+        title: 'Editor', brief: 'Edit the clip', deliverable: 'Lead-approved final', submission_kind: 'text',
+        work_weight: 1, review_weight: 1, min_work_days: 1, min_review_days: 1,
+        assignee: role('Editor'), reviewers: [{ reviewer: role('Lead'), backup: null }]
+      }
+    ]
+  };
+}
+
 export async function createWorkflowFixture({ includeMigration = () => true } = {}) {
   const db = new PGlite({extensions:{pgcrypto}});
   await db.exec(`

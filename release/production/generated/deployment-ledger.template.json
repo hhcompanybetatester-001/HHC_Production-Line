@@ -475,6 +475,28 @@
       "connectorLedgerVersion": null,
       "applyReceipt": null,
       "postconditionSql": "select phase_id, target, content_sha256, applied_at from uat_private.production_release_phase where phase_id = 'c844c9322334b19674322053e513046d5d12ab06db802662c3669d39528cbfda';"
+    },
+    {
+      "order": 45,
+      "target": "supabase/migrations/20261202090000_production_line_042.sql",
+      "sha256": "34a5859b1077f1e629d7185506a46f1057767c4125ec4efd71edc31455c1534e",
+      "contentSha256": "238f3e36843ac30638ef4baed5104796123c56dddaba46181c1e7879ebbe315e",
+      "phaseId": "e3246d15b3139fb37e5a5c7cbf6d6c791d6e4e3eaaddfecb01a8466ed44573ea",
+      "expectedLedgerVersion": "20261202090000",
+      "connectorLedgerVersion": null,
+      "applyReceipt": null,
+      "postconditionSql": "select phase_id, target, content_sha256, applied_at from uat_private.production_release_phase where phase_id = 'e3246d15b3139fb37e5a5c7cbf6d6c791d6e4e3eaaddfecb01a8466ed44573ea';"
+    },
+    {
+      "order": 46,
+      "target": "supabase/migrations/20261202090100_production_line_043.sql",
+      "sha256": "f41fbeb4020d63b437204a27033b961b623dca283d41859f705ff7fe8099511e",
+      "contentSha256": "9d16b423f649945462a86a75983a9b2a1e3b5b38a556f059fe1c1aad0e0dbe02",
+      "phaseId": "67b5843fb1e3bf529b432536cc9e891beae328f5164ae269a91427079a5f1828",
+      "expectedLedgerVersion": "20261202090100",
+      "connectorLedgerVersion": null,
+      "applyReceipt": null,
+      "postconditionSql": "select phase_id, target, content_sha256, applied_at from uat_private.production_release_phase where phase_id = '67b5843fb1e3bf529b432536cc9e891beae328f5164ae269a91427079a5f1828';"
     }
   ]
 }

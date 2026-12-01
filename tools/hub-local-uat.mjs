@@ -15,17 +15,61 @@ const identities = [
   { prefix: 'B', username: 'hub-uat-b', full_name: 'Hub UAT User B', system_role: 'user', planner_role: 'team', planner_person_id: 'hub-uat-b' },
   { prefix: 'ADMIN', username: 'admin', full_name: 'Hub UAT Admin', system_role: 'admin', planner_role: 'admin', planner_person_id: null },
 ];
+const productionPhaseOneIdentities = [
+  { prefix: 'LEAD', username: 'hub-uat-lead', full_name: 'Phase 1 Lead', system_role: 'user', planner_role: 'team', planner_person_id: 'hub-uat-lead' },
+  { prefix: 'POD', username: 'hub-uat-pod', full_name: 'Phase 1 Pod', system_role: 'user', planner_role: 'team', planner_person_id: 'hub-uat-pod' },
+  { prefix: 'FOOTAGE', username: 'hub-uat-footage', full_name: 'Phase 1 Footage', system_role: 'user', planner_role: 'team', planner_person_id: 'hub-uat-footage' },
+  { prefix: 'EDITOR', username: 'hub-uat-editor', full_name: 'Phase 1 Editor', system_role: 'user', planner_role: 'team', planner_person_id: 'hub-uat-editor' },
+  { prefix: 'ADMIN', username: 'admin', full_name: 'Hub UAT Admin', system_role: 'admin', planner_role: 'admin', planner_person_id: null },
+];
+
+export const phaseOneTemplateId = '56940000-0000-4000-8000-000000000001';
+export const phaseOneTemplateTitle = 'Phase 1 UAT · Four Actor Video';
+
+export function phaseOneTemplateConfiguration() {
+  const role = name => ({ role: name });
+  return {
+    name: phaseOneTemplateTitle,
+    job_type: 'video',
+    workflow_kind: 'video_phase1',
+    required_window_days: 7,
+    stages: [
+      {
+        stage_key: 'video-pod', stage_type: 'video_pod', completion_mode: 'review', title: 'Video Pod',
+        brief: 'Synthetic Pod package for isolated phase-one inspection', deliverable: 'Lead-approved synthetic package',
+        submission_kind: 'text', work_weight: 1, review_weight: 1, min_work_days: 1, min_review_days: 1,
+        assignee: role('Pod'), reviewers: [{ reviewer: role('Lead'), backup: null }],
+      },
+      {
+        stage_key: 'footage-ready', stage_type: 'footage', completion_mode: 'submit', title: 'Footage ready',
+        brief: 'Synthetic Footage handoff to Editor', deliverable: 'Synthetic Footage reference',
+        submission_kind: 'text', work_weight: 1, review_weight: 0, min_work_days: 1, min_review_days: 0,
+        assignee: role('Footage'), reviewers: [],
+      },
+      {
+        stage_key: 'editor-final', stage_type: 'editor', completion_mode: 'review', title: 'Editor',
+        brief: 'Synthetic edit for Lead review', deliverable: 'Lead-approved synthetic final',
+        submission_kind: 'text', work_weight: 1, review_weight: 1, min_work_days: 1, min_review_days: 1,
+        assignee: role('Editor'), reviewers: [{ reviewer: role('Lead'), backup: null }],
+      },
+    ],
+  };
+}
+
+export const fixtureIdentities = local => local.productionPhase1 ? productionPhaseOneIdentities : identities;
 
 export function localUat(port = '56420', workerPort = port) {
   const ports = ['56420', '56440'];
   const managedAccess = String(port) === '56540' && String(workerPort) === '56533';
-  if (!managedAccess && (!ports.includes(String(port)) || !ports.includes(String(workerPort)))) {
-    throw new Error('Use isolated ports 56420 or 56440, or database base 56540 with Worker port 56533.');
+  const productionPhase1 = String(port) === '56940' && String(workerPort) === '56940';
+  if (!managedAccess && !productionPhase1 && (!ports.includes(String(port)) || !ports.includes(String(workerPort)))) {
+    throw new Error('Use isolated ports 56420 or 56440, database base 56540 with Worker port 56533, or phase-one base 56940.');
   }
   const base = Number(port);
   const origin = `http://${loopback}:${workerPort}`;
   const stateDir = join(root, '.wrangler', `hub-local-${base}`);
   return { base, workerPort: Number(workerPort), inspectorPort: Number(workerPort) + 11, managedAccess,
+    productionPhase1,
     origin, supabaseOrigin: `http://${loopback}:${base + 1}`, stateDir,
     projectId: `hhc-production-line-hub-${base}` };
 }
@@ -69,7 +113,7 @@ enable_confirmations = false
 `;
 }
 
-export function workerConfig({ projectId, managedAccess }) {
+export function workerConfig({ projectId, managedAccess, productionPhase1 }) {
   return {
     name: projectId, main: join(root, 'worker-entry.mjs'), compatibility_date: '2026-11-15',
     workers_dev: false, preview_urls: false,
@@ -82,7 +126,8 @@ export function workerConfig({ projectId, managedAccess }) {
     assets: { directory: join(root, 'public'), binding: 'ASSETS', run_worker_first: true },
     vars: {
       APP_ENV: 'UAT', APP_MODULES: 'planner', HUB_SOURCE_API_ENABLED: 'true',
-      HUB_UI_ORIGIN: managedAccess ? 'http://localhost:56531' : 'http://localhost:56419',
+      HUB_UI_ORIGIN: managedAccess ? 'http://localhost:56531' :
+        (productionPhase1 ? 'http://127.0.0.2:56960' : 'http://localhost:56419'),
       ACCOUNT_ACTIVATION_ENABLED: 'false',
     },
   };
@@ -202,6 +247,7 @@ async function assertPortFree(port) {
 }
 
 export const envPath = (local, filename) => join(local.stateDir, filename + '.env');
+export const phaseOneActorsPath = local => join(local.stateDir, 'phase-one-actors.json');
 export const readEnv = (filename, absent = {}) => readFile(filename, 'utf8').then(parseEnv).catch(error => {
   if (error.code !== 'ENOENT') throw error;
   return absent;
@@ -241,6 +287,85 @@ const secret = () => randomBytes(32).toString('hex');
 export const isAccessProvisioningToken = token => typeof token === 'string' && /^[a-f\d]{64}$/i.test(token);
 const fixtureUuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
+export function phaseOneActorsHandoff(local, saved) {
+  if (!local.productionPhase1) throw new Error('Actor handoff requires the isolated phase-one profile.');
+  const actors = {};
+  for (const actor of ['LEAD', 'POD', 'FOOTAGE', 'EDITOR']) {
+    const identifier = saved[`HUB_LOCAL_${actor}_EMAIL`];
+    const password = saved[`HUB_LOCAL_${actor}_PASSWORD`];
+    const subjectId = saved[`HUB_LOCAL_${actor}_ID`];
+    if (typeof identifier !== 'string' || typeof password !== 'string' || !fixtureUuid.test(subjectId)) {
+      throw new Error('Phase-one actor handoff is incomplete.');
+    }
+    actors[actor.toLowerCase()] = { identifier, password, subjectId };
+  }
+  return { sourceOrigin: local.origin, actors };
+}
+
+const canonicalJson = value => {
+  if (Array.isArray(value)) return value.map(canonicalJson);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonicalJson(value[key])]));
+  }
+  return value;
+};
+
+const sameJson = (left, right) => JSON.stringify(canonicalJson(left)) === JSON.stringify(canonicalJson(right));
+
+export async function ensurePhaseOneTemplate(rpc) {
+  const configuration = phaseOneTemplateConfiguration();
+  const catalog = await rpc('uat_workflow_templates', {});
+  const templates = Array.isArray(catalog?.templates) ? catalog.templates : [];
+  let template = templates.find(item => item.id === phaseOneTemplateId) || templates.find(item =>
+    item.config?.name === phaseOneTemplateTitle || item.draft?.name === phaseOneTemplateTitle);
+  if (template) {
+    const existing = template.release > 0 ? template.config : template.draft;
+    if (template.id !== phaseOneTemplateId || !sameJson(existing, configuration)) {
+      throw new Error('The isolated phase-one template identity or configuration was changed; refusing to overwrite it.');
+    }
+    if (template.release > 0) {
+      if (template.archived) throw new Error('The isolated phase-one template is archived; refusing to reactivate it.');
+      return template;
+    }
+  } else {
+    template = await rpc('uat_workflow_template_write', {
+      target_template: phaseOneTemplateId,
+      expected_version: 0,
+      operation: 'save',
+      configuration,
+      request_id: randomUUID(),
+    });
+  }
+  return rpc('uat_workflow_template_write', {
+    target_template: phaseOneTemplateId,
+    expected_version: template.version,
+    operation: 'publish',
+    configuration: {},
+    request_id: randomUUID(),
+  });
+}
+
+async function phaseOneAdminRpc(local, saved, keys) {
+  const response = await fetch(local.supabaseOrigin + '/auth/v1/token?grant_type=password', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+    headers: { apikey: keys.publishable, 'content-type': 'application/json' },
+    body: JSON.stringify({ email: saved.HUB_LOCAL_ADMIN_EMAIL, password: saved.HUB_LOCAL_ADMIN_PASSWORD }),
+  });
+  if (!response.ok) throw new Error(`Synthetic Admin sign-in returned ${response.status}.`);
+  const accessToken = (await response.json()).access_token;
+  if (typeof accessToken !== 'string' || !accessToken) throw new Error('Synthetic Admin sign-in did not return a session.');
+  return async (name, body) => {
+    if (!/^uat_workflow_(?:templates|template_write)$/.test(name)) throw new Error('Unsupported synthetic fixture RPC.');
+    const rpcResponse = await fetch(local.supabaseOrigin + '/rest/v1/rpc/' + name, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+      headers: { apikey: keys.publishable, authorization: 'Bearer ' + accessToken, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!rpcResponse.ok) throw new Error(`Synthetic Admin ${name} returned ${rpcResponse.status}.`);
+    return rpcResponse.json();
+  };
+}
+
 async function canonicalAccessToken(local) {
   const backend = await readEnv(envPath(local, 'access-provisioning'), null);
   if (!backend) return null;
@@ -278,6 +403,17 @@ function localPsql(local, input, label) {
   const db = publishedServices(local)[1].name;
   return docker(local, ['exec', '-i', db, 'psql', '-X', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
     { capture: true, input, label });
+}
+
+export async function configurePhaseOnePlanner(local, leadId, { execute = localPsql } = {}) {
+  if (!local.productionPhase1) throw new Error('Workflow Lead entitlement requires the isolated phase-one profile.');
+  if (!fixtureUuid.test(leadId)) throw new Error('Invalid local phase-one Lead identity.');
+  const input = `begin;
+insert into uat_private.workflow_planner_entitlement(user_id,enabled,source)
+values ('${leadId}'::uuid,true,'synthetic-local-inspection')
+on conflict (user_id) do nothing;
+commit;`;
+  await execute(local, input, 'Local phase-one Lead entitlement');
 }
 
 export async function configureAccessProvisioning(local, { A, B, ADMIN }, token, { execute = localPsql, verifyOnly = false } = {}) {
@@ -330,7 +466,7 @@ async function rotateFixturePasswords(local, accounts) {
   if (!accounts.length) return;
   const credentialCalls = accounts.map(({ id, email, password }) => {
     if (!fixtureUuid.test(id) ||
-        !/^hub-uat-(?:a|b|admin)@hamhang\.test$/.test(email) || !/^[a-f0-9]{64}Aa7!$/.test(password)) {
+        !/^hub-uat-(?:a|b|admin|lead|pod|footage|editor)@hamhang\.test$/.test(email) || !/^[a-f0-9]{64}Aa7!$/.test(password)) {
       throw new Error('Refusing to rotate a non-fixture credential.');
     }
     return ['select pg_temp.rotate_fixture_password($1::uuid, $2::text, $3::text)',
@@ -391,7 +527,8 @@ async function seed(local, keys, resetPasswords) {
   const { users } = await call('/auth/v1/admin/users?per_page=100', 'GET');
   const profiles = [];
   const rotations = [];
-  for (const { prefix, ...profile } of identities) {
+  const localIdentities = fixtureIdentities(local);
+  for (const { prefix, ...profile } of localIdentities) {
     const email = 'hub-uat-' + prefix.toLowerCase() + '@hamhang.test';
     const account = users.find(user => user.email === email);
     const passwordKey = `HUB_LOCAL_${prefix}_PASSWORD`;
@@ -408,13 +545,20 @@ async function seed(local, keys, resetPasswords) {
   }
   await seedFixtureMembers(local, profiles, call);
   await rotateFixturePasswords(local, rotations);
+  if (local.productionPhase1) {
+    await configurePhaseOnePlanner(local, profiles.find(profile => profile.username === 'hub-uat-lead').user_id);
+    await ensurePhaseOneTemplate(await phaseOneAdminRpc(local, saved, keys));
+  }
   await writeEnv(accountsFile, saved);
+  if (local.productionPhase1) {
+    await writeFile(phaseOneActorsPath(local), JSON.stringify(phaseOneActorsHandoff(local, saved), null, 2) + '\n', { mode: 0o600 });
+  }
   if (local.managedAccess) {
     await prepareAccessProvisioning(local, worker, fixtureAccountIds(saved));
   } else {
     await writeEnv(workerFile, worker);
   }
-  console.log((resetPasswords ? 'Reset all three synthetic account passwords. ' : '') +
+  console.log((resetPasswords ? `Reset all ${localIdentities.length} synthetic account passwords. ` : '') +
     'Synthetic email accounts and Worker credentials are in ' + local.stateDir);
 }
 

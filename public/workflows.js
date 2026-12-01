@@ -4,7 +4,9 @@ export function applyTemplateDraft(defaults, applied) {
   if (!applied || !applied.template || !Array.isArray(applied.stages) || !applied.stages.length)
     throw new Error('ไม่พบข้อมูลแม่แบบสำหรับโครงการร่าง กรุณาเลือกแม่แบบใหม่');
   return { ...createDraft(defaults), title: applied.template.name, stages: structuredClone(applied.stages),
-    template_source: structuredClone(applied.template) };
+    template_source: structuredClone(applied.template),
+    ...(applied.template.workflow_kind ? {workflow_kind:applied.template.workflow_kind} : {}),
+    ...(applied.template.required_window_days ? {required_window_days:applied.template.required_window_days} : {}) };
 }
 const MIB = 1024 * 1024;
 const LIMIT = 20 * MIB;
@@ -78,6 +80,21 @@ export function applySuggestions(draft, suggestions) {
     }
   }
   return changed;
+}
+
+export function acceptShortWindow(draft,preview){
+  if (draft?.workflow_kind!=='video_phase1' || preview?.schedule_warning?.code!=='short_window') return false;
+  const suggestions=new Map((preview.suggestions??[]).map(item=>[item.stage_id,item]));
+  if (!draft.stages.every(stage=>suggestions.get(stage.id)?.work_due
+      && (stage.completion_mode==='submit'||suggestions.get(stage.id)?.review_due))) return false;
+  applySuggestions(draft,preview.suggestions);
+  for(const stage of draft.stages){
+    stage.manual_work_due=true;
+    stage.manual_review_due=stage.completion_mode!=='submit';
+    if(stage.completion_mode==='submit') stage.review_due=null;
+  }
+  draft.short_window_resolution={mode:'manual_due_dates'};
+  return true;
 }
 
 function sameValue(a, b) {
@@ -290,15 +307,16 @@ export function reviewThreadLink(detail, stageId, revisionId, rootId) {
 }
 
 export function workflowTaskTarget(detail, stageId, taskId, userId) {
-  if (detail?.status !== 'active' || !validId(stageId) || !validId(detail.id)) return null;
+  if (!validId(stageId) || !validId(detail?.id)) return null;
   const { live, stage, round } = currentStage(detail, stageId);
   if (!stage || live?.id !== stage.id) return null;
   const caps = stageCapabilities(detail, stage);
   const task = { project_id: detail.id, stage_id: stage.id };
-  if (taskId === `workflow:work:${detail.id}:${stage.id}` && live.status === 'assigned' && caps.submit) {
+  if (detail.status === 'active' && taskId === `workflow:work:${detail.id}:${stage.id}`
+      && live.status === 'assigned' && caps.submit) {
     return { stage, task: { ...task, kind: 'work' } };
   }
-  if (live.status === 'review' && caps.review && round) {
+  if (detail.status === 'active' && live.status === 'review' && caps.review && round) {
     const slot = round.slots.find(item => item.status === 'pending' && item.reviewer_id === userId
       && taskId === `workflow:review:${round.id}:${item.id}`);
     const submission = live.submissions?.find(item => item.id === round.revision_id);
@@ -310,7 +328,32 @@ export function workflowTaskTarget(detail, stageId, taskId, userId) {
   }
   const extension = caps.plan && live.status === 'assigned' && detail.runtime.extensions?.find(item =>
     item.stage_id === stage.id && item.status === 'pending' && taskId === 'workflow:extension:' + item.id);
-  return extension ? { stage, task: { ...task, kind: 'extension' }, extension } : null;
+  if (detail.status === 'active' && extension) {
+    return { stage, task: { ...task, kind: 'extension' }, extension };
+  }
+  const submission = live.submissions?.find(item =>
+    taskId === `workflow:work:${detail.id}:${stage.id}:${item.id}`);
+  if (submission) return { stage, completed: true, submission };
+  for (const completedRound of live.rounds ?? []) {
+    const slot = completedRound.slots?.find(item => item.reviewer_id === userId
+      && ['approved','rejected'].includes(item.status)
+      && taskId === `workflow:review:${completedRound.id}:${item.id}`);
+    const reviewed = live.submissions?.find(item => item.id === completedRound.revision_id);
+    if (slot && reviewed) return { stage, completed: true, submission: reviewed, round: completedRound, slot };
+  }
+  return null;
+}
+
+function completedWorkflowTaskMarkup(linked,detail,who){
+  const review=linked.slot
+    ? '<p><strong>ผลตรวจ</strong> · '+statusLabel(linked.slot.status)
+      +' · '+esc(who(linked.slot.reviewer_id))
+      +(linked.slot.decision_at?' · '+time(linked.slot.decision_at):'')+'</p>'
+      +(linked.slot.reason?readable(linked.slot.reason):'')
+    : '';
+  return '<section class="wf-panel wf-stack" aria-labelledby="wf-linked-task">'
+    +'<h2 id="wf-linked-task" tabindex="-1">ประวัติงาน · '+esc(linked.stage.title)+'</h2>'
+    +revisionCard(linked.submission,detail.id,linked.stage.id)+review+'</section>';
 }
 
 const statuses = {
@@ -332,6 +375,16 @@ const names = {
   review_video: 'วิดีโอสำหรับตรวจแบบเฟรม',
   project_capacity: 'พื้นที่ข้อมูลโครงการ'
 };
+
+export function workflowStageStatusText(stage,status) {
+  if (stage?.completion_mode === 'submit' && status === 'completed') return 'ส่งต่อแล้ว';
+  return statuses[status] || status || '—';
+}
+
+export function predecessorRevisionHeading(stage) {
+  return stage?.completion_mode === 'submit'
+    ? 'ฉบับส่งตรงจากขั้นตอนก่อนหน้า' : 'ฉบับอนุมัติจากขั้นตอนก่อนหน้า';
+}
 const validationText = {
   'Enter a title of 1–240 characters': 'กรอกชื่อโครงการ 1–240 ตัวอักษร',
   'Enter the project brief': 'กรอกบรีฟโครงการ',
@@ -430,14 +483,16 @@ function peopleOptions(people, current, placeholder) {
   return choices;
 }
 
-function stageFields(stage, index, count, people, predecessors = null) {
+function stageFields(stage, index, count, people, predecessors = null, fixedPattern = false) {
   const path = 'stages.' + index + '.';
+  const directSubmit=fixedPattern&&stage.completion_mode==='submit';
   const disabled = condition => condition ? 'disabled' : '';
-  const controls = '<div class="row" data-stage="' + esc(stage.id) + '">'
+  const controls = fixedPattern?'<p class="muted">Pattern คงที่ · '+esc(stage.stage_type)+' · '
+    +(directSubmit?'ส่งตรงไป Editor':'ต้องผ่าน Lead')+'</p>':'<div class="row" data-stage="' + esc(stage.id) + '">'
     + button('ขึ้น', 'up', disabled(!index) + ' aria-label="เลื่อนขั้นตอน ' + (index + 1) + ' ขึ้น"')
     + button('ลง', 'down', disabled(index === count - 1) + ' aria-label="เลื่อนขั้นตอน ' + (index + 1) + ' ลง"')
     + button('ลบ', 'remove', disabled(count === 1) + ' aria-label="ลบขั้นตอน ' + (index + 1) + '"') + '</div>';
-  const intervals = dueFields.map((key, i) => {
+  const intervals = dueFields.filter(key=>!directSubmit||key==='work_due').map((key, i) => {
     const prefix = i === 0 ? 'work' : 'review';
     const weight = prefix + '_weight';
     const minimum = 'min_' + prefix + '_days';
@@ -462,28 +517,35 @@ function stageFields(stage, index, count, people, predecessors = null) {
   return '<li class="wf-stage wf-editor" id="wf-stage-' + esc(stage.id) + '">'
     + '<div class="wf-stage-header"><h3>ขั้นตอน ' + (index + 1)
     + '<span data-stage-title>' + (stage.title ? ' · ' + esc(stage.title) : '') + '</span></h3>' + controls + '</div>'
-    + field('ชื่อขั้นตอน', input(path + 'title', stage.title, 'text', 'aria-required="true"'), true)
-    + field('บรีฟขั้นตอน', textarea(path + 'brief', stage.brief), true)
-    + field('สิ่งที่ต้องส่ง', textarea(path + 'deliverable', stage.deliverable), true)
+    + (fixedPattern?'<p><strong>'+esc(stage.title)+'</strong></p>'+readable(stage.brief)
+      +'<p><strong>สิ่งที่ต้องส่ง</strong> · '+esc(stage.deliverable)+'</p>'
+      :field('ชื่อขั้นตอน', input(path + 'title', stage.title, 'text', 'aria-required="true"'), true)
+        + field('บรีฟขั้นตอน', textarea(path + 'brief', stage.brief), true)
+        + field('สิ่งที่ต้องส่ง', textarea(path + 'deliverable', stage.deliverable), true))
     + (predecessors && index>0 ? '<fieldset class="wf-editor"><legend>เริ่มหลังอนุมัติงานใดบ้าง</legend>'
       + predecessors.map((prior,i)=>'<label><input type="checkbox" data-graph-stage="'+esc(stage.id)
         +'" data-graph-prior="'+esc(prior.id)+'" '+((stage.depends_on??[]).includes(prior.id)?'checked':'')+'> '
         +esc(prior.title||'ขั้นตอน '+(i+1))+'</label>').join('')+'</fieldset>' : '')
     + '<div class="field-grid">'
     + field('ผู้รับมอบหมาย', select(path + 'assignee_id', peopleOptions(people, stage.assignee_id, 'เลือกผู้รับมอบหมาย'), stage.assignee_id), true)
-    + field('รูปแบบการส่ง', select(path + 'submission_kind', Object.entries(kinds), stage.submission_kind))
-    + '</div>' + (reviewVideoAvailable
+    + (fixedPattern?'<p>รูปแบบการส่ง · '+esc(kinds[stage.submission_kind])+'</p>'
+      :field('รูปแบบการส่ง', select(path + 'submission_kind', Object.entries(kinds), stage.submission_kind)))
+    + '</div>' + (fixedPattern?'<p class="muted">รุ่นนี้ใช้การส่งข้อความ ไม่เปิด Review วิดีโอ</p>':reviewVideoAvailable
       ? '<label class="check-label"><input type="checkbox" name="review_video" data-path="' + path + 'review_video"'
         + (stage.review_video ? ' checked' : '') + '> ใช้หน้า Review วิดีโอและคอมเมนต์ตามเฟรม</label>'
       : '<p class="muted">หน้า Review วิดีโอยังไม่เปิดในรุ่นนี้</p>')
     + '<div class="field-grid">' + intervals + '</div>'
-    + '<fieldset class="wf-editor"><legend>ผู้ตรวจที่ต้องอนุมัติทั้งหมด</legend><ol class="wf-reviewers">' + slots
+    + (directSubmit?'<p class="muted">Footage จะเข้าคิว Editor ทันที โดยไม่สร้างผู้ตรวจปลอม</p>':'<fieldset class="wf-editor"><legend>ผู้ตรวจที่ต้องอนุมัติทั้งหมด</legend><ol class="wf-reviewers">' + slots
     + '</ol><div data-stage="' + esc(stage.id) + '">'
-    + button('+ เพิ่มผู้ตรวจ', 'slot-add', disabled(stage.reviewers.length >= 8)) + '</div></fieldset></li>';
+    + button('+ เพิ่มผู้ตรวจ', 'slot-add', disabled(stage.reviewers.length >= 8)) + '</div></fieldset>')+'</li>';
 }
 
 function statusLabel(status) {
-  return '<span class="wf-status" data-status="' + esc(status) + '">' + esc(statuses[status] || status || '—') + '</span>';
+  return '<span class="wf-status" data-status="' + esc(status) + '">' + esc(workflowStageStatusText(null,status)) + '</span>';
+}
+
+function workflowStageStatusLabel(stage,status) {
+  return '<span class="wf-status" data-status="' + esc(status) + '">' + esc(workflowStageStatusText(stage,status)) + '</span>';
 }
 
 function artifactLinks(ids) {
@@ -595,8 +657,8 @@ function timeline(detail, titleFor, who) {
 }
 
 function currentStage(detail, stageId) {
-  const index = stageId && detail.plan?.stage_flow === 'dependencies'
-    ? detail.plan.stages.findIndex(stage => stage.id === stageId) : detail.runtime?.current_index;
+  const index = stageId
+    ? detail.plan?.stages?.findIndex(stage => stage.id === stageId) : detail.runtime?.current_index;
   const live = detail.runtime?.stages?.[index];
   const stage = detail.plan?.stages?.[index];
   if (stageId && stage?.id !== stageId) return {};
@@ -618,6 +680,7 @@ function projectActions(detail, who, userId, stageId) {
   const ownReview = pending.find(slot => slot.reviewer_id === userId);
   const pendingExtension = detail.runtime.extensions?.find(item => item.status === 'pending' && item.stage_id === stage?.id);
   const prior = detail.runtime.stages?.[index - 1];
+  const priorStage = detail.plan.stages?.[index - 1];
   const priorEvidence = prior?.submissions.find(revision => revision.id === prior.approved_revision_id);
   const evidence = round && live.submissions.find(revision => revision.id === round.revision_id);
   const reviewHref = reviewLinkForSubmission(detail.id, stage?.id, evidence);
@@ -641,8 +704,8 @@ function projectActions(detail, who, userId, stageId) {
     + '<span>ส่ง ' + displayDate(stage?.work_due) + '</span><span>ตรวจ ' + displayDate(stage?.review_due) + '</span></div>'
     + (stage?.brief ? readable(stage.brief) : '')
     + (stage?.deliverable ? '<p><strong>สิ่งที่ต้องส่ง</strong> · ' + esc(stage.deliverable) + '</p>' : '')
-    + (priorEvidence ? '<h3>ฉบับอนุมัติจากขั้นตอนก่อนหน้า</h3>'
-      + revisionCard(priorEvidence, detail.id, detail.plan.stages[index - 1]?.id) : '')
+    + (priorEvidence ? '<h3>' + predecessorRevisionHeading(priorStage) + '</h3>'
+      + revisionCard(priorEvidence, detail.id, priorStage?.id) : '')
     + (returned ? '<p><strong>เหตุผลที่ส่งกลับ · ' + esc(who(returned.reviewer_id)) + '</strong></p>' + readable(returned.reason) : '')
     + (returned && latestSubmission ? '<h3>ฉบับที่ถูกส่งกลับ</h3>' + revisionCard(latestSubmission, detail.id, stage.id) : '')
     + (evidence ? '<h3>ฉบับที่กำลังตรวจ</h3>' + revisionCard(evidence, detail.id, stage.id) : '')
@@ -673,7 +736,7 @@ function publishedPlan(detail, titleFor, who) {
           + (slot.reason ? readable(slot.reason) : '') + '</li>').join('') + '</ul>' : '');
     });
     return '<li class="wf-stage wf-stack" data-current="' + (runtime?.current_index === index && detail.status === 'active') + '">'
-      + '<div class="wf-stage-header"><h3>' + esc(stage.title) + '</h3>' + statusLabel(live?.status) + '</div>'
+      + '<div class="wf-stage-header"><h3>' + esc(stage.title) + '</h3>' + workflowStageStatusLabel(stage,live?.status) + '</div>'
       + '<div class="wf-grid"><div><p>ผู้รับมอบหมาย · <strong>' + esc(who(stage.assignee_id)) + '</strong></p>'
       + '<p>สิ่งที่ต้องส่ง · ' + esc(stage.deliverable) + ' (' + esc(kinds[stage.submission_kind]) + ')</p>'
       + '<p>ผู้ตรวจตามแผน · ' + reviewers + '</p></div>'
@@ -780,6 +843,7 @@ function initialize() {
   }
 
   function draftMarkup() {
+    const fixedPattern=draft.workflow_kind==='video_phase1';
     return '<form class="wf-editor" id="wf-draft" novalidate><section class="wf-panel wf-editor">'
       + '<h2>รายละเอียดโครงการ</h2>'
       + (draft.template_source?.name ? '<p class="muted">โครงการร่างนี้คัดลอกจากแม่แบบ '
@@ -793,10 +857,12 @@ function initialize() {
       + field(names.delivery_on, input('delivery_on', draft.delivery_on, 'date', 'aria-required="true"'), true)
       + '</div>' + (context.can_settings ? policyFields(draft, 'wf-draft-holidays') : policySummary(draft))
       + '</section><section class="wf-panel wf-editor"><div class="wf-stage-header"><h2>จัดลำดับขั้นตอน</h2>'
-      + button('+ เพิ่มขั้นตอน', 'add', draft.stages.length >= 20 ? 'disabled' : '') + '</div>'
-      + '<label><input type="checkbox" id="wf-graph-mode" '+(draft.stage_flow==='dependencies'?'checked':'')+'> เปิดงานพร้อมกันตามขั้นที่อนุมัติแล้ว</label>'
+      + (fixedPattern?'':button('+ เพิ่มขั้นตอน', 'add', draft.stages.length >= 20 ? 'disabled' : '')) + '</div>'
+      + (fixedPattern?'<p class="muted">Pattern Video Phase 1 ใช้ลำดับ Pod → Lead → Footage → Editor → Lead แบบคงที่</p>'
+        :'<label><input type="checkbox" id="wf-graph-mode" '+(draft.stage_flow==='dependencies'?'checked':'')+'> เปิดงานพร้อมกันตามขั้นที่อนุมัติแล้ว</label>')
       + '<ol class="wf-stage-list wf-stack">' + draft.stages.map((stage,index)=>
-        stageFields(stage,index,draft.stages.length,context.people,draft.stage_flow==='dependencies'?draft.stages.slice(0,index):null)).join('')+'</ol></section>'
+        stageFields(stage,index,draft.stages.length,context.people,
+          draft.stage_flow==='dependencies'?draft.stages.slice(0,index):null,fixedPattern)).join('')+'</ol></section>'
       + '<section class="wf-panel wf-editor" aria-labelledby="wf-preview-heading">'
       + '<div class="wf-stage-header"><h2 id="wf-preview-heading">ตรวจแผนก่อนเริ่ม</h2>'
       + button('คำนวณใหม่', 'preview') + '</div>'
@@ -809,7 +875,9 @@ function initialize() {
   function setStartState() {
     const start = byId('wf-start');
     if (start) {
-      const valid = !busy && !needsReload && !dirty && preview?.valid;
+      const warningResolved=!preview?.schedule_warning
+        || draft.short_window_resolution?.mode==='manual_due_dates';
+      const valid = !busy && !needsReload && !dirty && preview?.valid && warningResolved;
       start.disabled = !valid;
       const save = byId('wf-start-note');
       if (save) save.textContent = dirty ? 'บันทึกแบบร่างก่อนเริ่มโครงการ'
@@ -850,6 +918,13 @@ function initialize() {
     }
     output.innerHTML = '<ol class="wf-stage-list">' + flow.join('') + '</ol>'
       + (preview?.window_days != null ? '<p>ช่วงโครงการ ' + esc(preview.window_days) + ' วัน</p>' : '')
+      + (preview?.schedule_warning?.code==='short_window'
+        ? '<section class="wf-panel wf-stack"><p><strong>ช่วงงานมี '+esc(preview.schedule_warning.window_days)
+          +' วัน สั้นกว่า Pattern '+esc(preview.schedule_warning.required_window_days)+' วัน</strong></p>'
+          +(draft.short_window_resolution?.mode==='manual_due_dates'
+            ? '<p>ยืนยันกำหนดของคลิปนี้แล้ว ทุกวันจะถูกเก็บแบบ manual โดยไม่แก้ Pattern แม่</p>'
+            :'<p>เลื่อนวันส่งคลิปให้ครบ Pattern หรือยืนยันกำหนดของงานนี้โดยเฉพาะ</p>'
+              +button('ยืนยันวันของคลิปนี้','accept-short-window'))+'</section>' : '')
       + (preview?.loading ? '<p class="muted">กำลังตรวจแผน…</p>' : '')
       + (preview?.valid ? '<p class="wf-status" data-status="approved">แผนผ่านการตรวจแล้ว</p>' : '')
       + (preview?.errors?.length ? errorList(preview.errors) : '')
@@ -898,7 +973,9 @@ function initialize() {
       renderPreview();
     } else if (detail) {
       const linked = hasLinkedTask ? workflowTaskTarget(detail, linkedStage, linkedTask, context.profile.user_id) : null;
-      const actions = linked?.task.kind === 'extension'
+      const actions = linked?.completed
+        ? completedWorkflowTaskMarkup(linked,detail,who)
+        : linked?.task.kind === 'extension'
         ? projectActions(detail, who, context.profile.user_id, linked.stage.id)
         : hasLinkedTask
           ? '<section class="wf-panel wf-stack"><h2 id="wf-linked-task" tabindex="-1">' + esc(linked?.stage.title ?? 'เปิดงานนี้ไม่ได้') + '</h2>'
@@ -909,7 +986,7 @@ function initialize() {
         : '<section class="wf-panel wf-stack"><h2>แบบร่าง</h2>' + readable(detail.config?.brief) + '</section>';
       content.innerHTML = plan + timeline(detail, titleFor, who);
       const linkedPanel = byId('wf-linked-action');
-      if (linkedPanel && linked) {
+      if (linkedPanel && linked && !linked.completed) {
         import('./workflow-task-inline.js')
           .then(({ mountTask }) => mountTask(linkedPanel, linked.task, context.profile, { onChanged() { void reload(); } }))
           .then(() => {
@@ -1623,6 +1700,9 @@ function initialize() {
     else if (command === 'list-next' || command === 'list-previous') changeListPage(command === 'list-next');
     else if (command.startsWith('open-')) openDialog(command.slice(5), control);
     else if (command === 'preview') schedulePreview(0);
+    else if (command === 'accept-short-window') {
+      if(acceptShortWindow(draft,preview)){dirty=true;render();schedulePreview(0);}
+    }
     else changeDraft(command, control);
   });
   content.addEventListener('submit', saveEditor);

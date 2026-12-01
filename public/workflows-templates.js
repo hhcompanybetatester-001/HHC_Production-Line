@@ -12,6 +12,24 @@ export function publishedTemplates(rows) {
   return rows.filter(t => t.release > 0 && t.config && !t.archived);
 }
 
+export function videoPhaseOneTemplateDraft(){
+  const role=name=>({role:name});
+  return {name:'Video Production Phase 1',job_type:'video',workflow_kind:'video_phase1',required_window_days:7,stages:[
+    {stage_key:'video-pod',stage_type:'video_pod',completion_mode:'review',title:'Video Pod',
+      brief:'เตรียมองค์ประกอบและแพ็กเกจคลิป',deliverable:'แพ็กเกจที่ Lead อนุมัติก่อนถ่ายทำ',submission_kind:'text',
+      work_weight:1,review_weight:1,min_work_days:1,min_review_days:1,
+      assignee:role('Pod'),reviewers:[{reviewer:role('Lead'),backup:null}]},
+    {stage_key:'footage-ready',stage_type:'footage',completion_mode:'submit',title:'Footage ready',
+      brief:'ยืนยันว่า Footage พร้อมส่งตรงให้ Editor',deliverable:'หลักฐานการส่งต่อ Footage',submission_kind:'text',
+      work_weight:1,review_weight:0,min_work_days:1,min_review_days:0,
+      assignee:role('Pod'),reviewers:[]},
+    {stage_key:'editor-final',stage_type:'editor',completion_mode:'review',title:'Editor',
+      brief:'ตัดต่อคลิปและส่งให้ Lead ตรวจ',deliverable:'คลิปฉบับสุดท้ายที่ Lead อนุมัติ',submission_kind:'text',
+      work_weight:1,review_weight:1,min_work_days:1,min_review_days:1,
+      assignee:role('Editor'),reviewers:[{reviewer:role('Lead'),backup:null}]}
+  ]};
+}
+
 const safe = value => String(value ?? '').replace(/[&<>"']/g, x => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const newSlot = () => ({ reviewer: null, backup: null });
 const newStage = () => ({title:'',brief:'',deliverable:'',submission_kind:'text',work_weight:2,
@@ -62,6 +80,7 @@ function mount() {
 
   function editor() {
     const c = edit.config;
+    const fixedVideo=c.workflow_kind==='video_phase1';
     return '<section class="wf-panel wf-stack"><h2>แก้ไขแม่แบบร่าง</h2>'
       +'<p>เผยแพร่เป็นเวอร์ชันใหม่หลังบันทึกร่าง การแก้ไขไม่เปลี่ยนเวอร์ชันที่เผยแพร่ก่อนหน้า</p>'
       +'<form id="wft-edit" class="wf-stack"><fieldset '+(busy?'disabled':'')+'>'
@@ -70,22 +89,24 @@ function mount() {
       + c.stages.map((s,i)=> {
         const p='stages.'+i, nums=[['work_weight','น้ำหนักทำงาน'],['review_weight','น้ำหนักตรวจ'],['min_work_days','วันทำงานขั้นต่ำ'],['min_review_days','วันตรวจขั้นต่ำ']];
         return '<section class="wf-panel wf-stack"><h3>ขั้นตอน '+(i+1)+'</h3>'
-          +'<div class="row">'+(i ? btn('ขึ้น','up',i) : '')+(i<c.stages.length-1?btn('ลง','down',i):'')+(c.stages.length>1?btn('ลบขั้นตอน','remove',i):'')+'</div>'
-          +'<label>ชื่อขั้นตอน<input data-path="'+p+'.title" maxlength="100" value="'+safe(s.title)+'"></label>'
-          +'<label>รายละเอียด<textarea data-path="'+p+'.brief" maxlength="2000">'+safe(s.brief)+'</textarea></label>'
-          +'<label>สิ่งที่ต้องส่ง<input data-path="'+p+'.deliverable" maxlength="2000" value="'+safe(s.deliverable)+'"></label>'
-          +'<label>หลักฐาน<select data-path="'+p+'.submission_kind">'+opt('text','ข้อความ',s.submission_kind)+opt('file','ไฟล์ที่เก็บไว้',s.submission_kind)+opt('link','ลิงก์พร้อมไฟล์สำเนา',s.submission_kind)+'</select></label>'
-          +'<div class="wf-grid">'+nums.map(([key,label])=>'<label>'+label+'<input data-path="'+p+'.'+key+'" type="number" min="1" max="999" required value="'+safe(s[key])+'"></label>').join('')+'</div>'
+          +(fixedVideo?'<p class="muted">ลำดับ Pattern คงที่ · '+safe(s.stage_type)+' · '+safe(s.completion_mode)+'</p>'
+            :'<div class="row">'+(i ? btn('ขึ้น','up',i) : '')+(i<c.stages.length-1?btn('ลง','down',i):'')+(c.stages.length>1?btn('ลบขั้นตอน','remove',i):'')+'</div>')
+          +'<label>ชื่อขั้นตอน<input data-path="'+p+'.title" maxlength="100" value="'+safe(s.title)+'" '+(fixedVideo?'readonly':'')+'></label>'
+          +'<label>รายละเอียด<textarea data-path="'+p+'.brief" maxlength="2000" '+(fixedVideo?'readonly':'')+'>'+safe(s.brief)+'</textarea></label>'
+          +'<label>สิ่งที่ต้องส่ง<input data-path="'+p+'.deliverable" maxlength="2000" value="'+safe(s.deliverable)+'" '+(fixedVideo?'readonly':'')+'></label>'
+          +(fixedVideo?'<p>หลักฐาน · '+safe(s.submission_kind)+'</p>'
+            :'<label>หลักฐาน<select data-path="'+p+'.submission_kind">'+opt('text','ข้อความ',s.submission_kind)+opt('file','ไฟล์ที่เก็บไว้',s.submission_kind)+opt('link','ลิงก์พร้อมไฟล์สำเนา',s.submission_kind)+'</select></label>')
+          +'<div class="wf-grid">'+nums.map(([key,label])=>'<label>'+label+'<input data-path="'+p+'.'+key+'" type="number" min="'+(key.startsWith('review_')&&s.completion_mode==='submit'?0:1)+'" max="999" required value="'+safe(s[key])+'" '+(fixedVideo?'readonly':'')+'></label>').join('')+'</div>'
           +'<div class="wf-grid">'+targetInput('ผู้ทำงาน',p+'.assignee',s.assignee)+'</div>'
           +'<p>ผู้ตรวจที่ระบุทุกคนต้องอนุมัติ ผู้ตรวจสำรองจะไม่ทำงานจนกว่าจะถูกแทนที่</p>'
-          + s.reviewers.map((slot,j)=> {
+          + (s.reviewers.length?s.reviewers.map((slot,j)=> {
             const path=p+'.reviewers.'+j;
             return '<fieldset><legend>ผู้ตรวจ '+(j+1)+'</legend><div class="wf-grid">'
               +targetInput('ผู้ตรวจหลัก',path+'.reviewer',slot.reviewer)+targetInput('ผู้ตรวจสำรอง (ไม่บังคับ)',path+'.backup',slot.backup)+'</div>'
               +(s.reviewers.length>1?btn('ลบผู้ตรวจ','remove-reviewer',i,j):'')+'</fieldset>';
-          }).join('')+(s.reviewers.length<8?btn('เพิ่มผู้ตรวจ','add-reviewer',i):'')+'</section>';
+          }).join('')+(s.reviewers.length<8?btn('เพิ่มผู้ตรวจ','add-reviewer',i):''):'<p class="muted">Footage ส่งตรงให้ Editor โดยไม่สร้างรอบตรวจ</p>')+'</section>';
       }).join('')
-      +'<div class="row">'+(c.stages.length<20?btn('เพิ่มขั้นตอน','add'):'')
+      +'<div class="row">'+(!fixedVideo&&c.stages.length<20?btn('เพิ่มขั้นตอน','add'):'')
       +'<button type="submit" class="primary">บันทึกร่างแม่แบบ</button>'
       +(edit.version ? btn(edit.archived?'เผยแพร่ใหม่และเปิดใช้':'เผยแพร่เวอร์ชันใหม่','publish') : '')
       +(edit.release && !edit.archived ? btn('หยุดให้เลือกสำหรับงานใหม่','archive') : '')
@@ -114,7 +135,7 @@ function mount() {
       +(shown.map(t=>'<div class="row"><span>'+safe(t.config.job_type)+' · '+safe(t.config.name)+' · v'+t.release+'</span> '
       +'<button type="button" data-wft="pick" data-id="'+safe(t.id)+'">เลือกแม่แบบ</button></div>').join('') || '<p>ยังไม่มีแม่แบบที่เปิดใช้</p>')
       +'</section>'+application(applying?.row)
-      +(ctx.can_settings?'<section class="wf-panel wf-stack"><h2>จัดการแม่แบบ (Admin)</h2><div class="row">'+btn('สร้างแม่แบบ','new')+btn('โหลดรายการล่าสุด','reload')+'</div>'
+      +(ctx.can_settings?'<section class="wf-panel wf-stack"><h2>จัดการแม่แบบ (Admin)</h2><div class="row">'+btn('สร้างแม่แบบ','new')+btn('สร้าง Pattern วิดีโอ 7 วัน','new-video')+btn('โหลดรายการล่าสุด','reload')+'</div>'
         +rows.map(t=>'<div class="row"><span>'+safe(t.draft.name || '(ยังไม่ตั้งชื่อ)')+' · '
         +(t.archived?'หยุดใช้งาน':t.release?'เผยแพร่ v'+t.release:'ร่าง')+'</span> <button type="button" data-wft="edit" data-id="'+safe(t.id)+'">แก้ร่าง</button>'
         +'<button type="button" data-wft="clone" data-id="'+safe(t.id)+'">คัดลอกเป็นแม่แบบอื่น</button></div>').join('')+'</section>'
@@ -177,10 +198,12 @@ function mount() {
     }
     if (cmd==='close-apply') { applying=null; render(); return; }
     if (cmd==='reload') { if (!noDiscard()) { edit=null; applying=null; load().catch(e=>message(errorText(e),true)); } return; }
-    if (['edit','clone','new','close'].includes(cmd)) {
+    if (['edit','clone','new','new-video','close'].includes(cmd)) {
       if (noDiscard()) return;
       if (cmd==='close') edit=null;
       else if (cmd==='new') edit={id:crypto.randomUUID(),version:0,release:0,config:empty(),saved:JSON.stringify(empty())};
+      else if (cmd==='new-video') edit={id:crypto.randomUUID(),version:0,release:0,
+        config:videoPhaseOneTemplateDraft(),saved:JSON.stringify(empty())};
       else {
         const row=rows.find(r=>r.id===t.dataset.id);
         if (!row?.draft) return;

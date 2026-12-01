@@ -10,7 +10,7 @@ const active = { id: 'task:current', source: 'general', title: 'งานปั�
   assigned_by: 'หัวหน้า', assigned_at: '2026-11-28T01:00:00Z', due_at: null, done: false,
   planned_on: null, my_checked: null, my_checked_at: null };
 
-function fixture(t) {
+function fixture(t, hubUiOrigin = 'http://localhost:56419', appEnv = 'UAT') {
   let record = null;
   let task = active;
   let consumed = 0;
@@ -42,8 +42,9 @@ function fixture(t) {
     return Response.json({ message: 'unexpected' }, { status: 500 });
   });
   const env = {
-    APP_ENV: 'UAT', APP_MODULES: 'planner', HUB_SOURCE_API_ENABLED: 'true',
-    HUB_UI_ORIGIN: 'http://localhost:56419',
+    APP_ENV: appEnv, APP_MODULES: 'planner', HUB_SOURCE_API_ENABLED: 'true',
+    ...(appEnv === 'PROD' ? { WORKFLOWS_ENABLED: 'true' } : {}),
+    HUB_UI_ORIGIN: hubUiOrigin,
     SUPABASE_URL: 'http://127.0.0.1:56421', SUPABASE_PUBLISHABLE_KEY: 'local-publishable-key',
     PLANNER_SYNC: { getByName() { return hub; } },
   };
@@ -80,6 +81,30 @@ test('Hub redeem denies a different signed-in identity without switching or cons
   assert.match(body, /ไปหน้าหลักเพื่อออกจากระบบ/);
   assert.equal(state.consumed, 0);
   assert(state.record);
+});
+
+test('Hub mismatch return accepts the isolated combined Hub loopback alias only', async t => {
+  const state = fixture(t, 'http://127.0.0.2:56960');
+  await state.call('/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch', {
+    method: 'POST', headers: { authorization: 'Bearer token-a' },
+  });
+  const response = await state.call('/hub/task/launch/' + code, { headers: { cookie: 'hamhang_dev_session=token-b' } });
+  assert.equal(response.status, 403);
+  assert.match(await response.text(), /http:\/\/127\.0\.0\.2:56960/);
+
+  const remote = fixture(t, 'https://hub.example.test');
+  await remote.call('/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch', {
+    method: 'POST', headers: { authorization: 'Bearer token-a' },
+  });
+  const denied = await remote.call('/hub/task/launch/' + code, { headers: { cookie: 'hamhang_dev_session=token-b' } });
+  assert.doesNotMatch(await denied.text(), /hub\.example\.test/);
+
+  const production = fixture(t, 'http://127.0.0.2:56960', 'PROD');
+  await production.call('/api/hub/tasks/' + encodeURIComponent('task:current') + '/launch', {
+    method: 'POST', headers: { authorization: 'Bearer token-a' },
+  });
+  const unchanged = await production.call('/hub/task/launch/' + code, { headers: { cookie: 'hamhang_dev_session=token-b' } });
+  assert.doesNotMatch(await unchanged.text(), /127\.0\.0\.2:56960/);
 });
 
 test('Hub redeem revalidates current state, consumes once, and opens the exact source detail', async t => {

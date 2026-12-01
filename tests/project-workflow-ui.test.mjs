@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import {
   applySuggestions, buildExtension, createDraft, editStageOrder, eligibility, locateArtifact, mergeWorkflowEdits,
-  publishPreview, retryingMutation, uploadArtifact
+  predecessorRevisionHeading, publishPreview, retryingMutation, uploadArtifact, workflowStageStatusText
 } from '../public/workflows.js';
 
 const id = value => '00000000-0000-4000-8000-' + String(value).padStart(12, '0');
@@ -17,6 +17,15 @@ const config = {
     { id: id(2), title: 'Editing', work_due: '2026-12-02', review_due: '2026-12-04' }
   ]
 };
+
+test('submit-through stage copy says direct handoff while reviewed stages retain approval copy',()=>{
+  const direct={completion_mode:'submit'};
+  const reviewed={completion_mode:'review'};
+  assert.equal(workflowStageStatusText(direct,'completed'),'ส่งต่อแล้ว');
+  assert.equal(predecessorRevisionHeading(direct),'ฉบับส่งตรงจากขั้นตอนก่อนหน้า');
+  assert.equal(workflowStageStatusText(reviewed,'approved'),'อนุมัติแล้ว');
+  assert.equal(predecessorRevisionHeading(reviewed),'ฉบับอนุมัติจากขั้นตอนก่อนหน้า');
+});
 
 test('normal project opens its planner action while task links require a complete matching tuple', async () => {
   const source = (await readFile(new URL('../public/workflows.js', import.meta.url), 'utf8'))

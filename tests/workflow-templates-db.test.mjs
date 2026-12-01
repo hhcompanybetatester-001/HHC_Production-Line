@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { createWorkflowFixture, configuration, users } from './helpers/project-workflow-fixture.mjs';
+import { createWorkflowFixture, configuration, users, videoTemplateConfiguration } from './helpers/project-workflow-fixture.mjs';
 
 let f;
 before(async () => { f = await createWorkflowFixture(); });
@@ -93,4 +93,25 @@ test('two materialized stages run through existing approval and preserve baselin
   const detail = await f.rpc(users.planner,'detail',[p.id]);
   assert.deepEqual(detail.baseline, active.baseline);
   assert.deepEqual((await f.db.query('select version,state from public.uat_planner')).rows,legacy);
+});
+
+test('published video pattern materializes stable source keys while every project receives fresh stage identities', async () => {
+  const id = randomUUID();
+  await write(id, 0, 'save', videoTemplateConfiguration());
+  await write(id, 1, 'publish');
+  const bindings = { Pod: users.author, Editor: users.successor, Lead: users.reviewA };
+  const a = await instantiate(id, 1, bindings);
+  const b = await instantiate(id, 1, bindings);
+  assert.equal(a.template.workflow_kind, 'video_phase1');
+  assert.equal(a.template.required_window_days, 7);
+  assert.deepEqual(a.stages.map(stage => stage.pattern_stage_key), ['video-pod', 'footage-ready', 'editor-final']);
+  assert.deepEqual(a.stages.map(stage => stage.stage_type), ['video_pod', 'footage', 'editor']);
+  assert.deepEqual(a.stages.map(stage => stage.completion_mode), ['review', 'submit', 'review']);
+  assert.deepEqual(a.stages[1].reviewers, []);
+  assert.deepEqual(b.stages.map(stage => stage.template_stage_key), a.stages.map(stage => stage.template_stage_key));
+  assert.deepEqual(b.stages.map(stage => stage.pattern_stage_key), a.stages.map(stage => stage.pattern_stage_key));
+  assert.notDeepEqual(b.stages.map(stage => stage.id), a.stages.map(stage => stage.id));
+  const legacyPrivilege = await f.db.query(`select has_function_privilege(
+    'authenticated','public.uat_workflow_template_apply_pre_video_phase1(uuid,integer,jsonb)','EXECUTE') as allowed`);
+  assert.equal(legacyPrivilege.rows[0].allowed, false);
 });

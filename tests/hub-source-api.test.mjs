@@ -12,6 +12,7 @@ const slot = '20000000-0000-4000-8000-000000000004';
 const extension = '20000000-0000-4000-8000-000000000005';
 const revision = '20000000-0000-4000-8000-000000000006';
 const artifact = '20000000-0000-4000-8000-000000000007';
+const completedSubmission = '20000000-0000-4000-8000-000000000008';
 const token = 'synthetic.jwt.token';
 const env = { APP_ENV: 'UAT', HUB_SOURCE_API_ENABLED: 'true' };
 
@@ -25,20 +26,44 @@ const native = [
 ];
 
 const workflowPage = {
-  projects: [{ id: project, title: 'โครงการตัวอย่าง' }],
+  contract_version: 'production_tasks_v2',
   tasks: [
     { kind: 'work', id: `${project}:${stage}`, project_id: project, stage_id: stage,
-      title: 'เรียบเรียง', brief: 'ทำงานตามบรีฟ', due_on: '2026-12-01', available_at: '2026-11-28T02:00:00Z' },
+      stage_type: 'video_pod', title: 'เรียบเรียง', clip_title: 'โครงการตัวอย่าง', brief: 'ทำงานตามบรีฟ',
+      project_version: 4, responsibility_actor_id: actor, queue_at: '2026-11-28T02:00:00Z',
+      original_due_on: '2026-12-01', revised_due_on: null, submission_id: null, revision: null,
+      round_id: null, slot_id: null, completed_at: null, due_on: '2026-12-01', available_at: '2026-11-28T02:00:00Z' },
     { kind: 'review', id: `${round}:${slot}`, project_id: project, stage_id: stage, round_id: round, slot_id: slot,
-      revision_id: revision, title: 'ตรวจงาน', brief: 'ตรวจทุกเฟรม',
-      due_on: '2026-12-02', available_at: '2026-11-28T03:00:00Z' },
+      submission_id: revision, revision: 1, stage_type: 'video_pod',
+      title: 'ตรวจงาน', clip_title: 'โครงการตัวอย่าง', brief: 'ตรวจทุกเฟรม', project_version: 4,
+      responsibility_actor_id: actor, queue_at: '2026-11-28T03:00:00Z', original_due_on: '2026-12-02',
+      revised_due_on: null, completed_at: null, due_on: '2026-12-02', available_at: '2026-11-28T03:00:00Z' },
     { kind: 'extension', id: extension, extension_id: extension, project_id: project, stage_id: stage,
-      title: 'อนุมัติขยายเวลา', brief: 'พิจารณาเหตุผล', due_on: '2026-12-03', available_at: '2026-11-28T04:00:00Z' },
+      stage_type: 'video_pod', title: 'อนุมัติขยายเวลา', clip_title: 'โครงการตัวอย่าง', brief: 'พิจารณาเหตุผล',
+      project_version: 4, responsibility_actor_id: actor, queue_at: '2026-11-28T04:00:00Z',
+      original_due_on: '2026-12-03', revised_due_on: null, submission_id: null, revision: null,
+      round_id: null, slot_id: null, completed_at: null, due_on: '2026-12-03', available_at: '2026-11-28T04:00:00Z' },
   ],
-  notifications: [{ id: 'must-not-project', kind: 'overdue_review' }],
   has_more: false,
   next_cursor: null,
 };
+const workflowCompletedPage = {
+  contract_version: 'production_tasks_v2',
+  tasks: [{ kind: 'work', project_id: project, stage_id: stage, stage_type: 'video_pod',
+    title: 'เรียบเรียง', clip_title: 'โครงการตัวอย่าง', brief: 'ทำงานตามบรีฟ', project_version: 5,
+    responsibility_actor_id: actor, queue_at: '2026-11-28T02:00:00Z', original_due_on: '2026-12-01',
+    revised_due_on: null, submission_id: completedSubmission, revision: 1, round_id: null, slot_id: null,
+    completed_at: '2026-11-28T05:00:00Z', due_on: '2026-12-01', available_at: '2026-11-28T02:00:00Z' }],
+  has_more: false, next_cursor: null,
+};
+const workflowListPage = {
+  projects: [], tasks: [], notifications: [], has_more: false, next_cursor: null,
+  production_tasks_v2: {
+    contract_version: 'production_tasks_v2', active: workflowPage.tasks, completed: workflowCompletedPage.tasks,
+  },
+};
+const emptyWorkflowReply = () => ({ ...structuredClone(workflowListPage),
+  production_tasks_v2: { contract_version: 'production_tasks_v2', active: [], completed: [] } });
 
 function dependencies(overrides = {}) {
   const calls = [];
@@ -51,7 +76,7 @@ function dependencies(overrides = {}) {
         assigned_by: null, assigned_at: null, due_at: null, done: false, planned_on: null,
         my_checked: true, my_checked_at: '2026-11-26T03:00:00Z', completed_at: '2026-11-26T03:00:00Z', can_reopen: false },
     ] },
-    workflow_list: workflowPage,
+    workflow_list: workflowListPage,
     workflow_detail: {
       id: project,
       status: 'active',
@@ -90,6 +115,7 @@ test('Hub active projection uses current native and actionable workflow tasks wi
   assert.equal(response.status, 200);
   const page = await response.json();
   assert.equal(page.view, 'active');
+  assert.equal(page.contractVersion, 'production_tasks_v2');
   assert.equal(page.page, 1);
   assert.equal(page.pageSize, 20);
   assert.equal(page.total, 4);
@@ -104,10 +130,36 @@ test('Hub active projection uses current native and actionable workflow tasks wi
     id: `workflow:work:${project}:${stage}`, source: 'workflow_work', title: 'ส่งงาน · เรียบเรียง',
     description: 'โครงการตัวอย่าง — ทำงานตามบรีฟ', assignedBy: null, assignedAt: '2026-11-28T02:00:00Z', dueAt: null,
     plannedOn: '2026-12-01', done: false, myChecked: null, myCheckedAt: null,
-    status: 'active', completedAt: null, canReopen: false,
+    status: 'active', completedAt: null, canReopen: false, sourceVersion: 4,
+    projectId: project, stageId: stage, stageType: 'video_pod', taskKind: 'work', clipTitle: 'โครงการตัวอย่าง',
+    responsibilityActorId: actor, queueAt: '2026-11-28T02:00:00Z', originalDueOn: '2026-12-01',
+    revisedDueOn: null, submissionId: null, previousSubmissionId:null, revision: null,
+    roundId: null, previousRoundId:null, slotId: null,
   });
   assert(calls.every(call => call.token === token));
   assert(!calls.some(call => call.name === 'tasks_completed'));
+});
+
+test('Hub retains legacy linear workflow rows and prefers v2 on an exact typed ID',async()=>{
+  const legacy={kind:'work',id:`${project}:${stage}`,project_id:project,stage_id:stage,
+    title:'Legacy stage',brief:'Existing linear workflow',due_on:'2026-12-09',
+    available_at:'2026-12-02T01:00:00Z',revision_id:null,round_id:null,slot_id:null};
+  const reply={projects:[{id:project,title:'Legacy clip',version:3}],tasks:[legacy],notifications:[],
+    has_more:false,next_cursor:null,production_tasks_v2:{contract_version:'production_tasks_v2',active:[],completed:[]}};
+  const legacyOnly=dependencies({replies:{tasks:{tasks:[]},workflow_list:reply}});
+  let response=await hubSourceApi(request('/api/hub/tasks?view=active&page=1'),env,legacyOnly.deps);
+  let page=await response.json();
+  assert.equal(page.total,1);
+  assert.equal(page.items[0].id,`workflow:work:${project}:${stage}`);
+  assert.equal(page.items[0].stageType,null);
+  assert.equal(page.items[0].clipTitle,'Legacy clip');
+  const withV2=structuredClone(reply);
+  withV2.production_tasks_v2.active=[workflowPage.tasks[0]];
+  const deduped=dependencies({replies:{tasks:{tasks:[]},workflow_list:withV2}});
+  response=await hubSourceApi(request('/api/hub/tasks?view=active&page=1'),env,deduped.deps);
+  page=await response.json();
+  assert.equal(page.total,1);
+  assert.equal(page.items[0].stageType,'video_pod');
 });
 
 test('Hub completed projection keeps current-permission snapshots and excludes revoked history', async () => {
@@ -115,11 +167,17 @@ test('Hub completed projection keeps current-permission snapshots and excludes r
   const response = await hubSourceApi(request('/api/hub/tasks?view=completed&page=1'), env, deps);
   assert.equal(response.status, 200);
   const page = await response.json();
-  assert.equal(page.total, 1);
-  assert.deepEqual(page.items.map(item => item.id), ['work:completed']);
+  assert.equal(page.contractVersion, 'production_tasks_v2');
+  assert.equal(page.total, 2);
+  assert.deepEqual(page.items.map(item => item.id), [
+    `workflow:work:${project}:${stage}:${completedSubmission}`,'work:completed'
+  ]);
+  assert.equal(page.items[0].sourceVersion,5);
+  assert.equal(page.items[0].submissionId,completedSubmission);
+  assert.equal(page.items[0].responsibilityActorId,actor);
   assert.equal(page.items[0].status, 'completed');
-  assert.equal(page.items[0].completedAt, '2026-11-27T03:00:00Z');
-  assert.equal(page.items[0].canReopen, true);
+  assert.equal(page.items[0].completedAt, '2026-11-28T05:00:00Z');
+  assert.equal(page.items[0].canReopen, false);
 });
 
 test('Hub detail re-queries current visibility for exact native and typed workflow IDs', async () => {
@@ -132,9 +190,12 @@ test('Hub detail re-queries current visibility for exact native and typed workfl
   const workflowResponse = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent(workflowId)), env, current.deps);
   assert.equal(workflowResponse.status, 200);
   assert.deepEqual(await workflowResponse.json(), {
-    id: workflowId, source: 'workflow_review', title: 'ตรวจงาน · ตรวจงาน', description: 'โครงการตัวอย่าง — ตรวจทุกเฟรม',
+    contractVersion:'production_tasks_v2', id: workflowId, source: 'workflow_review', title: 'ตรวจงาน · ตรวจงาน', description: 'โครงการตัวอย่าง — ตรวจทุกเฟรม',
     assignedBy: null, assignedAt: '2026-11-28T03:00:00Z', dueAt: null, plannedOn: '2026-12-02',
     done: false, myChecked: null, myCheckedAt: null, status: 'active', completedAt: null, canReopen: false,
+    sourceVersion:4,projectId:project,stageId:stage,stageType:'video_pod',taskKind:'review',clipTitle:'โครงการตัวอย่าง',
+    responsibilityActorId:actor,queueAt:'2026-11-28T03:00:00Z',originalDueOn:'2026-12-02',revisedDueOn:null,
+    submissionId:revision,previousSubmissionId:null,revision:1,roundId:round,previousRoundId:null,slotId:slot,
   });
   assert.equal(current.calls.filter(call => call.name === 'profile').length, 2);
 
@@ -266,7 +327,7 @@ test('Hub pagination is stable and pages beyond the range are empty with the tru
     ...native[0], id: `task:${String(index).padStart(2, '0')}`, title: `งาน ${index}`,
     assigned_at: `2026-11-28T${String(index).padStart(2, '0')}:00:00Z`,
   }));
-  const { deps } = dependencies({ replies: { tasks: { tasks: many }, workflow_list: { ...workflowPage, tasks: [] } } });
+  const { deps } = dependencies({ replies: { tasks: { tasks: many }, workflow_list: emptyWorkflowReply } });
   const second = await hubSourceApi(request('/api/hub/tasks?view=active&page=2'), env, deps);
   const secondBody = await second.json();
   assert.equal(secondBody.pageSize, 20);
@@ -282,7 +343,7 @@ test('Hub pagination is stable and pages beyond the range are empty with the tru
 test('Hub projection deduplicates identical source rows and rejects conflicting exact IDs', async () => {
   const identical = dependencies({ replies: {
     tasks: { tasks: [native[0], structuredClone(native[0])] },
-    workflow_list: { ...workflowPage, tasks: [] },
+    workflow_list: emptyWorkflowReply,
   } });
   const accepted = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, identical.deps);
   assert.equal(accepted.status, 200);
@@ -290,7 +351,7 @@ test('Hub projection deduplicates identical source rows and rejects conflicting 
 
   const conflicting = dependencies({ replies: {
     tasks: { tasks: [native[0], { ...native[0], title: 'อีกชื่อหนึ่ง' }] },
-    workflow_list: { ...workflowPage, tasks: [] },
+    workflow_list: emptyWorkflowReply,
   } });
   const rejected = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, conflicting.deps);
   assert.equal(rejected.status, 503);
@@ -301,7 +362,7 @@ test('Hub page keeps all twenty valid Thai descriptors inside the 64 KiB envelop
   const tasks = Array.from({ length: 20 }, (_, index) => ({
     ...native[0], id: `task:thai-${index}`, title: 'ช'.repeat(240), description: 'ก'.repeat(2048),
   }));
-  const { deps } = dependencies({ replies: { tasks: { tasks }, workflow_list: { ...workflowPage, tasks: [] } } });
+  const { deps } = dependencies({ replies: { tasks: { tasks }, workflow_list: emptyWorkflowReply } });
   const response = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, deps);
   assert.equal(response.status, 200);
   const bytes = new Uint8Array(await response.clone().arrayBuffer());
@@ -316,7 +377,7 @@ test('Hub page budgets JSON-escaped text without dropping a valid task page', as
   const tasks = Array.from({ length: 20 }, (_, index) => ({
     ...native[0], id: `task:quoted-${index}`, description: '"'.repeat(1600),
   }));
-  const { deps } = dependencies({ replies: { tasks: { tasks }, workflow_list: { ...workflowPage, tasks: [] } } });
+  const { deps } = dependencies({ replies: { tasks: { tasks }, workflow_list: emptyWorkflowReply } });
   const response = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, deps);
   assert.equal(response.status, 200);
   assert((await response.clone().arrayBuffer()).byteLength <= 64 * 1024);

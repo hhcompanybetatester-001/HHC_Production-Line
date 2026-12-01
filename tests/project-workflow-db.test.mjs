@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { createWorkflowFixture, configuration, users, calendar, setupKey } from './helpers/project-workflow-fixture.mjs';
+import { createWorkflowFixture, configuration, users, calendar, setupKey, videoTemplateConfiguration } from './helpers/project-workflow-fixture.mjs';
 let db, rpc, command, as;
 before(async()=>{({db,rpc,command,as}=await createWorkflowFixture());});
 after(()=>db?.close());
@@ -40,6 +40,44 @@ test('planning scope, incomplete draft, session permissions and immutable legacy
   assert.deepEqual((await db.query('select version,state from public.uat_planner')).rows,legacy.rows);
 });
 
+test('a private workflow planner entitlement grants own-project authority and revokes live',async()=>{
+  assert.equal((await rpc(users.author,'context')).can_create,false);
+  await assert.rejects(rpc(users.author,'preview',[configuration()]),forbidden);
+  await assert.rejects(rpc(users.author,'templates'),forbidden);
+  await db.query(`insert into uat_private.workflow_planner_entitlement(user_id,enabled,source)
+    values($1,true,'synthetic-local-inspection')`,[users.author]);
+  const context=await rpc(users.author,'context');
+  assert.equal(context.can_create,true);
+  assert.equal(context.can_settings,false);
+  assert.ok(context.people.some(person=>person.user_id===users.author));
+  assert.equal((await rpc(users.author,'preview',[configuration()])).valid,true);
+
+  const templateId=randomUUID();
+  await rpc(users.admin,'template_write',[templateId,0,'save',videoTemplateConfiguration(),randomUUID()]);
+  await rpc(users.admin,'template_write',[templateId,1,'publish',{},randomUUID()]);
+  const draftOnlyId=randomUUID();
+  await rpc(users.admin,'template_write',[draftOnlyId,0,'save',videoTemplateConfiguration(),randomUUID()]);
+  const visibleTemplates=await rpc(users.author,'templates');
+  assert.deepEqual(visibleTemplates.templates.map(template=>template.id),[templateId]);
+  assert.equal(visibleTemplates.templates[0].draft,undefined);
+  const applied=await rpc(users.author,'template_apply',[templateId,1,{
+    Pod:users.successor,Editor:users.backup,Lead:users.reviewA
+  }]);
+  assert.equal(applied.template.workflow_kind,'video_phase1');
+  const projectId=randomUUID();
+  const owned=await command(users.author,projectId,0,'create',{config:configuration()});
+  assert.equal(owned.planner_id,users.author);
+  await assert.rejects(command(users.author,randomUUID(),0,'create',{
+    planner_id:users.planner,config:configuration()
+  }),forbidden);
+  await assert.rejects(as(users.author,tx=>tx.query('select * from uat_private.workflow_planner_entitlement')),forbidden);
+
+  await db.query('update uat_private.workflow_planner_entitlement set enabled=false where user_id=$1',[users.author]);
+  assert.equal((await rpc(users.author,'context')).can_create,false);
+  await assert.rejects(rpc(users.author,'templates'),forbidden);
+  await assert.rejects(detail(users.author,owned),forbidden);
+});
+
 test('weighted schedule, invalid effective manual dates and working-day holidays',async()=>{
   const c=configuration();
   const preview=async config=>rpc(users.admin,'preview',[config]);
@@ -57,6 +95,202 @@ test('weighted schedule, invalid effective manual dates and working-day holidays
   assert.ok((await preview(selfReview)).errors.some(e=>e.field==='stages.0.reviewers.0.reviewer_id'));
   const selfBackup=configuration();selfBackup.stages[0].reviewers[0].backup_id=users.author;
   assert.ok((await preview(selfBackup)).errors.some(e=>e.field==='stages.0.reviewers.0.backup_id'));
+});
+
+test('video phase 1 snapshots Bangkok T, warns at six days, and keeps a future queue closed',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-02T09:00:00+07:00')});
+  const templateId=randomUUID();
+  const writeTemplate=(version,operation,config={})=>rpc(users.admin,'template_write',[templateId,version,operation,config,randomUUID()]);
+  await writeTemplate(0,'save',videoTemplateConfiguration());
+  await writeTemplate(1,'publish');
+  const applied=await rpc(users.planner,'template_apply',[templateId,1,{Pod:users.author,Editor:users.successor,Lead:users.reviewA}]);
+  const makeConfig=(delivery='2026-12-17')=>({
+    ...configuration(), title:'Synthetic clip A', starts_on:'2026-12-10', delivery_on:delivery,
+    stages:structuredClone(applied.stages), template_source:applied.template,
+    workflow_kind:applied.template.workflow_kind, required_window_days:applied.template.required_window_days
+  });
+  const short=makeConfig('2026-12-16');
+  const warning=await rpc(users.planner,'preview',[short]);
+  assert.equal(warning.valid,true);
+  assert.deepEqual(warning.schedule_warning,{code:'short_window',required_window_days:7,window_days:6});
+  const shortDraft=await create(short);
+  await assert.rejects(run(shortDraft,users.planner,'start'),error=>
+    error.code==='22023' && JSON.parse(error.detail).some(item=>item.field==='short_window_resolution'));
+  short.short_window_resolution={mode:'manual_due_dates'};
+  const due=[['2026-12-11','2026-12-12'],['2026-12-14',null],['2026-12-15','2026-12-16']];
+  short.stages.forEach((stage,index)=>Object.assign(stage,{
+    manual_work_due:true,work_due:due[index][0],manual_review_due:stage.completion_mode==='review',review_due:due[index][1]
+  }));
+  const manualPreview=await rpc(users.planner,'preview',[short]);
+  assert.equal(manualPreview.valid,true);
+  assert.equal(manualPreview.schedule_warning.code,'short_window');
+  const missingManualFlag=structuredClone(short);
+  delete missingManualFlag.stages[0].manual_review_due;
+  const missingFlagDraft=await create(missingManualFlag);
+  await assert.rejects(run(missingFlagDraft,users.planner,'start'),error=>
+    error.code==='22023' && JSON.parse(error.detail).some(item=>item.field==='short_window_resolution'));
+  const manuallyStarted=await run(await create(short),users.planner,'start');
+  assert.equal(manuallyStarted.baseline.short_window_resolution.mode,'manual_due_dates');
+  assert.notEqual(manuallyStarted.baseline.stages[0].work_due,manuallyStarted.baseline.stages[0].review_due);
+
+  const c=makeConfig();
+  let p=await run(await create(c),users.planner,'start');
+  assert.equal(Date.parse(p.baseline.scheduled_start_at),Date.parse('2026-12-10T00:00:00+07:00'));
+  assert.equal(p.baseline.template_source.id,templateId);
+  assert.equal(p.runtime.stages[0].available_at,p.baseline.scheduled_start_at);
+  assert.equal(Date.parse(p.runtime.stages[0].queue_created_at),Date.parse(p.started_at));
+  const assignedEvent=p.history.find(event=>event.type==='assigned'&&event.detail.stage_id===p.runtime.stages[0].id);
+  assert.equal(assignedEvent.detail.queue_at,p.runtime.stages[0].available_at);
+  assert.equal(Date.parse(assignedEvent.created_at),Date.parse(p.started_at));
+  assert.deepEqual(await tasks(users.author,p),[]);
+  const earlyDetail=await detail(users.author,p);
+  assert.equal(earlyDetail.capabilities.submit,false);
+  assert.equal(earlyDetail.capabilities.extend,false);
+  const legacyDetailPrivilege=await db.query(`select has_function_privilege(
+    'authenticated','public.uat_workflow_detail_pre_video_phase1(uuid)','EXECUTE') as allowed`);
+  assert.equal(legacyDetailPrivilege.rows[0].allowed,false);
+  await assert.rejects(run(p,users.author,'request_extension',{
+    stage_id:active(p).id,reason:'Cannot start before T',proposed_due_on:'2026-12-15'
+  }),conflict);
+  await assert.rejects(submit(p,users.author),conflict);
+  const swapped=makeConfig();
+  [swapped.stages[0].pattern_stage_key,swapped.stages[1].pattern_stage_key]=
+    [swapped.stages[1].pattern_stage_key,swapped.stages[0].pattern_stage_key];
+  const swappedDraft=await create(swapped);
+  await assert.rejects(run(swappedDraft,users.planner,'start'),error=>
+    error.code==='22023' && JSON.parse(error.detail).some(item=>item.field==='template_source'));
+  const late=makeConfig('2026-12-08');
+  late.starts_on='2026-12-01';
+  const lateProject=await run(await create(late),users.planner,'start');
+  assert.equal(Date.parse(lateProject.baseline.scheduled_start_at),Date.parse('2026-12-01T00:00:00+07:00'));
+  assert.equal(Date.parse(lateProject.runtime.stages[0].queue_created_at),Date.parse(lateProject.started_at));
+  assert.equal(Date.parse(lateProject.runtime.stages[0].available_at),Date.parse(lateProject.started_at));
+  t.mock.timers.tick(8*86400000);
+  p=await detail(users.planner,p);
+  assert.equal((await tasks(users.author,p)).length,1);
+  const availableDetail=await detail(users.author,p);
+  assert.equal(availableDetail.capabilities.submit,true);
+  assert.equal(availableDetail.capabilities.extend,true);
+  assert.equal((await submit(p,users.author)).runtime.stages[0].status,'review');
+});
+
+test('video phase 1 requires Pod review, hands Footage straight to Editor, and preserves Editor rework',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-10T09:00:00+07:00')});
+  const templateId=randomUUID();
+  await rpc(users.admin,'template_write',[templateId,0,'save',videoTemplateConfiguration(),randomUUID()]);
+  await rpc(users.admin,'template_write',[templateId,1,'publish',{},randomUUID()]);
+  const applied=await rpc(users.planner,'template_apply',[templateId,1,{Pod:users.author,Editor:users.successor,Lead:users.reviewA}]);
+  const config={...configuration(),title:'Synthetic clip transition',starts_on:'2026-12-10',delivery_on:'2026-12-17',
+    stages:applied.stages,template_source:applied.template,workflow_kind:'video_phase1',required_window_days:7};
+  let p=await run(await create(config),users.planner,'start');
+  const [pod,footage,editor]=p.runtime.stages;
+  const projectId=p.id;
+  const taskPage=async(user,view)=>{
+    const page=await rpc(user,'list');
+    const contract=page.production_tasks_v2;
+    return {contract_version:contract.contract_version,tasks:contract[view].filter(task=>task.project_id===projectId)};
+  };
+  const firstQueue=await taskPage(users.author,'active');
+  assert.equal(firstQueue.contract_version,'production_tasks_v2');
+  assert.equal((await db.query("select to_regprocedure('public.uat_workflow_tasks_v2(text,text,integer)') is null as closed")).rows[0].closed,true);
+  assert.deepEqual(firstQueue.tasks.map(task=>[task.kind,task.stage_type,task.responsibility_actor_id]),
+    [['work','video_pod',users.author]]);
+  assert.equal(firstQueue.tasks[0].queue_at,p.runtime.stages[0].available_at);
+  assert.equal(firstQueue.tasks[0].original_due_on,p.baseline.stages[0].work_due);
+  const podKey=randomUUID(), podInput={stage_id:pod.id,body:'Pod package ready',artifact_ids:[]};
+  const beforePod=p;
+  p=await run(beforePod,users.author,'submit',podInput,podKey);
+  assert.equal(p.runtime.stages[0].status,'review');
+  assert.equal(p.runtime.stages[0].rounds.length,1);
+  assert.deepEqual((await tasks(users.reviewA,p)).map(task=>task.kind),['review']);
+  assert.deepEqual(await tasks(users.successor,p),[]);
+  assert.deepEqual((await taskPage(users.reviewA,'active')).tasks.map(task=>[task.kind,task.round_id,task.slot_id]),
+    [['review',active(p).rounds[0].id,active(p).rounds[0].slots[0].id]]);
+  assert.equal((await run(beforePod,users.author,'submit',podInput,podKey)).version,p.version);
+  await assert.rejects(run(beforePod,users.author,'submit',podInput),conflict);
+
+  p=await run(p,users.reviewA,'decide',votePayload(p,0));
+  assert.equal(active(p).id,footage.id);
+  assert.equal(active(p).status,'assigned');
+  assert.equal(active(p).queue_created_at,active(p).available_at);
+  assert.equal((await tasks(users.author,p))[0].stage_id,footage.id);
+  const beforeFootage=p, footageKey=randomUUID();
+  const footageInput={stage_id:footage.id,body:'Footage is ready for Editor',artifact_ids:[]};
+  p=await run(beforeFootage,users.author,'submit',footageInput,footageKey);
+  assert.equal(p.runtime.stages[1].status,'completed');
+  assert.equal(p.runtime.stages[1].rounds.length,0);
+  assert.equal(p.runtime.stages[1].completed_submission_id,p.runtime.stages[1].submissions[0].id);
+  assert.equal(p.runtime.stages[1].submissions[0].submitted_by,users.author);
+  assert.equal(active(p).id,editor.id);
+  assert.equal(active(p).status,'assigned');
+  assert.equal((await tasks(users.successor,p))[0].stage_id,editor.id);
+  assert.deepEqual(await tasks(users.reviewA,p),[]);
+  assert.equal((await run(beforeFootage,users.author,'submit',footageInput,footageKey)).version,p.version);
+  assert.equal(p.history.filter(event=>event.type==='review_approved'&&event.detail.stage_id===footage.id).length,0);
+  const footageHandoff=p.history.find(event=>event.type==='handoff'&&event.detail.stage_id===footage.id);
+  assert.equal(footageHandoff.detail.next_stage_id,editor.id);
+  assert.equal(footageHandoff.actor_id,users.author);
+  assert.deepEqual((await taskPage(users.reviewA,'active')).tasks,[]);
+  assert.deepEqual((await taskPage(users.successor,'active')).tasks.map(task=>[task.kind,task.stage_type]),[['work','editor']]);
+
+  p=await submit(p,users.successor);
+  assert.equal(active(p).submissions[0].submitted_by,users.successor);
+  const firstEditorReviewDue=p.plan.stages[2].review_due;
+  p=await run(p,users.reviewA,'decide',votePayload(p,0,'return','Tighten the final cut'));
+  assert.equal(active(p).status,'assigned');
+  assert.equal(active(p).rounds[0].status,'returned');
+  assert.equal(active(p).rounds[0].slots[0].reason,'Tighten the final cut');
+  const returnedAt=active(p).returned_at;
+  const returnedQueue=(await taskPage(users.successor,'active')).tasks[0];
+  assert.equal(returnedQueue.queue_at,returnedAt);
+  assert.equal(returnedQueue.previous_submission_id,active(p).submissions[0].id);
+  assert.equal(returnedQueue.previous_round_id,active(p).rounds[0].id);
+  p=await run(p,users.successor,'request_extension',{
+    stage_id:editor.id,proposed_due_on:'2026-12-17',reason:'Synthetic edit adjustment'
+  });
+  p=await run(p,users.planner,'decide_extension',{
+    extension_id:p.runtime.extensions.at(-1).id,decision:'approve',reason:'Synthetic schedule approval',
+    expected_schedule_version:p.schedule_version,
+    changes:[{stage_id:editor.id,work_due:'2026-12-17',review_due:'2026-12-18'}],
+    delivery_on:'2026-12-18',confirm_final_change:true
+  });
+  const beforeRevision=p, revisionKey=randomUUID();
+  const revisionInput={stage_id:active(p).id,body:'Editor revision two',artifact_ids:[]};
+  p=await run(beforeRevision,users.successor,'submit',revisionInput,revisionKey);
+  assert.equal(active(p).submissions.at(-1).revision,2);
+  assert.equal((await run(beforeRevision,users.successor,'submit',revisionInput,revisionKey)).version,p.version);
+  p=await run(p,users.reviewA,'decide',votePayload(p,0));
+  assert.equal(p.status,'closed');
+  assert.equal(p.runtime.stages[2].approved_revision_id,p.runtime.stages[2].submissions[1].id);
+  assert.equal(p.history.filter(event=>event.type==='returned').at(-1).actor_id,users.reviewA);
+  const podHistory=await taskPage(users.author,'completed');
+  assert.deepEqual(podHistory.tasks.map(task=>[task.kind,task.stage_type,task.submission_id,task.completed_at]),[
+    ['work','video_pod',p.runtime.stages[0].submissions[0].id,p.runtime.stages[0].submissions[0].submitted_at],
+    ['work','footage',p.runtime.stages[1].submissions[0].id,p.runtime.stages[1].submissions[0].submitted_at]
+  ]);
+  const editorHistory=await taskPage(users.successor,'completed');
+  assert.deepEqual(editorHistory.tasks.map(task=>[task.revision,task.submission_id]),[
+    [1,p.runtime.stages[2].submissions[0].id],[2,p.runtime.stages[2].submissions[1].id]
+  ]);
+  const leadHistory=await taskPage(users.reviewA,'completed');
+  assert.equal(leadHistory.tasks.filter(task=>task.kind==='review').length,3);
+  assert(leadHistory.tasks.every(task=>task.responsibility_actor_id===users.reviewA));
+  const editorReviews=leadHistory.tasks.filter(task=>task.kind==='review'&&task.stage_type==='editor');
+  assert.deepEqual(editorReviews.map(task=>[task.revision,task.original_due_on,task.revised_due_on]),[
+    [1,p.baseline.stages[2].review_due,firstEditorReviewDue===p.baseline.stages[2].review_due?null:firstEditorReviewDue],
+    [2,p.baseline.stages[2].review_due,'2026-12-18']
+  ]);
+  assert.equal(editorReviews[1].previous_submission_id,p.runtime.stages[2].submissions[0].id);
+  assert.equal(editorReviews[1].previous_round_id,p.runtime.stages[2].rounds[0].id);
+});
+
+test('workflow list retains its existing non-video task row beside the additive v2 contract',async()=>{
+  const p=await start();
+  const page=await rpc(users.author,'list');
+  const task=page.tasks.find(item=>item.project_id===p.id);
+  assert.equal(task.kind,'work');
+  assert.equal(task.stage_id,p.plan.stages[0].id);
+  assert.deepEqual(page.production_tasks_v2.active.filter(item=>item.project_id===p.id),[]);
 });
 
 test('a shared on-call backup can cover either slot, with two distinct required votes',async t=>{

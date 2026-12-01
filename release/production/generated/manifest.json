@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "sourceBaseline": "0cad3bdff14412a89d769aa2c671ab7303479b39",
+  "sourceBaseline": "e2cacab88b3c22fbfb8d78c52352c5ac5aa755ca",
   "sourceArchive": {
     "format": "git-tar",
-    "sha256": "06eafa51dca1011f24936310cc0a6f635a266d303caaf70c9214b65e50251b0c",
+    "sha256": "e6366b7f928a431a8d30b3411ae6cf2b80c95be8483e566ae84fd00db6066ef2",
     "paths": [
       ".gitattributes",
       "package.json",
@@ -66,8 +66,8 @@
   },
   "databaseDeploymentLedger": {
     "target": "deployment-ledger.template.json",
-    "sha256": "d4ce27018ab51f6d7fd6bfb633c38debf94b8115187fbf73c87f6d3d87948cb2",
-    "entries": 43
+    "sha256": "15a890309d53ec2dca85964ee65cbf7b23eda388baf2eca6b27508dde5f9f00f",
+    "entries": 45
   },
   "databaseFiles": [
     {
@@ -414,6 +414,24 @@
       "phaseReceiptSha256": "23568eea3686cc0bc1ac57a4e6b12d42d6f310b290e97860e21ffce7de5f1a59",
       "sourceSha256": "76020b86c6c36fe1b8a8642842868e2418ca82f462a81dc3c97d5b1dc794610b",
       "phaseReceiptRangeUpgradeSha256": "0820f93eb89a2ed0ca7d7e019a411879fbccea5238a87f09254ced43ad1a553b"
+    },
+    {
+      "target": "supabase/migrations/20261202090000_production_line_042.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261202090000_production_video_phase1.sql",
+      "sha256": "34a5859b1077f1e629d7185506a46f1057767c4125ec4efd71edc31455c1534e",
+      "contentSha256": "238f3e36843ac30638ef4baed5104796123c56dddaba46181c1e7879ebbe315e",
+      "phaseReceiptSha256": "04b1bc0788090883ecd887a70dd8fa55ef00b3bae1e5163fff8b843c14c95c1c",
+      "sourceSha256": "0cddc14babbaa7033a783e58edd03c4b768e6568cce24cc9661b22760887ea6b",
+      "phaseReceiptRangeUpgradeSha256": "1fa1bcad0f4962f89098225d0a3a176aa697ddf0d2ff21cdf3b91923bd5da221"
+    },
+    {
+      "target": "supabase/migrations/20261202090100_production_line_043.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261202090100_workflow_evidence_events_v2.sql",
+      "sha256": "f41fbeb4020d63b437204a27033b961b623dca283d41859f705ff7fe8099511e",
+      "contentSha256": "9d16b423f649945462a86a75983a9b2a1e3b5b38a556f059fe1c1aad0e0dbe02",
+      "phaseReceiptSha256": "36aed79aeed64bd6d7a3e29a1d3ae48bd8c09de8ced1362d1651cdb0e0ccdd36",
+      "sourceSha256": "aa887d83da0ce6446219d80705f567f4c7b318f90b7b13ccdc3c28e5905969d2",
+      "phaseReceiptRangeUpgradeSha256": "ff9d811a2206170244a7f4581ed988d12ff2ad186267eb736d08eb81b8d379a4"
     }
   ],
   "workerFiles": [
@@ -429,8 +447,8 @@
     },
     {
       "path": "worker.mjs",
-      "bytes": 51804,
-      "sha256": "4352e6e0d0d8e2a375407b7ce28a343947b014094df51b9a4ccd46ebfa9e4a4b"
+      "bytes": 51966,
+      "sha256": "3e5ed74c239ede022276a28b220fd1a2e244e64b417a2a91e6bdda3695af8b4b"
     },
     {
       "path": "calendar-feed.mjs",
@@ -469,8 +487,8 @@
     },
     {
       "path": "hub-source-api.mjs",
-      "bytes": 18149,
-      "sha256": "48853f0ff2d0a6fa0debd4d8cd7125c4182e740455911fea948b6831b7b7f39f"
+      "bytes": 21943,
+      "sha256": "2c40fc4ead8e56c049a0788b3aba93fa986542cdf0ac37e24a9e039b198a2163"
     },
     {
       "path": "access-provisioning-api.mjs",
@@ -644,8 +662,8 @@
     },
     {
       "path": "public/workflow-task-inline.js",
-      "bytes": 14849,
-      "sha256": "527b6939a83039b221a6ed6194dcca7f82fc5810b41ae0ca1b2875bde5286fd7"
+      "bytes": 15089,
+      "sha256": "c87ae9db33de5cdc5e0f7a7c59429050d1648a7699b3cc0ac8ddc045bd913269"
     },
     {
       "path": "public/workflows-templates.html",
@@ -654,8 +672,8 @@
     },
     {
       "path": "public/workflows-templates.js",
-      "bytes": 16452,
-      "sha256": "2e8540e8e92cdcb9d824a4220415acd0a7d06f50e37b498c2dc6916f39121905"
+      "bytes": 18871,
+      "sha256": "cfdedb39cb1e3e2c165a14b715347974f84d4f45c74009842ada360eeb3109b6"
     },
     {
       "path": "public/workflows.css",
@@ -669,8 +687,8 @@
     },
     {
       "path": "public/workflows.js",
-      "bytes": 108081,
-      "sha256": "cc3f9ead89404868741ead3e4a05f116757d519b4198d2cb0053e515ce77939e"
+      "bytes": 113594,
+      "sha256": "c06972b24f51897c31cd643dad3109fa495da6cd4d5ed2bf901918bce1a906ed"
     },
     {
       "path": "public/workflows.kpi-format.js",
@@ -687,5 +705,233 @@
       "bytes": 5277,
       "sha256": "4783560333255c2fdd9d7a7cb39fc32f193744d63ed0cb6359965245d9da738d"
     }
-  ]
+  ],
+  "workerDeployment": {
+    "entrypoint": {
+      "path": "worker-entry.mjs",
+      "sha256": "cc436507b31c375d648a3faab1e872a3b5f224a6b12a6bd2f7185dc3408d9915"
+    },
+    "assets": {
+      "directory": "public",
+      "binding": "ASSETS",
+      "sha256": "d76661f471b08b472d01cba5b59569c82034fd0814206bc093c3bb618d077e82",
+      "files": [
+        {
+          "path": "public/admin.js",
+          "bytes": 28767,
+          "sha256": "e35d2223265cfe1441918919c7a35db4f2e96d3161f1a23fc13ff3a8dca6792d"
+        },
+        {
+          "path": "public/api.js",
+          "bytes": 9137,
+          "sha256": "b1665a3dc1ba9bc3b436a66038864082cac90ef338698103a1108e0c421e5bf8"
+        },
+        {
+          "path": "public/apple-touch-icon.png",
+          "bytes": 66046,
+          "sha256": "fe809a951bdd61dee40f649f78005270e8017327295cbdee5fc7556e938246cb"
+        },
+        {
+          "path": "public/auto-refresh.js",
+          "bytes": 6286,
+          "sha256": "20daf52da4ebd3179490f6b94269fb28e2bf99c5fa49a8fffe96fb484496d823"
+        },
+        {
+          "path": "public/calendar.js",
+          "bytes": 7564,
+          "sha256": "3a980eda4b1488f3ad5d93357c23deae143414c42ec9fc4d0ec0282b68032b5a"
+        },
+        {
+          "path": "public/cash.html",
+          "bytes": 1365,
+          "sha256": "e1b748a241c8df5869842e709383c7ba36b03c9a6db9eba168763fd9de09728f"
+        },
+        {
+          "path": "public/cash.js",
+          "bytes": 8694,
+          "sha256": "da9e7daa7409dff5614883ce49e55f57e8b6d8569378df225f3fbba28a801498"
+        },
+        {
+          "path": "public/favicon-192.png",
+          "bytes": 74294,
+          "sha256": "999e160086fe4f3a1e70d2af56cc8ec4ed4d25333ad9f28a460bbd77d2f8b8af"
+        },
+        {
+          "path": "public/favicon-48.png",
+          "bytes": 6136,
+          "sha256": "f78d529b7eecf1f58d7c7331cdfc39b8efcfca599f81b39593f9832819d8ed30"
+        },
+        {
+          "path": "public/favicon.ico",
+          "bytes": 9933,
+          "sha256": "f2b7ad859f4cb973c88f086e8e84f73503877c680f0875582bb04140849341dd"
+        },
+        {
+          "path": "public/google-calendar-sync.js",
+          "bytes": 5235,
+          "sha256": "9742f2b70e348308359ceda18c667f5e8bdcdc92fec9524bfb2e75f8aac1c5b0"
+        },
+        {
+          "path": "public/home.js",
+          "bytes": 13057,
+          "sha256": "5dce783bd1443fcf93b4369728f6cb9a050ee046bb7b172a9106085e4944910e"
+        },
+        {
+          "path": "public/index.html",
+          "bytes": 22414,
+          "sha256": "51ee22f516e9b577b2c682759080f0a31e6b54ecfed9a2eae45d3a100f5ad25c"
+        },
+        {
+          "path": "public/my-tasks.js",
+          "bytes": 25077,
+          "sha256": "995f906d9cb946a04f367bd1438c871c66f87d4a433037dc2db5277b8748157e"
+        },
+        {
+          "path": "public/planner-connection.js",
+          "bytes": 24757,
+          "sha256": "9ece9b91b174379e09a5aae0a2147d6ce9863cad5540f6b3639a746f4ab29cfd"
+        },
+        {
+          "path": "public/planner-export.css",
+          "bytes": 1383,
+          "sha256": "fef4a329ac9652e7ca2ef11210419f85233c5e26674b45a9d39b0d9e8c5e10ce"
+        },
+        {
+          "path": "public/planner-export.js",
+          "bytes": 18735,
+          "sha256": "60e7ea9a7ee5a7c226f8ecfa19feb69dac12e3396036e16a00897168fc4a2f63"
+        },
+        {
+          "path": "public/planner-shell.css",
+          "bytes": 15057,
+          "sha256": "b19583ad93f713dd96f31c5d5b75584291ef062df669910a7730c26589f913bd"
+        },
+        {
+          "path": "public/planner-shell.js",
+          "bytes": 265,
+          "sha256": "d07f8e70048b737313ef03fc059c388dee2a5232702609c6f14f09478cf79734"
+        },
+        {
+          "path": "public/planner.html",
+          "bytes": 169189,
+          "sha256": "a2ae0014b52e2aef9e9479d4626d6a00a563d0d15461e0efc7c8e77dc991769c"
+        },
+        {
+          "path": "public/review-annotations.js",
+          "bytes": 2785,
+          "sha256": "d9b3adf469e2a6c1bd5aba830f806993fb5b74e4dcda8a135ccdc6f85bfa00f6"
+        },
+        {
+          "path": "public/review-model.js",
+          "bytes": 6959,
+          "sha256": "da19a568b9cfa07beb6647ea74aad57c2db0ae8dac9a341634858cb852e34e88"
+        },
+        {
+          "path": "public/review.css",
+          "bytes": 13176,
+          "sha256": "1199a2e79c355a1f2433266c8c541a6d70231b7cb08c2bd11c625046d2b20fdb"
+        },
+        {
+          "path": "public/review.html",
+          "bytes": 10056,
+          "sha256": "22628bb2d3835f9b345082cf340cb0a7f2bdb572caeeab74d05660e4b15186e7"
+        },
+        {
+          "path": "public/review.js",
+          "bytes": 37591,
+          "sha256": "c9835309ce30381352df02d8cfdcbfd78b4893ad936f0bbe8be88c65aee98de8"
+        },
+        {
+          "path": "public/task-home.css",
+          "bytes": 13956,
+          "sha256": "a4ff62bd2ad8d2e5de53716880cb5be0077bd0356eb3ac40ac20803d4bfe68e2"
+        },
+        {
+          "path": "public/task-home.js",
+          "bytes": 24468,
+          "sha256": "bda51a0418e26a7fb97268c6649629294d40e475d3d1553f09d3db0b932b4384"
+        },
+        {
+          "path": "public/tokens.css",
+          "bytes": 1646,
+          "sha256": "e529d22a3f3608ca872b9495e0e60e3e35bf90382241bc769df900187b7087e5"
+        },
+        {
+          "path": "public/uat.css",
+          "bytes": 6061,
+          "sha256": "081cb74211f90ca4a2686cf23d32f79e3dd73e7418d8c301fc655acdcd4ce760"
+        },
+        {
+          "path": "public/vendor/exceljs-4.4.0.LICENSE.txt",
+          "bytes": 1084,
+          "sha256": "2ed526b7e7c7681dc2347995b5036ddf73dc27d0539cdea59b6d4a72b63a57a0"
+        },
+        {
+          "path": "public/vendor/exceljs-4.4.0.min.js",
+          "bytes": 947702,
+          "sha256": "7e49da68588e250dbb8bba190d2caa8ab3787cc0284bda1d8b2f805c4df742c9"
+        },
+        {
+          "path": "public/workflow-inbox.js",
+          "bytes": 11110,
+          "sha256": "26c38544bd9581c284af5a671a7141b19593fcd452fa6cf5b7ca8ba8cea55d31"
+        },
+        {
+          "path": "public/workflow-task-inline.js",
+          "bytes": 15089,
+          "sha256": "c87ae9db33de5cdc5e0f7a7c59429050d1648a7699b3cc0ac8ddc045bd913269"
+        },
+        {
+          "path": "public/workflows-templates.html",
+          "bytes": 1690,
+          "sha256": "9a22aba7473c4cd283bd62cf894fe5beefa5667ad7cf4ae9e98930ce5116795c"
+        },
+        {
+          "path": "public/workflows-templates.js",
+          "bytes": 18871,
+          "sha256": "cfdedb39cb1e3e2c165a14b715347974f84d4f45c74009842ada360eeb3109b6"
+        },
+        {
+          "path": "public/workflows.css",
+          "bytes": 4843,
+          "sha256": "5ca496785fb8bb25c18d4485bb5fc4ff0e3835b6e844d6ed8b29a0f756bb4640"
+        },
+        {
+          "path": "public/workflows.html",
+          "bytes": 2222,
+          "sha256": "f46999e3fe404d06edc55307ca2b9ab58e0a0d2169c5e7e1b5e02fa88b930085"
+        },
+        {
+          "path": "public/workflows.js",
+          "bytes": 113594,
+          "sha256": "c06972b24f51897c31cd643dad3109fa495da6cd4d5ed2bf901918bce1a906ed"
+        },
+        {
+          "path": "public/workflows.kpi-format.js",
+          "bytes": 2965,
+          "sha256": "3b73a759f97fd6a2fbd4d31787cbd5cf6914a52e07b9cf13de0e588ed4e1351e"
+        },
+        {
+          "path": "public/workflows.kpi.html",
+          "bytes": 2966,
+          "sha256": "544aa9d2c5ef931c2d69d5a123cf3f8bc424c93eda78f897e4d21b5dca7f1502"
+        },
+        {
+          "path": "public/workflows.kpi.js",
+          "bytes": 5277,
+          "sha256": "4783560333255c2fdd9d7a7cb39fc32f193744d63ed0cb6359965245d9da738d"
+        }
+      ]
+    },
+    "bindingDelta": {
+      "added": [],
+      "removed": [],
+      "changed": {},
+      "closedFlags": {
+        "HUB_SOURCE_API_ENABLED": "false",
+        "REVIEW_ENABLED": "false",
+        "ACCOUNT_ACTIVATION_ENABLED": "false"
+      }
+    }
+  }
 }

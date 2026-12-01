@@ -505,7 +505,9 @@ function hubLaunchRedirect(url, location, extras = {}) {
 function hubUiOrigin(env) {
   try {
     const value = new URL(env.HUB_UI_ORIGIN);
-    if (value.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(value.hostname) &&
+    const establishedLoopback = ['localhost', '127.0.0.1'].includes(value.hostname);
+    const phaseOneHub = env.APP_ENV === 'UAT' && value.origin === 'http://127.0.0.2:56960';
+    if (value.protocol === 'http:' && (establishedLoopback || phaseOneHub) &&
         value.pathname === '/' && !value.search && !value.hash && !value.username && !value.password) return value.origin;
   } catch {}
   return '';

@@ -64,6 +64,14 @@ test('committed manifest identifies a deterministic Git source archive', async (
   assert(manifest.sourceArchive.paths.includes('.gitattributes'));
   assert(manifest.workerFiles.some(file => file.path === 'admin-document.mjs'));
   assert(!manifest.workerFiles.some(file => file.path === 'public/admin.html'));
+  assert.equal(manifest.workerDeployment.entrypoint.path,'worker-entry.mjs');
+  assert.match(manifest.workerDeployment.entrypoint.sha256,/^[0-9a-f]{64}$/);
+  assert.equal(manifest.workerDeployment.assets.directory,'public');
+  assert.match(manifest.workerDeployment.assets.sha256,/^[0-9a-f]{64}$/);
+  assert(manifest.workerDeployment.assets.files.some(file=>file.path==='public/workflows.js'));
+  assert.deepEqual(manifest.workerDeployment.bindingDelta,{added:[],removed:[],changed:{},closedFlags:{
+    HUB_SOURCE_API_ENABLED:'false',REVIEW_ENABLED:'false',ACCOUNT_ACTIVATION_ENABLED:'false'
+  }});
 
   const archived = await execute('git', [
     'archive', '--format=tar', manifest.sourceBaseline, '--', ...manifest.sourceArchive.paths,
@@ -77,14 +85,13 @@ test('shared-target ledger sidecar covers every non-owner migration with a concr
   assert.equal(ledger.schemaVersion, 1);
   assert.equal(ledger.supabaseProject, manifest.targets.supabaseProject);
   assert.equal(ledger.skippedExistingMigration, manifest.databaseFiles[0].target);
-  assert.equal(ledger.entries.length, 43);
+  assert.equal(ledger.entries.length, 45);
   assert.deepEqual(ledger.entries.map(entry => entry.target), manifest.databaseFiles.slice(1).map(file => file.target));
-  assert.equal(ledger.entries.at(-2).target,
-    'supabase/migrations/20261201052000_production_authority_guard.sql');
-  assert.equal(ledger.entries.at(-2).expectedLedgerVersion, '20261201052000');
-  assert.equal(ledger.entries.at(-1).target,
-    'supabase/migrations/20261201090034_production_line_041.sql');
-  assert.equal(ledger.entries.at(-1).expectedLedgerVersion, '20261201090034');
+  assert.deepEqual(ledger.entries.slice(-3).map(entry=>entry.target),[
+    'supabase/migrations/20261201090034_production_line_041.sql',
+    'supabase/migrations/20261202090000_production_line_042.sql',
+    'supabase/migrations/20261202090100_production_line_043.sql'
+  ]);
   for (const [index, entry] of ledger.entries.entries()) {
     assert.equal(entry.sha256, manifest.databaseFiles[index + 1].sha256);
     assert.match(entry.phaseId, /^[0-9a-f]{64}$/);
@@ -95,14 +102,14 @@ test('shared-target ledger sidecar covers every non-owner migration with a concr
   }
 });
 
-test('installed production prefix keeps the frozen phase 1-43 identities', async () => {
+test('installed production prefix keeps the frozen phase 1-44 identities', async () => {
   const manifest = JSON.parse(await read('release/production/generated/manifest.json'));
-  const frozen = manifest.databaseFiles.slice(0, 43).map(
+  const frozen = manifest.databaseFiles.slice(0, 44).map(
     ({ target, sha256, contentSha256, phaseReceiptSha256 }) =>
       ({ target, sha256, contentSha256, phaseReceiptSha256 }),
   );
   assert.equal(createHash('sha256').update(JSON.stringify(frozen)).digest('hex'),
-    '81fbf0becfce7540845fe326d907d9b56ca28f875ff3519aca86e5c070077fdb');
+    '5fc25c7827b35ddbb585a633c617df8437bcb208f15900677d293dc2402fe0ff');
 });
 
 test('read-only production verifier checks the committed package without rebuilding it', async () => {

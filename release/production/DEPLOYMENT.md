@@ -76,7 +76,7 @@ The SQL directory is the exact ordered input for the separate database
 repository. It contains the canonical owner foundation first, renamed copies of
 the tested Production Line migration history, the shared-Auth safety overlay,
 the Production authority guard, and then the append-only workflow evidence
-migration. It contains no Auth user, employee, task, project, media, or other
+migrations. It contains no Auth user, employee, task, project, media, or other
 tenant record.
 
 The production builder appends audited, static `REVOKE EXECUTE` postludes to
@@ -84,7 +84,7 @@ the six historical phases that temporarily created legacy Product-owned Auth
 or session RPCs. The postludes contain no dynamic SQL and keep those RPCs
 unavailable to `anon`, `authenticated`, and `service_role` between ordered
 migration commits. The shared-Auth safety phase later removes the inert legacy
-functions. The artifact contains 44 migrations for audit and clean rebuilds.
+functions. The artifact contains 46 migrations for audit and clean rebuilds.
 Do not concatenate or split them for connector limits. The 432,560-byte
 consolidated staging script is not a release input.
 
@@ -97,9 +97,10 @@ contains dynamic `EXECUTE`.
 
 The verifier reconstructs the complete manifest independently, including the
 fixed Cloudflare/Supabase targets, central owner migration hash, database order,
-Worker input list, dependency lock, phase postludes, and static privilege
-rewrites. It fails when any deploy input is dirty. The dry-run and type scripts
-then export exact Git blobs at the verified source baseline to
+Worker entry hash, native asset file manifest/hash, dependency lock, phase
+postludes, static privilege rewrites, and the closed binding delta. It fails
+when any deploy input is dirty. The dry-run and type scripts then export exact
+Git blobs at the verified source baseline to
 `.release-build/production-source` and point Wrangler at that directory; they
 never bundle mutable checkout files.
 
@@ -114,15 +115,16 @@ owner is already claimed, and no Production Line member cohort is installed.
 The generated package still includes the canonical owner foundation so a clean
 rebuild is complete and auditable. On this existing target, do not reapply `20261130080251_hhc_admin_owner_foundation.sql`.
 
-The current hosted target is not a fresh install. Product phase receipts 2–43
+The current hosted target is not a fresh install. Product phase receipts 2–44
 are committed and verified, including the shared-Auth safety phase at
 `20261201051039` and the revised authority guard
-`20261201052000_production_authority_guard.sql`.
-Do not replay or rewrite phases 2–43. The append-only workflow evidence entry is
-`20261201090034_production_line_041.sql` (manifest entry 44) and is the only
-Product SQL still to apply. It extends the private receipt constraint from 43
-to 44 in the same transaction before recording its own receipt; receipts 2–43
-and all corresponding SQL bytes and hashes remain unchanged.
+`20261201052000_production_authority_guard.sql`, plus
+`20261201090034_production_line_041.sql` (manifest entry 44).
+Do not replay or rewrite phases 2–44. The only Product SQL files still to apply
+are `20261202090000_production_line_042.sql` (manifest entry 45) followed by
+`20261202090100_production_line_043.sql` (manifest entry 46). Each extends the
+private receipt range and records its own receipt in one transaction; receipts
+2–44 and all corresponding SQL bytes and hashes remain unchanged.
 
 The revised guard never mutates `storage.buckets`. If the unused legacy
 `uat-receipts` bucket exists, it must be private, empty, and have no legacy
@@ -139,12 +141,13 @@ supabase db push --linked --include-all --dry-run
 supabase db push --linked --include-all
 ```
 
-Before using the official CLI, the database repository must reconcile the 42
+Before using the official CLI, the database repository must reconcile the 43
 already-applied Product phases with the hosted ledger. The dry run must list
-exactly one file:
-`20261201090034_production_line_041.sql`. It must not list phases 2–43, the
-owner foundation, or any unrelated migration. Abort before the apply command if
-the list differs. `--include-all` remains required because the shared ledger
+exactly two files, in this order:
+`20261202090000_production_line_042.sql` and
+`20261202090100_production_line_043.sql`. It must not list phases 2–44, the owner
+foundation, or any unrelated migration. Abort before the apply command if the
+list differs. `--include-all` remains required because the shared ledger
 contains later Admin/Cash history that the complete database repository owns.
 
 If the database connector preserves the source migration version, reconcile
@@ -165,9 +168,10 @@ completed sidecar with the database release record.
 1. Confirm the project is the intended shared target, capture the change/backup
    record, and verify the existing central owner and non-Product schemas remain
    healthy.
-2. Reconcile the canonical owner foundation and completed Product receipts 2–43
-   without replaying them. Apply only manifest entry 44, record its connector
-   ledger version/receipt, and run its sidecar `postconditionSql`.
+2. Reconcile the canonical owner foundation and completed Product receipts 2–44
+   without replaying them. Apply only manifest entries 45 and 46 in order,
+   recording each connector ledger version/receipt and running that entry's
+   sidecar `postconditionSql` before continuing.
 3. Coordinate the private `hhc_hr` receiver and source-to-tenant binding with
    the HR owner. A missing HR tenant binding must hold delivery privately and
    must not block or rewrite the source submission. Do not grant HR application
@@ -188,6 +192,15 @@ completed sidecar with the database release record.
    the Worker secret. The generated SQL contains only the SHA-256 digest and is
    not committed. Set the remaining required names from `secrets.example`;
    never supply a service-role key to this Worker.
+   After verification/export, send secret values only through private stdin to
+   the exported same-account profile for Cloudflare account `0898cd59640695ae6458cf3d2ce07f27`;
+   do not place literal values in shell
+   history or the repository:
+
+   ```powershell
+   Get-Content -Raw -LiteralPath <private-publishable-key-file> | npx wrangler secret put SUPABASE_PUBLISHABLE_KEY --config .release-build/production-source/wrangler.production.jsonc
+   Get-Content -Raw -LiteralPath <private-setup-worker-key-file> | npx wrangler secret put SETUP_WORKER_KEY --config .release-build/production-source/wrangler.production.jsonc
+   ```
 8. Verify legacy Product role/tab mutation returns `access_managed_by_hub` and
    the provisioning catalog remains unavailable until its reviewed executor
    credential is installed.

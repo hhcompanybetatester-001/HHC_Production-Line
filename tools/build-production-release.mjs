@@ -16,13 +16,15 @@ const guardPath = 'release/production/sql/20261201052000_production_authority_gu
 const phaseLockdownPath = 'release/production/sql/intermediate-auth-lockdowns.json';
 const privilegeRewritesPath = 'release/production/sql/static-privilege-rewrites.json';
 const expectedOwnerHash = '990d17fcec51ff1ea607a7ca149aff37b4dc0df6e4f4167e8b7ec6a5c0aa2e4a';
-const phaseReceiptRangeUpgrade = Buffer.from(`
+function phaseReceiptRangeUpgrade(order) {
+  return Buffer.from(`
 
--- Production release: preserve installed receipts 2-43 and admit this append-only phase.
+-- Production release: preserve installed receipts 2-${order - 1} and admit this append-only phase.
 alter table uat_private.production_release_phase
   drop constraint production_release_phase_phase_order_check,
-  add constraint production_release_phase_phase_order_check check (phase_order between 2 and 44);
+  add constraint production_release_phase_phase_order_check check (phase_order between 2 and ${order});
 `, 'utf8');
+}
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const bytes = path => readFile(path);
@@ -117,13 +119,14 @@ async function emitSourceMigration(path, index) {
   const lockdown = lockdownSql
     ? Buffer.from(`\n\n-- Production release: legacy Product-owned Auth mutation stays closed during ordered deployment.\n${lockdownSql}\n`)
     : null;
-  const releaseAddon = index === 40 ? phaseReceiptRangeUpgrade : null;
+  const phaseOrder = databaseFiles.length + 1;
+  const releaseAddon = index >= 40 ? phaseReceiptRangeUpgrade(phaseOrder) : null;
   const content = Buffer.concat([rewrittenContent, ...(lockdown ? [lockdown] : []), ...(releaseAddon ? [releaseAddon] : [])]);
   const targetName = index < 40
     ? `2026113010${String(index + 1).padStart(4, '0')}_production_line_${String(index + 1).padStart(3, '0')}.sql`
     : `${name.slice(0, 14)}_production_line_${String(index + 1).padStart(3, '0')}.sql`;
   const target = `supabase/migrations/${targetName}`;
-  const phase = addPhaseReceipt(content, target, databaseFiles.length + 1);
+  const phase = addPhaseReceipt(content, target, phaseOrder);
   await writeFile(join(databaseOutput, targetName), phase.output);
   const databaseFile = {
     target,
@@ -215,6 +218,27 @@ for (const path of workerInputs) {
   if (!/\.(?:png|ico)$/i.test(path)) rejectUnsafeReleaseText(path, content.toString('utf8'));
   workerFiles.push({ path, bytes: content.byteLength, sha256: hash(content) });
 }
+const workerEntrypoint = workerFiles.find(file => file.path === 'worker-entry.mjs');
+const workerAssetFiles = workerFiles.filter(file => file.path.startsWith('public/'));
+const workerDeployment = {
+  entrypoint: { path: workerEntrypoint.path, sha256: workerEntrypoint.sha256 },
+  assets: {
+    directory: 'public',
+    binding: 'ASSETS',
+    sha256: hash(Buffer.from(JSON.stringify(workerAssetFiles), 'utf8')),
+    files: workerAssetFiles,
+  },
+  bindingDelta: {
+    added: [],
+    removed: [],
+    changed: {},
+    closedFlags: {
+      HUB_SOURCE_API_ENABLED: 'false',
+      REVIEW_ENABLED: 'false',
+      ACCOUNT_ACTIVATION_ENABLED: 'false',
+    },
+  },
+};
 
 const manifest = {
   schemaVersion: 1,
@@ -256,6 +280,7 @@ const manifest = {
   },
   databaseFiles,
   workerFiles,
+  workerDeployment,
 };
 await mkdir(dirname(join(output, 'manifest.json')), { recursive: true });
 await writeFile(join(output, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
