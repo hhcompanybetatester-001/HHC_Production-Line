@@ -72,3 +72,4 @@ window.uatRequest = async function uatRequest(path, method = 'GET', data, option
   error.status = response.status;
   throw error;
 };
+

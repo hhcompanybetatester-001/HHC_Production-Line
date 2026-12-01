@@ -142,3 +142,4 @@ test('account administrators can create, edit and remove planner groups', async 
   assert.deepEqual(planner.state, snapshot);
   assert.equal(planner.version, 0);
 });
+

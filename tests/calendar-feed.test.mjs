@@ -88,3 +88,4 @@ test('an empty feed still contains a valid calendar component and no placeholder
   assert.match(feed, /\r\nEND:VTIMEZONE\r\nEND:VCALENDAR\r\n$/);
   assert.deepEqual(eventLines(feed), []);
 });
+

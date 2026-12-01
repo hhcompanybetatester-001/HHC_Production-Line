@@ -249,3 +249,4 @@ grant execute on function public.uat_admin_users(), public.uat_admin_people(),
   public.uat_admin_update_user(uuid, jsonb), public.uat_account_creation_check(text) to authenticated;
 grant execute on function public.uat_account_register(uuid, uuid, text, text, text),
   public.uat_username_email(text) to service_role;
+

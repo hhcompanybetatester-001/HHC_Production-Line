@@ -223,3 +223,4 @@ Deno.serve(async request => {
     return failure(502, 'account_unavailable');
   }
 });
+

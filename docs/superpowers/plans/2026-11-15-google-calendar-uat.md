@@ -13,3 +13,4 @@
 3. Add My Task controls for issuing, copying, replacing, and revoking the link. Verify the visible instructions and responsive UI.
 4. Test authenticated link management and anonymous feed requests with a valid or revoked URL. Verify the connector build contains the new browser and Worker modules.
 5. Deploy the migration and Worker solely to `HHC_Production-Line` UAT. Verify the real feed and subscribe with a UAT fixture on the company Google Calendar when available.
+

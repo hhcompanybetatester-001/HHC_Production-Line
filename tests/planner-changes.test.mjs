@@ -103,3 +103,4 @@ test('team calendar keeps authorized clip status actions and omits assignment co
   assert.match(asgBtn(), /assign-toggle/);
   assert.match(todayClipActions(clip, date), /markDone/);
 });
+

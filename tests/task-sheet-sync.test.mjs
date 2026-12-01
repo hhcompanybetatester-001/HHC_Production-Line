@@ -68,3 +68,4 @@ test('Sheets sync appends each check and uncheck once, then resumes from the las
   assert.equal(rows[2][5], 'เอาติ๊กออก');
   assert.equal(rows[2][1].toISOString(), events[1].occurred_at.replace('Z', '.000Z'));
 });
+

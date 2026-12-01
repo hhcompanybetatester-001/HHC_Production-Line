@@ -128,3 +128,4 @@ begin
     and exists (select 1 from uat_private.deleted_clip));
 end
 $function$;
+

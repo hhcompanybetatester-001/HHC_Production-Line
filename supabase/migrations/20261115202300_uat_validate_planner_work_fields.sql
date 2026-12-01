@@ -20,3 +20,4 @@ from public, anon, authenticated;
 create trigger uat_validate_planner_work_fields
 before insert or update of state on public.uat_planner
 for each row execute function uat_private.validate_planner_work_fields();
+

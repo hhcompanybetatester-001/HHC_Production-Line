@@ -256,3 +256,4 @@ grant execute on function public.uat_account_register_activation(uuid, uuid, tex
 to service_role;
 grant execute on function public.uat_account_reset_password(uuid), public.uat_admin_password_history()
 to authenticated;
+

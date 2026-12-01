@@ -6,3 +6,4 @@ try {
 } catch {
   // A blocked preference store still allows the system theme.
 }
+

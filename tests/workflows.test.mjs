@@ -401,3 +401,4 @@ test('planner-only release disables cash RPCs and receipt policies even for cash
   const { rows } = await db.query("select policyname from pg_policies where schemaname = 'storage' and policyname in ('uat_receipt_upload','uat_receipt_download')");
   assert.equal(rows.length, 0);
 });
+

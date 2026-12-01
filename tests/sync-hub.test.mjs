@@ -254,3 +254,4 @@ test('socket limits stop one session from occupying unlimited connections', asyn
   assert.ok(accepted >= 2 && accepted < 25, 'normal multi-tab use works, then the session is bounded');
   await connect(t, hub, { 'x-sync-user': userB, 'x-sync-session': sessionB });
 });
+

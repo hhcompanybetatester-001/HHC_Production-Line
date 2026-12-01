@@ -297,3 +297,4 @@ revoke all on function public.uat_personal_task_create(text,text,date), public.u
   public.uat_tasks_completed(integer) from public, anon, authenticated, service_role;
 grant execute on function public.uat_personal_task_create(text,text,date), public.uat_tasks_active(),
   public.uat_tasks_completed(integer) to authenticated;
+

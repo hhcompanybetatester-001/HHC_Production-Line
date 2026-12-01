@@ -256,3 +256,4 @@ test('focused ordinary filters keep automatic refresh active while editable task
     assert.equal(api.canRefresh(), false, 'task field ' + id + ' must keep draft protection');
   }
 });
+

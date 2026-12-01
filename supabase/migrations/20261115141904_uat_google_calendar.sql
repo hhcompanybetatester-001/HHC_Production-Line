@@ -106,3 +106,4 @@ revoke all on function uat_private.calendar_subscription_owner(), public.uat_cal
 grant execute on function public.uat_calendar_subscription_status(),
   public.uat_calendar_subscription_create(text, boolean), public.uat_calendar_subscription_delete() to authenticated;
 grant execute on function public.uat_calendar_subscription_feed(text) to anon;
+

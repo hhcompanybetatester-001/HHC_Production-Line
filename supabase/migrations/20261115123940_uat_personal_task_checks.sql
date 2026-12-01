@@ -144,3 +144,4 @@ revoke all on function public.uat_task_check(text, boolean), public.uat_task_she
   from public, anon, authenticated, service_role;
 grant execute on function public.uat_task_check(text, boolean) to authenticated;
 grant execute on function public.uat_task_sheet_feed(text, bigint) to anon;
+

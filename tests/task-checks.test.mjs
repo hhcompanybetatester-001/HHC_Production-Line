@@ -319,3 +319,4 @@ test(backfillTest, async () => {
   assert.equal(clipRow.can_reopen, false);
   assert.equal((await completed(colleague)).total, 0);
 });
+

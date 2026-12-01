@@ -9,3 +9,4 @@
 3. Start the local Supabase stack using Docker, create UAT-only test users, and check both modules end to end. Deploy the same UAT build once the company hosting accounts are available.
 
 **UAT workflow assumption** Purchasing submits, HR reviews or returns, and Accounting confirms payment. Accounting can close a paid request. The company can confirm this sequence when testing.
+

@@ -44,3 +44,4 @@ npm.cmd run dev
 อีกทางหนึ่ง `node tools/bundle-planner-deployment.mjs` จะรวม Worker และไฟล์หน้าแพลนสำหรับอัปโหลดผ่าน Cloudflare API เป็นโมดูลเดียวใน `.wrangler/connector-deploy/worker.mjs` ใช้ค่า `APP_ENV=UAT` และ `APP_MODULES=planner` พร้อม URL และ publishable key ของโปรเจกต์บริษัท
 
 การตั้งรหัสผ่านครั้งแรกใช้ `SETUP_WORKER_KEY` เป็น Cloudflare Worker secret ขนาด 32 ไบต์แบบเลขฐานสิบหกตัวเล็ก ใช้ค่าคนละชุดในแต่ละสภาพแวดล้อม และบันทึกเฉพาะ SHA-256 ของข้อความนั้นใน `uat_private.account_setup_worker.key_digest` ของโปรเจกต์ที่ตรงกัน สำหรับทดสอบในเครื่องใส่ secret ใน `.dev.vars` และตั้ง digest ในฐานข้อมูลท้องถิ่น
+

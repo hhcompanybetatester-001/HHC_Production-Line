@@ -142,3 +142,4 @@ test('automatic task requests propagate the scheduler abort signal to both reads
   assert.equal(h.get('task-active').replacements, 1);
   assert.equal(h.get('task-finished').replacements, 1);
 });
+

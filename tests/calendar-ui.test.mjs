@@ -85,3 +85,4 @@ test('Google rejects a returned Apple feed and page navigation clears newly issu
   assert.equal(h.get('calendar-url').value, '');
   assert.equal(h.get('calendar-once').hidden, true);
 });
+

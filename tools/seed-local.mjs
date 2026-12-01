@@ -62,3 +62,4 @@ await writeFile(credentials, records.join('\n') + '\n', { mode: 0o600 });
 await writeFile(new URL('../.dev.vars', import.meta.url),
   'SUPABASE_URL=' + origin + '\nSUPABASE_PUBLISHABLE_KEY=' + process.env.UAT_LOCAL_PUBLISHABLE_KEY + '\n');
 console.log('Created or refreshed four local test accounts. See uat-accounts.local.txt.');
+

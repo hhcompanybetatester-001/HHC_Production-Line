@@ -94,3 +94,4 @@ test('initializes the reporting workbook and keeps its history intact when staff
   assert.deepEqual(history.getRange(2, 1, 1, 8).getValues()[0], event);
   assert.match(book.getSheetByName('Dashboard').getRange(9, 1).getValue(), /'Activities History'!C2:C/);
 });
+

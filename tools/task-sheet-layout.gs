@@ -169,3 +169,4 @@ function taskReportPerAccount_(calculation) {
 function taskReportLiteral_(value) {
   return /^[=']/.test(value) ? `'${value}` : value;
 }
+

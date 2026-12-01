@@ -323,3 +323,4 @@ export async function googleCalendarApi({ request, env, url, ctx, token, getProf
     return reply({ error: 'calendar_service_unavailable' }, 502);
   }
 }
+

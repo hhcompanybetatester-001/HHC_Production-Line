@@ -185,3 +185,4 @@ grant execute on function public.uat_profile(), public.uat_planner_read(), publi
 update public.uat_planner set state = state || jsonb_build_object('pp', '[{"id":"team-uat","n":"ทีมงาน UAT","c":"#7c3aed"}]'::jsonb, 't', jsonb_build_array(jsonb_build_object('id','sample-clip','n','คลิปตัวอย่าง UAT','c','#7c3aed','st','วางแผน','chs',jsonb_build_array('yt'),'d','[]'::jsonb,'dt',jsonb_build_array((now() at time zone 'Asia/Bangkok')::date),'note','ข้อมูลสมมติ','from',(now() at time zone 'Asia/Bangkok')::date,'to','','f','w','md','[]'::jsonb,'done',0,'tags',jsonb_build_array('ทดสอบ'),'eh',2,'ded',jsonb_build_array('team-uat')))) where id;
 
 commit;
+

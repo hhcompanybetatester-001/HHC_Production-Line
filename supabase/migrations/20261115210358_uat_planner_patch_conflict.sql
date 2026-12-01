@@ -13,3 +13,4 @@ $$;
 
 revoke all on function public.uat_planner_patch(integer,text,jsonb) from public, anon, authenticated;
 grant execute on function public.uat_planner_patch(integer,text,jsonb) to authenticated;
+

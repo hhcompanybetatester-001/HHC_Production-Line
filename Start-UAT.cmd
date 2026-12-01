@@ -6,3 +6,4 @@ if not exist ".dev.vars" (
   exit /b 1
 )
 call npm.cmd run dev
+

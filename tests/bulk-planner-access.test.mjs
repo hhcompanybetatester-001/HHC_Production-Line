@@ -114,3 +114,4 @@ test('bulk Co-Admin changes protect the primary admin and the acting account', a
   assert.equal((await account(delegate)).system_role, 'co_admin');
   await assert.rejects(bulk(owner, [first], 'grant_co_admin', ['w']), { code: '22023' });
 });
+

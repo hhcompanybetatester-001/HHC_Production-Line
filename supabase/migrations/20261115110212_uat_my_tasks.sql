@@ -167,3 +167,4 @@ revoke all on function public.uat_tasks(), public.uat_task_assignees(),
 grant execute on function public.uat_tasks(), public.uat_task_assignees(),
   public.uat_task_create(text,text,uuid,timestamptz), public.uat_task_plan(text,date),
   public.uat_task_complete(text,boolean) to authenticated;
+

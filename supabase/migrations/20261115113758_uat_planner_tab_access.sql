@@ -147,3 +147,4 @@ grant execute on function public.uat_admin_update_user(uuid,jsonb), public.uat_p
   public.uat_planner_read_tab(text),
   public.uat_planner_save(integer,jsonb), public.uat_planner_save_tab(integer,jsonb,text),
   public.uat_planner_restore_clip(integer) to authenticated;
+

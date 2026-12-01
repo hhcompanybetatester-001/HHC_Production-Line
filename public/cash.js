@@ -174,3 +174,4 @@ run(async () => {
   $('new').hidden = user.cash_role !== 'requester';
   await list();
 });
+

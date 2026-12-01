@@ -125,3 +125,4 @@ test('assignment provenance comes from the save actor and survives edits and cli
   assert.equal((await tasks('person-a')).find(task => task.id === 'clip:edited:2028-07-18:1').assigned_at, null);
   assert.deepEqual((await tasks('person-a')).find(task => task.id === 'work:new'), newerWork);
 });
+

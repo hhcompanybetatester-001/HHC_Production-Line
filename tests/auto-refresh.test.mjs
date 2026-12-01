@@ -202,3 +202,4 @@ test('a failed initial ping closes the socket and reconnects without breaking fa
   await f.tick(750);assert.equal(f.sockets.length,2);
   c.stop();
 });
+

@@ -20,3 +20,4 @@ $$;
 
 revoke all on function public.uat_revoke_current_session() from public, anon, authenticated;
 grant execute on function public.uat_revoke_current_session() to authenticated;
+

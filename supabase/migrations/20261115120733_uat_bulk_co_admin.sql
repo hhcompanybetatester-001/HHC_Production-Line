@@ -62,3 +62,4 @@ $$;
 
 revoke all on function public.uat_admin_bulk_planner_access(uuid[],text,text[]) from public, anon, authenticated;
 grant execute on function public.uat_admin_bulk_planner_access(uuid[],text,text[]) to authenticated;
+

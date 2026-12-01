@@ -331,3 +331,4 @@ begin
   return jsonb_build_object('version', current_plan.version);
 end;
 $$;
+

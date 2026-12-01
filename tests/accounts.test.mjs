@@ -268,3 +268,4 @@ test('authenticated Worker setup requests stop at the shared limiter when over b
   assert.deepEqual(await response.json(), { error: 'try_again_later' });
   assert.deepEqual(paths, ['/rest/v1/rpc/uat_account_setup_admit_worker']);
 });
+

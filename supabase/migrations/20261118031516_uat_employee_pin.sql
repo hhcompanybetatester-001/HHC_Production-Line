@@ -221,3 +221,4 @@ revoke all on function uat_private.employee_pin_active(), uat_private.clear_empl
   from public, anon, authenticated, service_role;
 grant execute on function public.uat_account_setup_finish(text, text, text) to service_role;
 grant execute on function public.uat_employee_pin_worker(text, jsonb) to anon, authenticated;
+

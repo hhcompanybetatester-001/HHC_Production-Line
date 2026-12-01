@@ -92,3 +92,4 @@ revoke all on function public.uat_calendar_google_subscription_status(),
 grant execute on function public.uat_calendar_google_subscription_status(),
   public.uat_calendar_google_subscription_create(text, boolean), public.uat_calendar_google_subscription_delete() to authenticated;
 grant execute on function public.uat_calendar_google_subscription_feed(text) to anon;
+

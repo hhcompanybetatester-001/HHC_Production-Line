@@ -259,3 +259,4 @@ $$;
 revoke all on function uat_private.queue_google_calendar(), uat_private.google_calendar_tasks(text),
   public.uat_google_calendar_worker(text, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.uat_google_calendar_worker(text, jsonb) to anon;
+

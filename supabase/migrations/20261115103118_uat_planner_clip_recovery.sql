@@ -126,3 +126,4 @@ revoke all on function public.uat_planner_save_with_recovery(integer, jsonb),
   public.uat_planner_restore_clip(integer) from public, anon, authenticated;
 grant execute on function public.uat_planner_save_with_recovery(integer, jsonb),
   public.uat_planner_restore_clip(integer) to authenticated;
+

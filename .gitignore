@@ -6,3 +6,4 @@ supabase/.temp/
 supabase/.branches/
 uat-accounts*.local.txt
 .env*
+

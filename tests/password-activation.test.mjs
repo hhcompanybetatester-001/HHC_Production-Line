@@ -352,3 +352,4 @@ test('employee PIN rollout gates legacy sessions and handles enrollment, reset a
   assert.equal(await acceptsPassword(legacy, newPinSecret), true);
   assert.equal(await acceptsPassword(legacy, pinSecret), false);
 });
+

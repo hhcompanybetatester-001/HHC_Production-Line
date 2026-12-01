@@ -175,3 +175,4 @@ test('a link is issued once, stores only its digest, and can be rotated or revok
   assert.deepEqual(await (await request(path,{method:'DELETE'})).json(),mockStatus(false));
   assert.equal((await request(rotated.pathname,{token:''})).status,404);
 });
+

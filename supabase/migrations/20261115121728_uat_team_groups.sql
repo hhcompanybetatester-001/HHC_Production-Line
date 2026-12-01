@@ -134,3 +134,4 @@ language sql stable set search_path = '' as $$
   )
   from people
 $$;
+

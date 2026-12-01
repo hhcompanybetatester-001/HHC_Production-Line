@@ -217,3 +217,4 @@ revoke all on uat_private.planner_assignments from public, anon, authenticated;
 revoke all on function uat_private.planner_array(jsonb), uat_private.planner_iso_date(text),
   uat_private.planner_assignment_keys(jsonb), uat_private.record_planner_assignments(),
   uat_private.planner_tasks(text) from public, anon, authenticated;
+

@@ -38,3 +38,4 @@ test('a retried insert and a date move update the same all-day Google event', as
   assert.deepEqual(saved.start, { date: '2030-06-16' });
   assert.deepEqual(saved.end, { date: '2030-06-17' });
 });
+
