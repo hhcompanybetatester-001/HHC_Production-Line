@@ -1,0 +1,22 @@
+{
+  "20261115214048_uat_disable_cash_api.sql": {
+    "marker": "do $$\ndeclare\n  signature text;",
+    "replacement": "release/production/sql/static-privileges/disable-cash-api.sql"
+  },
+  "20261124150425_uat_project_approval_workflow.sql": {
+    "marker": "-- Only the authenticated API entry points can be called by a client.",
+    "replacement": "release/production/sql/static-privileges/project-approval-workflow.sql"
+  },
+  "20261128110033_uat_video_review.sql": {
+    "marker": "-- Only authenticated entry points are callable. The media commit endpoint additionally",
+    "replacement": "release/production/sql/static-privileges/video-review.sql"
+  },
+  "20261128113353_uat_review_attachments.sql": {
+    "marker": "do $$\ndeclare f regprocedure;",
+    "replacement": "release/production/sql/static-privileges/review-attachments.sql"
+  },
+  "20261128115137_uat_review_cleanup.sql": {
+    "marker": "do $$\ndeclare f regprocedure;",
+    "replacement": "release/production/sql/static-privileges/review-cleanup.sql"
+  }
+}

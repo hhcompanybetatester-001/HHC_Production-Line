@@ -1,0 +1,35 @@
+{
+  "name": "hamhang-uat",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --ip 127.0.0.1 --port 8787",
+    "dev:lan": "wrangler dev --config wrangler.planner-uat.jsonc --ip 0.0.0.0 --port 8787 --local-protocol https --https-key-path \"%REVIEW_WORKER_TLS_KEY%\" --https-cert-path \"%REVIEW_WORKER_TLS_CERT%\"",
+    "dev:review": "node --disable-warning=ExperimentalWarning tools/serve-review-uat.mjs",
+    "dev:review-media": "node --env-file-if-exists=.dev.vars tools/review-media-agent.mjs",
+    "check:review-uat": "node --env-file-if-exists=.dev.vars tools/check-video-review-uat.mjs",
+    "hub-local": "node tools/hub-local-uat.mjs",
+    "hub-local:db": "node tools/hub-local-uat.mjs db",
+    "hub-local:worker": "node tools/hub-local-uat.mjs worker",
+    "hub-local:stop-db": "node tools/hub-local-uat.mjs stop-db",
+    "check:hub-local": "node tools/check-hub-local-uat.mjs",
+    "check:access-local": "node tools/check-access-provisioning-uat.mjs",
+    "check:access-local:acceptance": "node tools/check-access-provisioning-live-uat.mjs acceptance",
+    "check:access-local:persistence:snapshot": "node tools/check-access-provisioning-live-uat.mjs snapshot",
+    "check:access-local:persistence:verify": "node tools/check-access-provisioning-live-uat.mjs verify",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=4 tests/*.test.mjs",
+    "vendor:exports": "node tools/vendor-export-library.mjs",
+    "release:production:build": "node tools/build-production-release.mjs",
+    "release:production:secret-sql": "node tools/build-production-secret-sql.mjs",
+    "release:production:export-worker": "node tools/export-production-worker.mjs",
+    "release:production:dry-run": "node tools/verify-production-release.mjs && node tools/export-production-worker.mjs && wrangler deploy --dry-run --config .release-build/production-source/wrangler.production.jsonc --outdir .release-build/production-worker",
+    "release:production:types": "node tools/verify-production-release.mjs && node tools/export-production-worker.mjs && wrangler types --config .release-build/production-source/wrangler.production.jsonc --env-interface ProductionEnv .release-build/production-env.d.ts",
+    "deploy:uat": "wrangler deploy --config wrangler.planner-uat.jsonc"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.16",
+    "exceljs": "4.4.0",
+    "miniflare": "5.20261113.0-beta",
+    "wrangler": "4.169.1"
+  }
+}

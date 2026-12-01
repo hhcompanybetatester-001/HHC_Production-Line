@@ -1,0 +1,64 @@
+.task-home-page {
+  color-scheme: dark;
+  --paper: #101119;
+  --surface: #191b28;
+  --soft: #202332;
+  --ink: #f1f0f7;
+  --muted: #b0b1c6;
+  --line: #343649;
+  --accent: #b69aff;
+  --accent-soft: #32264c;
+  --danger: #ffb2b3;
+  --danger-soft: #422735;
+  --success: #a0e0ba;
+  --success-soft: #243b32;
+  --task-selected: #282139;
+  --task-radius: 16px;
+  --task-header: #171824;
+  --task-inset: #151620;
+  --task-brand-start: #7652de;
+  --task-brand-end: #bf59b1;
+  --task-primary: #8050d9;
+  --task-primary-hover: #9268e2;
+  --task-primary-border: #9c77e3;
+  --task-on-primary: #fff;
+  --task-label: #e0d2ff;
+  --task-focus: #d0b8ff;
+  --task-hover-border: #75648d;
+  --task-tile: #2d2542;
+  --task-tile-line: #55456e;
+  --task-tile-ink: #bb9aef;
+  --task-badge: #303143;
+  --task-badge-ink: #d7d6e5;
+  --task-track-line: #646174;
+}
+
+.review-page {
+  color-scheme: dark;
+  --review-black: #050507;
+  --review-header: #12131c;
+  --review-surface: #171925;
+  --review-inset: #0f1018;
+  --review-control: #242633;
+  --review-control-hover: #303342;
+  --review-thread: #1d1f2c;
+  --review-selected: #29243c;
+  --review-ink: #f2f0f8;
+  --review-muted: #aaaabd;
+  --review-line: #333544;
+  --review-track: #565867;
+  --review-accent: #9a72f0;
+  --review-primary: #8050d9;
+  --review-focus: #d3bdff;
+  --review-marker: #ff735f;
+  --review-success: #66d57f;
+  --review-warn: #e4b64f;
+  --review-danger: #ff8a91;
+  --review-danger-soft: #4b232a;
+  --review-media: #05050a;
+  --review-on-accent: #fdfcff;
+  --review-overlay: rgb(12 13 20 / .78);
+  --review-shadow: rgb(3 3 8 / .45);
+  --review-marker-edge: #151620;
+  --review-timecode-surface: #0a0b10;
+}

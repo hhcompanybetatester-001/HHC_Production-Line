@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-prod-text="ส่งออก KPI · Hamhang">ส่งออก KPI · Hamhang UAT</title>
+<link rel="stylesheet" href="/uat.css"><link rel="stylesheet" href="/planner-shell.css"><link rel="stylesheet" href="/workflows.css">
+<script src="/planner-shell.js"></script>
+<script type="module" src="/workflows.kpi.js"></script></head>
+<body class="planner-shell workflow-page">
+<header class="workspace-top"><a class="workspace-brand" href="/">Hamhang</a><span class="environment" data-uat-only>UAT</span></header>
+<main class="workspace-main">
+<nav class="workspace-nav" aria-label="ทางลัด"><a href="/workflows.html">กลับไปหน้า Workflow</a><a href="/workflows.kpi.html" aria-current="page">ส่งออก KPI</a></nav>
+<h1>ส่งออกกิจกรรมสำหรับ KPI</h1>
+<p>เลือกช่วงวันที่ของกิจกรรมตามเวลาไทย ไม่เกิน 366 วัน ช่องว่างหมายถึงไม่มีข้อมูลหรือไม่เกี่ยวข้อง ไม่ใช่ศูนย์</p>
+<form class="edit wf-stack" id="kpi-form">
+<label>ตั้งแต่ <input type="date" name="start" required></label>
+<label>ถึง <input type="date" name="end" required></label>
+<label>โครงการ <select name="project"><option value="">ทุกโครงการที่มีสิทธิ์</option></select></label>
+<label>ขั้นงาน <select id="kpi-stage"><option value="">ทุกขั้นในผลที่โหลด</option></select></label>
+<label>ผู้ทำกิจกรรม <select name="actor"><option value="">ทุกคนในผลที่โหลด</option></select></label>
+<label>บทบาทใน Workflow <select name="role"><option value="">ทุกบทบาท</option><option value="contributor">ผู้ส่งงาน</option><option value="reviewer">ผู้ตรวจ</option><option value="planner">ผู้วางแผน</option></select></label>
+<div class="row"><button class="primary" type="submit">โหลดกิจกรรม</button><button id="kpi-csv" type="button" disabled>ดาวน์โหลด CSV</button><button id="kpi-xlsx" type="button" disabled>ดาวน์โหลด Excel (.xlsx)</button></div>
+</form>
+<p id="kpi-status" role="status" aria-live="polite"></p>
+<p>ไฟล์มีรหัสโครงการและลำดับขั้น ไม่มีชื่อโครงการ เนื้อหางาน เหตุผล ลิงก์ หรือเอกสารแนบ บทบาทในรายงานไม่ใช่ตำแหน่งงานย้อนหลัง</p>
+</main></body></html>

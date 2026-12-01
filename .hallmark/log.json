@@ -1,0 +1,28 @@
+[
+  {
+    "date": "2026-11-27",
+    "macrostructure": "Workbench",
+    "theme": "Midnight",
+    "enrichment": "Real portrait video",
+    "brief": "Local timecoded video review for Hamhang reviewers and editors."
+  },
+  {
+    "date": "2026-11-28",
+    "surface": "public/review.html",
+    "files": ["public/review.html", "public/review.css", "public/review.js", "public/review-model.js", "public/review-annotations.js", "public/tokens.css"],
+    "audience": "Hamhang Creative Leads reviewing Editor draft videos, with returned Editors replying to feedback",
+    "use": "Long-form, frame-accurate review on office LAN; clarity and video space outrank decoration",
+    "tone": "Focused production control room: calm, dark, precise, unmistakably Hamhang",
+    "studied_dna": "Reference screenshot: compact identity bar, dominant black portrait/landscape media field, timeline comments as colored markers, dense right inspector with Comments/Fields tabs and frame-pinned composer",
+    "macrostructure": "Fixed identity header; minmax media workbench plus 360px inspector; transport and timeline below media; responsive inspector drawer",
+    "navigation": "Back to workflow, revision selector, connection status, download, inspector toggle; no marketing navigation",
+    "typography": "Inter/system for Thai UI and labels; tabular monospace for SMPTE timecode",
+    "color": "Hamhang midnight neutrals, restrained violet focus/accent, coral blocking markers, green completed markers",
+    "layout": "Workbench uses full viewport and containment; portrait or landscape video fits without cropping; comments remain bounded and virtualizable",
+    "motion": "Only functional 120-180ms state transitions; honors prefers-reduced-motion",
+    "components": ["identity bar", "media stage", "transport cluster", "marker timeline", "thread inspector", "frame composer", "annotation tools", "private attachment picker", "Fields editor", "blocking decision footer", "responsive drawer"],
+    "parity_controls": "Reviewer-only point/rectangle/freehand annotation, person/type/status/search/sort filters, replies/reactions/edit/delete/complete, private attachments, planner Fields, authoritative blocking count, and root-linked Return",
+    "final_handoff": "Desktop and 390×844 drawer inspected; controls remain subordinate to media, all Thai labels wrap inside bounded panels, keyboard focus and reduced-motion rules retained",
+    "avoid": ["Frame.io logos or proprietary copy", "dashboard card grid", "oversized headings", "decorative gradients", "media cropping"]
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "20261115132742_uat_activation_password_reset.sql": "revoke all on function public.uat_account_register_activation(uuid,uuid,text,text,text), public.uat_account_setup_probe(text,text), public.uat_account_setup_finish(text,text,text), public.uat_account_reset_password(uuid), public.uat_admin_password_history() from public, anon, authenticated, service_role;",
+  "20261115211513_uat_revoke_current_session.sql": "revoke all on function public.uat_revoke_current_session() from public, anon, authenticated, service_role;",
+  "20261115212420_uat_account_setup_rate_limit.sql": "revoke all on function public.uat_account_setup_admit(text,text), public.uat_account_setup_finish(text,text,text) from public, anon, authenticated, service_role;",
+  "20261115214025_uat_security_followup.sql": "revoke all on function public.uat_account_setup_admit_worker(text,text,text,text) from public, anon, authenticated, service_role;",
+  "20261115215709_uat_activation_and_work_validation.sql": "revoke all on function public.uat_account_setup_admit_worker(text,text,text,text,text) from public, anon, authenticated, service_role;",
+  "20261118031516_uat_employee_pin.sql": "revoke all on function public.uat_account_setup_finish(text,text,text), public.uat_employee_pin_worker(text,jsonb) from public, anon, authenticated, service_role;"
+}

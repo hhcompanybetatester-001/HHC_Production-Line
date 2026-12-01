@@ -1,0 +1,681 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "61661b659b8f9b4f2867b53df1c4efdde5af4953",
+  "sourceArchive": {
+    "format": "git-tar",
+    "sha256": "b37f389b4472d268f93ad665c9d843e87defe37d9d5ddcda230c602fba744a09",
+    "paths": [
+      ".gitattributes",
+      "package.json",
+      "package-lock.json",
+      "wrangler.production.jsonc",
+      "worker-entry.mjs",
+      "worker.mjs",
+      "calendar-feed.mjs",
+      "sync-notifications.mjs",
+      "sync-hub.mjs",
+      "google-calendar-sync.mjs",
+      "workflow-api.mjs",
+      "review-api.mjs",
+      "review-media-protocol.mjs",
+      "hub-source-api.mjs",
+      "access-provisioning-api.mjs",
+      "public",
+      "supabase/migrations",
+      "release/production/DEPLOYMENT.md",
+      "release/production/secrets.example",
+      "release/production/sql",
+      "tools/build-production-release.mjs",
+      "tools/export-production-worker.mjs",
+      "tools/production-release-provenance.mjs",
+      "tools/verify-production-release.mjs"
+    ]
+  },
+  "targets": {
+    "git": "hhcadmin/HHC_Production-Line",
+    "databaseGit": "hhcadmin/HHC_SQL-Database",
+    "cloudflareAccountId": "0898cd59640695ae6458cf3d2ce07f27",
+    "worker": "hhc-production-line",
+    "origin": "https://hhc-production-line.hhc-admin.workers.dev",
+    "supabaseProject": "oxqbyzzojmkoytvkafsp",
+    "supabaseUrl": "https://oxqbyzzojmkoytvkafsp.supabase.co",
+    "briefDriveFolderUrl": "https://drive.google.com/drive/folders/1hn6PfTfDfma8rE-5MYKCnSnRafjEgi06"
+  },
+  "capabilities": {
+    "workflows": true,
+    "review": false,
+    "hubSource": false,
+    "managedProvisioning": false,
+    "managedAccessLock": true,
+    "accountActivation": false,
+    "briefDriveConfigured": true,
+    "briefDriveAccepted": false
+  },
+  "requiredWorkerBindings": [
+    "SUPABASE_PUBLISHABLE_KEY",
+    "SETUP_WORKER_KEY"
+  ],
+  "databasePhaseLockdowns": {
+    "source": "HHC_Production-Line/release/production/sql/intermediate-auth-lockdowns.json",
+    "sha256": "a1a02badc4581d14d9c3ee4d6a0cf9f79dfdd40946940abc561151688885fe1c"
+  },
+  "databaseStaticPrivilegeRewrites": {
+    "source": "HHC_Production-Line/release/production/sql/static-privilege-rewrites.json",
+    "sha256": "5bd578e06a7ea38fc352db7724df199bbd22fc1b50aca3d669766f7f8ef90ae6"
+  },
+  "databaseDeploymentLedger": {
+    "target": "deployment-ledger.template.json",
+    "sha256": "9add3c375143b0a522c343ae16f293ac7206054419a4d4db75b6afb7ae60950c",
+    "entries": 42
+  },
+  "databaseFiles": [
+    {
+      "target": "supabase/migrations/20261130080251_hhc_admin_owner_foundation.sql",
+      "source": "hhcadmin/HHC_SQL-Database/supabase/migrations/20261130080251_hhc_admin_owner_foundation.sql",
+      "sha256": "990d17fcec51ff1ea607a7ca149aff37b4dc0df6e4f4167e8b7ec6a5c0aa2e4a"
+    },
+    {
+      "target": "supabase/migrations/20261130100001_production_line_001.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115083114_uat_workflows.sql",
+      "sha256": "a49e456203c8225ec251201e1d86a63a89cdcbcf938b9103836ba9bb23f495d5",
+      "contentSha256": "397cb300747fd63a9cdc1eaf7a8256f175050b2111c186b79be4db15b1413dee",
+      "phaseReceiptSha256": "4bab92e841be5146624aaba780ade0e11c4b7bfe8b12713fb6c58425c97a94bc"
+    },
+    {
+      "target": "supabase/migrations/20261130100002_production_line_002.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115103118_uat_planner_clip_recovery.sql",
+      "sha256": "042b4be28a07b5bcffc97ce549c471ffdd6f74ce20cdb9f51cdecb1fd72b20b4",
+      "contentSha256": "a5e270455d03088dcc033e4068364dd5aa630be6281255e0c8866af60f610e4e",
+      "phaseReceiptSha256": "3d1edde955a387c9d19455f8ebb196353f430b5cf0cd414b22c56c932f7c0b6f"
+    },
+    {
+      "target": "supabase/migrations/20261130100003_production_line_003.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115110119_uat_account_control.sql",
+      "sha256": "9e30b63be69a0a379de29ccbf9b844ef6b32cbc04606c5ceccafb8fffe13b834",
+      "contentSha256": "4dc38c8078f79d4d0e98fa02ab66f194bba5623fd6e14daa461d2301b426fd3f",
+      "phaseReceiptSha256": "8b32ec517a630b7f2a5d93067bbd6a850f7e1c251d270a4404d512cd9b21bdd0"
+    },
+    {
+      "target": "supabase/migrations/20261130100004_production_line_004.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115110141_uat_my_task_planner_projection.sql",
+      "sha256": "20b1a442f3e55981405cf3c6ebea344e127b5e08aeea8230671a5ed05ad776c4",
+      "contentSha256": "b0805a063488b1b9409599d1289ded6430f0829268d3822424d7132597374195",
+      "phaseReceiptSha256": "4851c74369bfa9032612a6b022029528feebc8f2f36f25bf5d5f1d8592eb66de"
+    },
+    {
+      "target": "supabase/migrations/20261130100005_production_line_005.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115110212_uat_my_tasks.sql",
+      "sha256": "35c8bbb3e4a66b9a59c98bcea158925f90d1c744f79150a511d8dbff1607e194",
+      "contentSha256": "32b7a3c9468ed0c8f0827b2aa300d251f27a73a2f89db087dccefa906dbef32f",
+      "phaseReceiptSha256": "0c9f81f2b3cc0f424c127237af4af1163e7d149b51021428099b6e1d38fefcee"
+    },
+    {
+      "target": "supabase/migrations/20261130100006_production_line_006.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115113758_uat_planner_tab_access.sql",
+      "sha256": "ecfb4f26d4e79ce56cf73cbee1dde89b5b5a6e43d20875a37a1c18ae5a9a8e69",
+      "contentSha256": "5040c52f7a5c07e95ae5bac720e0e077c26a62c8df277164cc6afb0219ea9b3e",
+      "phaseReceiptSha256": "71f479a1c4798b4cb2e47f3f0a58dcee3a5bbd182149f4cab6fd678b151f0100"
+    },
+    {
+      "target": "supabase/migrations/20261130100007_production_line_007.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115115403_uat_sync_planner_directory.sql",
+      "sha256": "d4af3181707f8c3892bb8bf9a6d2c5543a3bf972ca14bc98fa3964ba571b931f",
+      "contentSha256": "5285e93fb68c300fef1d4258f4a412ceb2e152992e9f94eac44747dbf799840a",
+      "phaseReceiptSha256": "82720a6392b30b59f1b127b6b258919a4f307e1fceed5ebb96d5a48426037b1e"
+    },
+    {
+      "target": "supabase/migrations/20261130100008_production_line_008.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115115408_uat_bulk_planner_access.sql",
+      "sha256": "1429f44a12164694dc709529ebb2dddfa8328b8a8c7e1f5d4caea308bea41164",
+      "contentSha256": "15ff56235611a30c3441e9eddfb95ebc535d305cb7a8565b43ed8a48240785e4",
+      "phaseReceiptSha256": "362e94ceafc553f28335d1c991b9e1b50fc2d5826411e994170d4033ddab3962"
+    },
+    {
+      "target": "supabase/migrations/20261130100009_production_line_009.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115120733_uat_bulk_co_admin.sql",
+      "sha256": "8b1f1f550d36ec207a7d4bad0391f28fbb32908c8c054245df298db52dd34bd9",
+      "contentSha256": "f5907913871a42e9bde8e5b8abcad0d5bab2532fbe73ade40646070baa5eef09",
+      "phaseReceiptSha256": "49f75c61a0fc6df588c98f4e001b27bf173cbf2837d5b8e6584e0ebdf76a7ac4"
+    },
+    {
+      "target": "supabase/migrations/20261130100010_production_line_010.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115121728_uat_team_groups.sql",
+      "sha256": "8ae55231eb40d920c5ddbacd3b9c47821d02bd2b1e65c555261758a2de7ef712",
+      "contentSha256": "5b87266b02605b51cd463239de92212fb51a00befdc6fe2af86c1ca54e9463c4",
+      "phaseReceiptSha256": "1287014cdb9e6d42a0d3d96b8b5cda834aaf5b61210396713ae7a339477f8902"
+    },
+    {
+      "target": "supabase/migrations/20261130100011_production_line_011.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115123940_uat_personal_task_checks.sql",
+      "sha256": "003750f2c700d950d13b3b079d5e7f52e36b7fa6ec1ec6d17d5bea8bac9e48f8",
+      "contentSha256": "f7fc963c3cd48ab4d4c595d38806448871aa344eec48770a1761cf38357cd619",
+      "phaseReceiptSha256": "37ac7e699ceb4ea12687048a19e94cee1843f9f27e8b4255f63bc4809ac12f19"
+    },
+    {
+      "target": "supabase/migrations/20261130100012_production_line_012.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115132742_uat_activation_password_reset.sql",
+      "sha256": "d1630ecb3bcbb3eff4fba4c9911174031ff5a02c4c2054129db43e192681ed34",
+      "contentSha256": "b026db7ab17ece3274e1e1d7497656234408f91ae8066b4f0a96106b437275f4",
+      "phaseReceiptSha256": "6d867594e2aae744efdecb09c122d4eadf31847696a5fe7d4d7e57ea37ea4178",
+      "sourceSha256": "1c620475d9ee6f108b6ec3ffd8a156f87c6c697839a683ce7362614eeaae7a30",
+      "phaseLockdownSha256": "4db3aa1943aa24204fcf1d0549f29fee18d48ba2c793af3af005e53c3f434491"
+    },
+    {
+      "target": "supabase/migrations/20261130100013_production_line_013.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115135741_uat_personal_tasks_completed_history.sql",
+      "sha256": "11a215060c5862002b6d88154573bbf046fbe3392bc708ed29b3410c4940214b",
+      "contentSha256": "3e4ff0a9416ac4f6983fac00d7d3cf0e7872189b1c6aa0c046c850546bb12fe0",
+      "phaseReceiptSha256": "48bc702f563694b71e41a91f8429ed5c5d008bedc8b60b505afb951de71d8bde"
+    },
+    {
+      "target": "supabase/migrations/20261130100014_production_line_014.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115141904_uat_google_calendar.sql",
+      "sha256": "ce1a7c70d9539b3700af5ac3c883029431b370d5d3bd514893e9d92bda334ee5",
+      "contentSha256": "84991986f8c0842e57f3c6f871f4b575c025079deb1c48da3311f582841938f1",
+      "phaseReceiptSha256": "d9c016e9895308f53ddcd3e94eede87d2129c587ab9bc295ceb15a158be1716c"
+    },
+    {
+      "target": "supabase/migrations/20261130100015_production_line_015.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115202300_uat_validate_planner_work_fields.sql",
+      "sha256": "889c24974491f8aa68c9bb851ab1a711b6c5915457fc8dce3ff851ca64fa3a1b",
+      "contentSha256": "69c3935de041fef98e31db5389e5eacd3d9506434e2254477fccbe388d71b6de",
+      "phaseReceiptSha256": "8bcee116f4279dde14dace348f12c8347cc675561c6b1f75fb6a8017d160e4f8"
+    },
+    {
+      "target": "supabase/migrations/20261130100016_production_line_016.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115204856_uat_planner_scoped_windows.sql",
+      "sha256": "63534a9573696648751ac2a972d170faee8c7088a8930cb7b7433aa68a659072",
+      "contentSha256": "ebf06ec6fa62dce66b839a27613085f39e6b9b5abc45b8289944d40725f0b675",
+      "phaseReceiptSha256": "42fa5fff5199426a72b2c857f1562d350cd8acdefde922ab870adc978df21473"
+    },
+    {
+      "target": "supabase/migrations/20261130100017_production_line_017.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115210358_uat_planner_patch_conflict.sql",
+      "sha256": "06cdc13a10307dd3e808673ea7d6ae889f796d82d44920e53a89c406226277dc",
+      "contentSha256": "7c10b4e5e1e541e5970eb14975bdafe33648319ed62ce61b7237bee29fdb6033",
+      "phaseReceiptSha256": "f57ddb482ce0db1e67c0cd716ebc5084ed96bddd663d097c4b34b408fe7bedbc"
+    },
+    {
+      "target": "supabase/migrations/20261130100018_production_line_018.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115211513_uat_revoke_current_session.sql",
+      "sha256": "d2d8e3de32fb496620837d0b6ef603a1a8ed877e48686d383e20f4ccc0cfb784",
+      "contentSha256": "12cba44df6950c2ee8c5154e4ab6ded27e321ef9410cdc970867727b2afb27c7",
+      "phaseReceiptSha256": "b8237619a7a49a4510b16acee0b0029dcd29f133fdd9b723a056c872cbee36e0",
+      "sourceSha256": "c6e9fe28ee667665d101b5645bd41bbf8cc8b036f777dd93244569c90b8f743a",
+      "phaseLockdownSha256": "2fea18eb5e5d1ee3f6a23fa142d2f64062cc295384bf92ab1d7f7498968cbe01"
+    },
+    {
+      "target": "supabase/migrations/20261130100019_production_line_019.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115212420_uat_account_setup_rate_limit.sql",
+      "sha256": "e583f75e185fa8a516501375e1492268d476e2ce28f5b021ac29f7ca9fa3e9fc",
+      "contentSha256": "d3eb3f4f39e70679296598a55f82d80867174c23601f06bdec90a6a92f1d73ae",
+      "phaseReceiptSha256": "e77a20656bbf6c5a84f1df190e82630bde38d5c76eeaaafc281b5d5496841d44",
+      "sourceSha256": "74bd1839027b310f880748fcae952e69940b16a421dd50ac9bcd2f767f333206",
+      "phaseLockdownSha256": "5c8f3b3872bbfcd406918e406053ef4a3fda4bb25be5b9f7d2648528a56569e6"
+    },
+    {
+      "target": "supabase/migrations/20261130100020_production_line_020.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115214025_uat_security_followup.sql",
+      "sha256": "66c2872106bfa8c9f3cce1f853d6aff441bfb2cc662d401e6aee58d3f8e1a210",
+      "contentSha256": "cba3a817854a4cb1515cbba9c6fe266cc11e1e8e7808c08244fca27048514f2a",
+      "phaseReceiptSha256": "cd5367e07eeb6009ce317665b4384a160df126a505aa3bdb7d04c8d67e49f6a3",
+      "sourceSha256": "65083d4fdeb0d95715bc2b69c76fb5daf953900a42239937abcf7cada554a872",
+      "phaseLockdownSha256": "4c31e7c749af6af185e29f52bd8d21749437ffa992ddf400b806ccbafdfedf54"
+    },
+    {
+      "target": "supabase/migrations/20261130100021_production_line_021.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115214048_uat_disable_cash_api.sql",
+      "sha256": "47c8596be68bc0152e4908c524f90bc55ab65db584f46ee2a967df6ddf641bab",
+      "contentSha256": "e1f195dac9a07de0931eb1c6a63072091f3cd705f7726e4fa25ecda677785f97",
+      "phaseReceiptSha256": "6a01077c7a53a9bc06b5a8aba82b2f91b33312f3701a91b7a1665c249340fdf6",
+      "sourceSha256": "c940215d42b5d18f4e4f6bcaad7982276f91b4c44cee7e3c86f450c4abd144b2",
+      "staticPrivilegeRewrite": {
+        "source": "HHC_Production-Line/release/production/sql/static-privileges/disable-cash-api.sql",
+        "sha256": "8eb92bf5b4549d8b8742f4bfd6ebc789519c9adb953da53398d01d4dc18897fa"
+      }
+    },
+    {
+      "target": "supabase/migrations/20261130100022_production_line_022.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261115215709_uat_activation_and_work_validation.sql",
+      "sha256": "90024edc763d8cd618ca41c2d4f3397622f702683dfe94896e6b36dc4ec013ca",
+      "contentSha256": "2ec9deed838a0c335ff1fef4715d375f33a70b20d156483c10281373df7d9d71",
+      "phaseReceiptSha256": "ef090790549285e07857f2c6de273c36b93fe30d2e12a8074950a573ac1b132d",
+      "sourceSha256": "201ca2fff3b8790eab895396db9d1c2ac6cb343628824373839346ffb102b90b",
+      "phaseLockdownSha256": "3b19a7bbd2938b0aaff053a6a8fc10dfbfc298337c4a1b18452aa22ca3bd9ebe"
+    },
+    {
+      "target": "supabase/migrations/20261130100023_production_line_023.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261116120000_uat_planner_team_assignee_edits.sql",
+      "sha256": "45858a7dfed475365ca2dc4ca533f450121c2f0038d5d6b017d44208dfbbed11",
+      "contentSha256": "4315b46fda71bf8610ab0440b2d201eae8e85aaae5514657732681fa53940080",
+      "phaseReceiptSha256": "531f8ce5943415d1e599a1e3d741b1237a691e6e24ac0924d4f66d857d8c6848"
+    },
+    {
+      "target": "supabase/migrations/20261130100024_production_line_024.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261116120100_uat_planner_daily_parent_scope.sql",
+      "sha256": "dbc0840d736fef932ec58e9b7c9beed355cb070f0afb9645a525f95b115e73e8",
+      "contentSha256": "9226c40e50b3a08bcdeb8081357bbf4855e7ab06f3e255e3d2cec6ecac84bbfc",
+      "phaseReceiptSha256": "f214b023b9f0c736c8f851eab2c459e83caaf9d7153457406567cc3d0d89a71a"
+    },
+    {
+      "target": "supabase/migrations/20261130100025_production_line_025.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261116134300_uat_separate_google_calendar_subscription.sql",
+      "sha256": "ce5945c1a409693055b50dd4072cffe56fc2e199acc8011cd8ea431bc2ddb00d",
+      "contentSha256": "c5a517db7f5f3d5f5e748b0fba7d6278970b7e6ec50a1089c5c0a47a38c7888e",
+      "phaseReceiptSha256": "5ac69b86d56257071837fae5876c7ff3805222d509ef7dae8cc701492ef46e04"
+    },
+    {
+      "target": "supabase/migrations/20261130100026_production_line_026.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261117023356_uat_google_calendar_api_sync.sql",
+      "sha256": "43fedd6fb8e72f043e88ede8bb66dc56719af2252e5cdd73b6a52947503ed01b",
+      "contentSha256": "78a986004c1d1a51dd3a53019fc3a535534393f778bd2ab23fea83e96326d1ef",
+      "phaseReceiptSha256": "0bbacea92d51e6236c637d385b115fdc10be8d0a1c9108df82c33287a0fde8b6"
+    },
+    {
+      "target": "supabase/migrations/20261130100027_production_line_027.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261118031516_uat_employee_pin.sql",
+      "sha256": "5b078c3d11e4c70d6ad33262f4dab12412a28755c8cce35c250d490536c34e21",
+      "contentSha256": "65ee277e27f4012349a99d917116e0d220a09ef8b7072001c86ab4f5f60470e2",
+      "phaseReceiptSha256": "437eb7fa42e6a46ce291f77127da384f8e14331d7251668fbf645b5c0dab72cf",
+      "sourceSha256": "9a5afbca8bf046d756910c203b49a569fbc2427a323aa40d336a206f4867ea59",
+      "phaseLockdownSha256": "b2638f5227c84ccecd055f933e6acc0524f566b58d72384c121322316a10dcdb"
+    },
+    {
+      "target": "supabase/migrations/20261130100028_production_line_028.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261124150425_uat_project_approval_workflow.sql",
+      "sha256": "5e7464613717f8f89ed5c704d1e6e172df650fa2fe82e41772cb1be46d37d705",
+      "contentSha256": "48ca283f469c15dfd014a86604ee7c7c3c29d334eda10745329ddf34c1c128d7",
+      "phaseReceiptSha256": "f9c29581b9f2d6003f44bfa35d1c496eedbd4bbbbdda2b7c36786083835617f6",
+      "sourceSha256": "d4e88d8a92459c07e76c9e36b5abe1a93924b75154cbac96900ace964ed20831",
+      "staticPrivilegeRewrite": {
+        "source": "HHC_Production-Line/release/production/sql/static-privileges/project-approval-workflow.sql",
+        "sha256": "97e482b239676f330dc43466c301f574311b39e0b4f8ecb32a7dc0413ff7906a"
+      }
+    },
+    {
+      "target": "supabase/migrations/20261130100029_production_line_029.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261125010100_uat_workflow_kpi.sql",
+      "sha256": "be3446e89285f900731b3b1bf757e61158fa9b1dd0801f7166b5480ec9f93d2b",
+      "contentSha256": "8f6b6623e06acc6ba2634c4d9e6d3b2b756b7ec71bbad20807803bb1e81fdd93",
+      "phaseReceiptSha256": "9a9f03bea8fbdf9a0f20d8c122221967fe9a2e17da104db6f0f9bd2529950e2e"
+    },
+    {
+      "target": "supabase/migrations/20261130100030_production_line_030.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261125010200_uat_workflow_templates.sql",
+      "sha256": "9474bcbb9d18ce572ab65043d973d837785538a2cad4cea87b300f74461aaca8",
+      "contentSha256": "90c35e36e2da445750eda88d50d1c47eef6e904e203223a51abae9bbb1593bf4",
+      "phaseReceiptSha256": "27c66625ec76d64ac7d68a5d5666703d19a3d49f5e02095a313e786880b4800d"
+    },
+    {
+      "target": "supabase/migrations/20261130100031_production_line_031.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261125025100_uat_workflow_stage_draft.sql",
+      "sha256": "a0728dbb6b00daa69299e9a565b55488fc14bbb5755227ee112083d39db69f1a",
+      "contentSha256": "3064f2097a7de165f61396faed5d29ed4e53842a9671ca42cda934cbada8231f",
+      "phaseReceiptSha256": "9228ccc483749892474188c785d25fc7980a1c9ee802ddafff8c35142cc61a9d"
+    },
+    {
+      "target": "supabase/migrations/20261130100032_production_line_032.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261125025500_uat_workflow_dependencies.sql",
+      "sha256": "37fad7d128192453f81445f972a401379b373ceb12bd819708e2ba748d960ba0",
+      "contentSha256": "af8f265333090d150a622e728a43a992a485c8316e207c0d9acce3a3085807dc",
+      "phaseReceiptSha256": "a6f13aab171cae733eff5fb83992dbad445c00e895831f762f4feabb37fbbf3d"
+    },
+    {
+      "target": "supabase/migrations/20261130100033_production_line_033.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261128110033_uat_video_review.sql",
+      "sha256": "307ecff31ace9cb03109ac377997fc45e0b68fb53e889d1e4a6324e555e2d023",
+      "contentSha256": "de18264300fd534c53b00462494427d281828a5416071b6eb939fa6060cf1402",
+      "phaseReceiptSha256": "ff3cf3f10a9762efa73bd3b4ba78fa3f5d45b2309ab82789e59b6145754adaa6",
+      "sourceSha256": "a3c59f23f3f900627c245975d563711d892c82ae13a3aed5464aee85d7975e79",
+      "staticPrivilegeRewrite": {
+        "source": "HHC_Production-Line/release/production/sql/static-privileges/video-review.sql",
+        "sha256": "6da964ae89988b89a9c72c3a0ae6aaa8e6ffa12eae6dcd49f7deda3ec661ae1a"
+      }
+    },
+    {
+      "target": "supabase/migrations/20261130100034_production_line_034.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261128113353_uat_review_attachments.sql",
+      "sha256": "a4bf15ac8760e58ad9199b8a5fecb15b9775a04840b3ffb1784e86cda9f0b7ec",
+      "contentSha256": "c006b5bf7201ebbbbe808fdb20849c4370380d610e18fd9c453492693bc73a12",
+      "phaseReceiptSha256": "8c3ced4594167f475c94b94bc51c74e9386baf5aa99305cbdd855eb6e25f4e95",
+      "sourceSha256": "2650512faebbf4244dfa4759bdf31956cc48e666448bde8589347a9c131139e3",
+      "staticPrivilegeRewrite": {
+        "source": "HHC_Production-Line/release/production/sql/static-privileges/review-attachments.sql",
+        "sha256": "2ab7620a77fe3c20556bc088326b3c8d6add56e9a6b4c33462e75a5aa5909476"
+      }
+    },
+    {
+      "target": "supabase/migrations/20261130100035_production_line_035.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261128115137_uat_review_cleanup.sql",
+      "sha256": "1fc8cd6a0f0f22b109dbdc40fa6f2d4771dd67e09e950dc95c6c6db32c133317",
+      "contentSha256": "1163f2efe9de12b7b8f7a267ac6a322fcb7cbfacd581f8ed2c49613494516e23",
+      "phaseReceiptSha256": "4942bfd0a7671c297c50e3309a98bf650929916432b5b3f4e95e20d0213f5c31",
+      "sourceSha256": "f7a60defba9c6b18cee5beb305dd5a3f24daa9279fdf02d323fc8f48d1f7e1a1",
+      "staticPrivilegeRewrite": {
+        "source": "HHC_Production-Line/release/production/sql/static-privileges/review-cleanup.sql",
+        "sha256": "5cfc525b886902cd0be193412c93e75292aa85c75ad553204eab0b95c21a3570"
+      }
+    },
+    {
+      "target": "supabase/migrations/20261130100036_production_line_036.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261128124500_uat_review_workflow_integration.sql",
+      "sha256": "b9e930c98a238eba9af66e17dade290ee9f5890c9a74653ee66233fb1526a073",
+      "contentSha256": "5ea238af409beecc4504beb7bee9b862a4d8f865beb78bd03500da2b135159af",
+      "phaseReceiptSha256": "8e0bc95130afb08f3af8fd111f9cd74702a015c0f9ea71edc3b34c15813d0353"
+    },
+    {
+      "target": "supabase/migrations/20261130100037_production_line_037.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261128131000_uat_review_parity.sql",
+      "sha256": "c5b26037a8f6f8630718625ab6464150ce119c42b7b858299d02b8bcf82021f4",
+      "contentSha256": "ae7ee1712b3d63a4ea119614cfb86f9766146e6541805db93cd60754ecc2d6d8",
+      "phaseReceiptSha256": "e2f02083997242b89076fc3ca7928d115bf78de62b9792357fcdea895fa6642c"
+    },
+    {
+      "target": "supabase/migrations/20261130100038_production_line_038.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261128133000_uat_review_hardening.sql",
+      "sha256": "9d4185f222d3dfad06bba0634d0f983ab01bf607c0eeb1eec2ce35e69ae63c84",
+      "contentSha256": "80e63b63da5444a3a627c6f2bb34e157925586feecaa9bb160fb43cdecd8c33f",
+      "phaseReceiptSha256": "3661f97f803121293107709c2a81609f41696f4d1f7ed21fc28b87e9280dee79"
+    },
+    {
+      "target": "supabase/migrations/20261130100039_production_line_039.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261128142000_uat_review_return_threads.sql",
+      "sha256": "21313f52fcca9f8edf74b503d5070000d8c739963b77527903226d6d3929a5f7",
+      "contentSha256": "00d28d99d6791b3ecfde1d519560c3295502b63c680162cf3c6a5268e405edbc",
+      "phaseReceiptSha256": "8f524d454566880f64fc7227babc3a88f0cf1310c158479af8742ff790ec5e88"
+    },
+    {
+      "target": "supabase/migrations/20261130100040_production_line_040.sql",
+      "source": "HHC_Production-Line/supabase/migrations/20261129093000_uat_access_provisioning.sql",
+      "sha256": "cee9acf91e911536456e306eb9d9d1e866b8d8b191c6292b63bab7eb6a25f212",
+      "contentSha256": "a99d650073ca62a18fb62049764e1fe13bb5fd96ac49625ec3f13bd0321707f2",
+      "phaseReceiptSha256": "41af955eb61129dda1b78255f58f89b17fd258c8ff0d81798c9430cc6592d819"
+    },
+    {
+      "target": "supabase/migrations/20261130170000_shared_auth_safety.sql",
+      "source": "HHC_Production-Line/release/production/sql/20261130170000_shared_auth_safety.sql",
+      "sha256": "7b1696f0e7829b346b6391aac4bc59d5f618fc6c57898a5c02080e7ae0f6c96a",
+      "contentSha256": "7e971e8f9a5c2411d739441bdfbd84c31092409245487a626ae996e00d67b1c7",
+      "phaseReceiptSha256": "4f63bdcc884f5e84c8a0d415765b5bb8b6296e4ba7571b8fd819139b7527cedb"
+    },
+    {
+      "target": "supabase/migrations/20261201052000_production_authority_guard.sql",
+      "source": "HHC_Production-Line/release/production/sql/20261201052000_production_authority_guard.sql",
+      "sha256": "1df4b2e499ca7a1b8c7e8c77292de78203a900929414696535953cee0b464330",
+      "contentSha256": "cb30bee6f03b7a6136389189ac92758f77d464aa931efb7f6a22f44cc74c0af5",
+      "phaseReceiptSha256": "c4274f05e997cfd48fdf691bd71a9e795644790e2fff9a753b53708392ff0a2b"
+    }
+  ],
+  "workerFiles": [
+    {
+      "path": "wrangler.production.jsonc",
+      "bytes": 1559,
+      "sha256": "86fd4ae2a52ad6ae3b24e1e3b3cffbc6e3d09428b75b06e56c6cfe8fa9119056"
+    },
+    {
+      "path": "worker-entry.mjs",
+      "bytes": 90,
+      "sha256": "cc436507b31c375d648a3faab1e872a3b5f224a6b12a6bd2f7185dc3408d9915"
+    },
+    {
+      "path": "worker.mjs",
+      "bytes": 51055,
+      "sha256": "5f3ee841fa0b787e6156741f028ec7fddc8ca1f7071d284142e3eae6315caa25"
+    },
+    {
+      "path": "calendar-feed.mjs",
+      "bytes": 4399,
+      "sha256": "d527cd0a78a25059636cb3038f59594b88b6f7a93bb1662b90f1260325024259"
+    },
+    {
+      "path": "sync-notifications.mjs",
+      "bytes": 3453,
+      "sha256": "677835665eb7d8ef527fb377514a72754a15506c0cad90c36425282be47481d0"
+    },
+    {
+      "path": "sync-hub.mjs",
+      "bytes": 12635,
+      "sha256": "c2603518ac752a73056a8f10200e24b7785f6fa9dee72575f90e16dac78559f7"
+    },
+    {
+      "path": "google-calendar-sync.mjs",
+      "bytes": 16032,
+      "sha256": "3a7758607c8b1328853d4036aaf21887d161517ac1903f14ba38205e3e8852a0"
+    },
+    {
+      "path": "workflow-api.mjs",
+      "bytes": 36518,
+      "sha256": "da9b3264d2edd56406fb74430e9813b10ccbb16b2d69694248439cd121b15eae"
+    },
+    {
+      "path": "review-api.mjs",
+      "bytes": 27133,
+      "sha256": "b6715870d0652cc9facd1173cce6f9d4cd78e3360e5c9b9d78f56c1d08efe437"
+    },
+    {
+      "path": "review-media-protocol.mjs",
+      "bytes": 6464,
+      "sha256": "719028df2311e4acbbd35efa00eb2619344bc266481e0629f52c79bb2ecd7049"
+    },
+    {
+      "path": "hub-source-api.mjs",
+      "bytes": 18149,
+      "sha256": "48853f0ff2d0a6fa0debd4d8cd7125c4182e740455911fea948b6831b7b7f39f"
+    },
+    {
+      "path": "access-provisioning-api.mjs",
+      "bytes": 9511,
+      "sha256": "0400f6e5e631e65fa70c9025c5a63e240715d385eaf16e01aa004144fde92fb1"
+    },
+    {
+      "path": "public/admin.html",
+      "bytes": 8686,
+      "sha256": "e3ef3a3b0b761a66a37b41cb2accf09f3fca7b295a16efef065cd1cad27b91e4"
+    },
+    {
+      "path": "public/admin.js",
+      "bytes": 28767,
+      "sha256": "e35d2223265cfe1441918919c7a35db4f2e96d3161f1a23fc13ff3a8dca6792d"
+    },
+    {
+      "path": "public/api.js",
+      "bytes": 9137,
+      "sha256": "b1665a3dc1ba9bc3b436a66038864082cac90ef338698103a1108e0c421e5bf8"
+    },
+    {
+      "path": "public/apple-touch-icon.png",
+      "bytes": 66046,
+      "sha256": "fe809a951bdd61dee40f649f78005270e8017327295cbdee5fc7556e938246cb"
+    },
+    {
+      "path": "public/auto-refresh.js",
+      "bytes": 6286,
+      "sha256": "20daf52da4ebd3179490f6b94269fb28e2bf99c5fa49a8fffe96fb484496d823"
+    },
+    {
+      "path": "public/calendar.js",
+      "bytes": 7564,
+      "sha256": "3a980eda4b1488f3ad5d93357c23deae143414c42ec9fc4d0ec0282b68032b5a"
+    },
+    {
+      "path": "public/cash.html",
+      "bytes": 1365,
+      "sha256": "e1b748a241c8df5869842e709383c7ba36b03c9a6db9eba168763fd9de09728f"
+    },
+    {
+      "path": "public/cash.js",
+      "bytes": 8694,
+      "sha256": "da9e7daa7409dff5614883ce49e55f57e8b6d8569378df225f3fbba28a801498"
+    },
+    {
+      "path": "public/favicon-192.png",
+      "bytes": 74294,
+      "sha256": "999e160086fe4f3a1e70d2af56cc8ec4ed4d25333ad9f28a460bbd77d2f8b8af"
+    },
+    {
+      "path": "public/favicon-48.png",
+      "bytes": 6136,
+      "sha256": "f78d529b7eecf1f58d7c7331cdfc39b8efcfca599f81b39593f9832819d8ed30"
+    },
+    {
+      "path": "public/favicon.ico",
+      "bytes": 9933,
+      "sha256": "f2b7ad859f4cb973c88f086e8e84f73503877c680f0875582bb04140849341dd"
+    },
+    {
+      "path": "public/google-calendar-sync.js",
+      "bytes": 5235,
+      "sha256": "9742f2b70e348308359ceda18c667f5e8bdcdc92fec9524bfb2e75f8aac1c5b0"
+    },
+    {
+      "path": "public/home.js",
+      "bytes": 13057,
+      "sha256": "5dce783bd1443fcf93b4369728f6cb9a050ee046bb7b172a9106085e4944910e"
+    },
+    {
+      "path": "public/index.html",
+      "bytes": 22414,
+      "sha256": "51ee22f516e9b577b2c682759080f0a31e6b54ecfed9a2eae45d3a100f5ad25c"
+    },
+    {
+      "path": "public/my-tasks.js",
+      "bytes": 25077,
+      "sha256": "995f906d9cb946a04f367bd1438c871c66f87d4a433037dc2db5277b8748157e"
+    },
+    {
+      "path": "public/planner-connection.js",
+      "bytes": 24757,
+      "sha256": "9ece9b91b174379e09a5aae0a2147d6ce9863cad5540f6b3639a746f4ab29cfd"
+    },
+    {
+      "path": "public/planner-export.css",
+      "bytes": 1383,
+      "sha256": "fef4a329ac9652e7ca2ef11210419f85233c5e26674b45a9d39b0d9e8c5e10ce"
+    },
+    {
+      "path": "public/planner-export.js",
+      "bytes": 18735,
+      "sha256": "60e7ea9a7ee5a7c226f8ecfa19feb69dac12e3396036e16a00897168fc4a2f63"
+    },
+    {
+      "path": "public/planner-shell.css",
+      "bytes": 15057,
+      "sha256": "b19583ad93f713dd96f31c5d5b75584291ef062df669910a7730c26589f913bd"
+    },
+    {
+      "path": "public/planner-shell.js",
+      "bytes": 265,
+      "sha256": "d07f8e70048b737313ef03fc059c388dee2a5232702609c6f14f09478cf79734"
+    },
+    {
+      "path": "public/planner.html",
+      "bytes": 169189,
+      "sha256": "a2ae0014b52e2aef9e9479d4626d6a00a563d0d15461e0efc7c8e77dc991769c"
+    },
+    {
+      "path": "public/review-annotations.js",
+      "bytes": 2785,
+      "sha256": "d9b3adf469e2a6c1bd5aba830f806993fb5b74e4dcda8a135ccdc6f85bfa00f6"
+    },
+    {
+      "path": "public/review-model.js",
+      "bytes": 6959,
+      "sha256": "da19a568b9cfa07beb6647ea74aad57c2db0ae8dac9a341634858cb852e34e88"
+    },
+    {
+      "path": "public/review.css",
+      "bytes": 13176,
+      "sha256": "1199a2e79c355a1f2433266c8c541a6d70231b7cb08c2bd11c625046d2b20fdb"
+    },
+    {
+      "path": "public/review.html",
+      "bytes": 10056,
+      "sha256": "22628bb2d3835f9b345082cf340cb0a7f2bdb572caeeab74d05660e4b15186e7"
+    },
+    {
+      "path": "public/review.js",
+      "bytes": 37591,
+      "sha256": "c9835309ce30381352df02d8cfdcbfd78b4893ad936f0bbe8be88c65aee98de8"
+    },
+    {
+      "path": "public/task-home.css",
+      "bytes": 13956,
+      "sha256": "a4ff62bd2ad8d2e5de53716880cb5be0077bd0356eb3ac40ac20803d4bfe68e2"
+    },
+    {
+      "path": "public/task-home.js",
+      "bytes": 24468,
+      "sha256": "bda51a0418e26a7fb97268c6649629294d40e475d3d1553f09d3db0b932b4384"
+    },
+    {
+      "path": "public/tokens.css",
+      "bytes": 1646,
+      "sha256": "e529d22a3f3608ca872b9495e0e60e3e35bf90382241bc769df900187b7087e5"
+    },
+    {
+      "path": "public/uat.css",
+      "bytes": 6061,
+      "sha256": "081cb74211f90ca4a2686cf23d32f79e3dd73e7418d8c301fc655acdcd4ce760"
+    },
+    {
+      "path": "public/vendor/exceljs-4.4.0.LICENSE.txt",
+      "bytes": 1084,
+      "sha256": "2ed526b7e7c7681dc2347995b5036ddf73dc27d0539cdea59b6d4a72b63a57a0"
+    },
+    {
+      "path": "public/vendor/exceljs-4.4.0.min.js",
+      "bytes": 947702,
+      "sha256": "7e49da68588e250dbb8bba190d2caa8ab3787cc0284bda1d8b2f805c4df742c9"
+    },
+    {
+      "path": "public/workflow-inbox.js",
+      "bytes": 11110,
+      "sha256": "26c38544bd9581c284af5a671a7141b19593fcd452fa6cf5b7ca8ba8cea55d31"
+    },
+    {
+      "path": "public/workflow-task-inline.js",
+      "bytes": 14849,
+      "sha256": "527b6939a83039b221a6ed6194dcca7f82fc5810b41ae0ca1b2875bde5286fd7"
+    },
+    {
+      "path": "public/workflows-templates.html",
+      "bytes": 1690,
+      "sha256": "9a22aba7473c4cd283bd62cf894fe5beefa5667ad7cf4ae9e98930ce5116795c"
+    },
+    {
+      "path": "public/workflows-templates.js",
+      "bytes": 16452,
+      "sha256": "2e8540e8e92cdcb9d824a4220415acd0a7d06f50e37b498c2dc6916f39121905"
+    },
+    {
+      "path": "public/workflows.css",
+      "bytes": 4843,
+      "sha256": "5ca496785fb8bb25c18d4485bb5fc4ff0e3835b6e844d6ed8b29a0f756bb4640"
+    },
+    {
+      "path": "public/workflows.html",
+      "bytes": 2222,
+      "sha256": "f46999e3fe404d06edc55307ca2b9ab58e0a0d2169c5e7e1b5e02fa88b930085"
+    },
+    {
+      "path": "public/workflows.js",
+      "bytes": 108081,
+      "sha256": "cc3f9ead89404868741ead3e4a05f116757d519b4198d2cb0053e515ce77939e"
+    },
+    {
+      "path": "public/workflows.kpi-format.js",
+      "bytes": 2965,
+      "sha256": "3b73a759f97fd6a2fbd4d31787cbd5cf6914a52e07b9cf13de0e588ed4e1351e"
+    },
+    {
+      "path": "public/workflows.kpi.html",
+      "bytes": 2966,
+      "sha256": "544aa9d2c5ef931c2d69d5a123cf3f8bc424c93eda78f897e4d21b5dca7f1502"
+    },
+    {
+      "path": "public/workflows.kpi.js",
+      "bytes": 5277,
+      "sha256": "4783560333255c2fdd9d7a7cb39fc32f193744d63ed0cb6359965245d9da738d"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hhc-production-line",
+  "account_id": "0898cd59640695ae6458cf3d2ce07f27",
+  "main": "worker-entry.mjs",
+  "compatibility_date": "2026-11-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["* * * * *"] },
+  "durable_objects": {
+    "bindings": [{ "name": "PLANNER_SYNC", "class_name": "PlannerSyncHub" }]
+  },
+  "migrations": [{ "tag": "planner-sync-v1", "new_sqlite_classes": ["PlannerSyncHub"] }],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "ratelimits": [
+    { "name": "SETUP_RATE_LIMIT", "namespace_id": "21001101", "simple": { "limit": 30, "period": 60 } },
+    { "name": "LOGIN_RATE_LIMIT", "namespace_id": "21001103", "simple": { "limit": 30, "period": 60 } }
+  ],
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": true },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  },
+  "vars": {
+    "APP_ENV": "PROD",
+    "APP_MODULES": "planner",
+    "SUPABASE_URL": "https://oxqbyzzojmkoytvkafsp.supabase.co",
+    "BRIEF_DRIVE_FOLDER_URL": "https://drive.google.com/drive/folders/1hn6PfTfDfma8rE-5MYKCnSnRafjEgi06",
+    "WORKFLOWS_ENABLED": "true",
+    "REVIEW_ENABLED": "false",
+    "HUB_SOURCE_API_ENABLED": "false",
+    "ACCESS_PROVISIONING_MANAGED": "true",
+    "ACCOUNT_ACTIVATION_ENABLED": "false"
+  }
+}
