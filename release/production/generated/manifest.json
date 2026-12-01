@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "sourceBaseline": "e2cacab88b3c22fbfb8d78c52352c5ac5aa755ca",
+  "sourceBaseline": "8d4899acfdf601b51e59d079db69f8cfeb9275fb",
   "sourceArchive": {
     "format": "git-tar",
-    "sha256": "e6366b7f928a431a8d30b3411ae6cf2b80c95be8483e566ae84fd00db6066ef2",
+    "sha256": "a18e7988c6e2801961588727bcd6c50dd322806b9a06b7cc8253f063b4bd1564",
     "paths": [
       ".gitattributes",
       "package.json",
@@ -447,8 +447,8 @@
     },
     {
       "path": "worker.mjs",
-      "bytes": 51966,
-      "sha256": "3e5ed74c239ede022276a28b220fd1a2e244e64b417a2a91e6bdda3695af8b4b"
+      "bytes": 52170,
+      "sha256": "d033cdeecffc0560c374b965064b5fd61c188dfa66e5a990dfc5b202e1827b45"
     },
     {
       "path": "calendar-feed.mjs",
@@ -462,8 +462,8 @@
     },
     {
       "path": "sync-hub.mjs",
-      "bytes": 12635,
-      "sha256": "c2603518ac752a73056a8f10200e24b7785f6fa9dee72575f90e16dac78559f7"
+      "bytes": 13099,
+      "sha256": "18124db076555623f1a4fadc17ee7734000dca35057bde00c1c0d89b850d1eec"
     },
     {
       "path": "google-calendar-sync.mjs",
@@ -487,8 +487,8 @@
     },
     {
       "path": "hub-source-api.mjs",
-      "bytes": 21943,
-      "sha256": "2c40fc4ead8e56c049a0788b3aba93fa986542cdf0ac37e24a9e039b198a2163"
+      "bytes": 22817,
+      "sha256": "2a9f69dfce929e371321d22a0c4f7109ef8940e3197ea1820c70fa32b22a3d70"
     },
     {
       "path": "access-provisioning-api.mjs",

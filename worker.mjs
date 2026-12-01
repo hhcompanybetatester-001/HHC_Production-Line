@@ -554,6 +554,7 @@ async function redeemHubLaunch(request, env, url) {
         'set-cookie': sessionCookie(request, '', 0),
       });
     }
+    if (error instanceof Failure && error.status === 403) return json({ error: 'forbidden' }, 403);
     return json({ error: 'source_unavailable' }, 503);
   }
   if (!profile?.user_id || profile.user_id.toLowerCase() !== launch.actorId) {
@@ -561,7 +562,7 @@ async function redeemHubLaunch(request, env, url) {
   }
   let target;
   try {
-    target = await resolveHubLaunchTarget((token, name, payload) => rpc(env, token, name, payload), token, launch.taskId, {
+    target = launch.entry === 'personal-tasks' && launch.taskId === undefined ? { href: '/' } : await resolveHubLaunchTarget((token, name, payload) => rpc(env, token, name, payload), token, launch.taskId, {
       workflowEnabled: Array.isArray(profile.planner_tabs) && profile.planner_tabs.includes('w'),
       actorId: profile.user_id,
     });
@@ -572,7 +573,7 @@ async function redeemHubLaunch(request, env, url) {
   }
   if (target.href !== launch.href) return json({ error: 'launch_stale' }, 409);
   let consumed;
-  try { consumed = await hub.consumeHubLaunch({ code, actorId: profile.user_id, taskId: launch.taskId }); }
+  try { consumed = await hub.consumeHubLaunch({ code, actorId: profile.user_id, taskId: launch.taskId, entry: launch.entry }); }
   catch { return json({ error: 'launch_unavailable' }, 503); }
   if (!consumed?.ok) {
     if (consumed?.reason === 'identity_mismatch') return hubIdentityMismatchPage(env);

@@ -16,9 +16,9 @@ const root=fileURLToPath(new URL('..',import.meta.url));
 test('operator lock pins the frozen package, target and reviewed upload module',async()=>{
   const lock=JSON.parse(await readFile(new URL('../release/production/assets-operator-lock.json',import.meta.url),'utf8'));
   assert.deepEqual(operatorLock,lock);
-  assert.equal(lock.releasePackageCommit,'990a9d4a9dfd3daabe7f8022b24935dd0eceba39');
-  assert.equal(lock.sourceBaseline,'e2cacab88b3c22fbfb8d78c52352c5ac5aa755ca');
-  assert.equal(lock.manifestSha256,'c2e964f64792236136dd55ea40f5792c80fe71a5b1805f44b0c58867df74f8fa');
+  assert.equal(lock.releasePackageCommit,'1ccfd41d1d38a9ee13bb5e54a782d6fb93792f33');
+  assert.equal(lock.sourceBaseline,'8d4899acfdf601b51e59d079db69f8cfeb9275fb');
+  assert.equal(lock.manifestSha256,'80588dd633a8a6093a5434e7a8bfdf58621b4a7decda7ef29bcd2f83a144cc79');
   assert.equal(lock.cloudflareAccountId,'0898cd59640695ae6458cf3d2ce07f27');
   assert.equal(lock.worker,'hhc-production-line');
   assert.equal(lock.uploadModuleSha256,'a23e3ac4c03d874225913bf6c0f8d74feb18d996c55f5cb73b05318508be39f1');

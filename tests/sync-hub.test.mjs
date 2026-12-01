@@ -171,6 +171,19 @@ test('one-time Hub launch records persist only task scope and consume after exac
   await assert.rejects(hub.issueHubLaunch({ actorId: userA, taskId, href: 'https://evil.example/' }));
 });
 
+test('personal entry stores an explicit scope, not a task, and consumes exactly once', async t => {
+  const { hub } = await fixture(t);
+  const issued = await hub.issueHubLaunch({ actorId: userA, entry: 'personal-tasks', href: '/' });
+  const record = await hub.peekHubLaunch({ code: issued.code });
+  assert.equal(record.entry, 'personal-tasks');
+  assert.equal(record.taskId, undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(await hub.consumeHubLaunch({ code: issued.code, actorId: userB, entry: 'personal-tasks' }))), { ok: false, reason: 'identity_mismatch' });
+  assert.deepEqual(JSON.parse(JSON.stringify(await hub.consumeHubLaunch({ code: issued.code, actorId: userA, entry: 'personal-tasks' }))), { ok: true, href: '/' });
+  assert.equal(await hub.peekHubLaunch({ code: issued.code }), null);
+  await assert.rejects(hub.issueHubLaunch({ actorId: userA, entry: 'personal-tasks', href: '/admin' }));
+  await assert.rejects(hub.issueHubLaunch({ actorId: userA, entry: 'personal-tasks', taskId: 'task:fake', href: '/' }));
+});
+
 test('malformed and expired internal connection identities are rejected', async t => {
   const { hub } = await fixture(t);
   for (const invalid of [

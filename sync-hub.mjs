@@ -12,7 +12,7 @@ const HUB_TASK_ID = /^[A-Za-z0-9:._-]{1,256}$/;
 const HUB_LAUNCH_CODE = /^[A-Za-z0-9_-]{43}$/;
 
 function launchHref(value) {
-  if (typeof value !== 'string' || value.length < 2 || value.length > 2048 || !value.startsWith('/') || value.startsWith('//')) {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 2048 || !value.startsWith('/') || value.startsWith('//')) {
     throw new TypeError('Invalid Hub launch destination');
   }
   const parsed = new URL(value, 'https://production-line.local');
@@ -142,8 +142,10 @@ export class PlannerSyncHub extends DurableObject {
     return { closed };
   }
 
-  async issueHubLaunch({ actorId, taskId, href } = {}) {
-    if (typeof actorId !== 'string' || !UUID.test(actorId) || typeof taskId !== 'string' || !HUB_TASK_ID.test(taskId)) {
+  async issueHubLaunch({ actorId, taskId, entry, href } = {}) {
+    const taskScope = typeof taskId === 'string' && HUB_TASK_ID.test(taskId) && entry === undefined;
+    const entryScope = taskId === undefined && entry === 'personal-tasks' && href === '/';
+    if (typeof actorId !== 'string' || !UUID.test(actorId) || !(taskScope || entryScope)) {
       throw new TypeError('Invalid Hub launch scope');
     }
     const destination = launchHref(href);
@@ -158,7 +160,7 @@ export class PlannerSyncHub extends DurableObject {
     if (!code) throw new Error('Hub launch code unavailable');
     const expiresAt = now + HUB_LAUNCH_TTL_MS;
     await this.ctx.storage.put(HUB_LAUNCH_PREFIX + code, {
-      actorId: actorId.toLowerCase(), taskId, href: destination, expiresAt,
+      actorId: actorId.toLowerCase(), ...(taskScope ? { taskId } : { entry }), href: destination, expiresAt,
     });
     await this.#scheduleExpiry();
     return { code, expiresAt };
@@ -176,9 +178,10 @@ export class PlannerSyncHub extends DurableObject {
     return value;
   }
 
-  async consumeHubLaunch({ code, actorId, taskId } = {}) {
+  async consumeHubLaunch({ code, actorId, taskId, entry } = {}) {
     if (typeof code !== 'string' || !HUB_LAUNCH_CODE.test(code) || typeof actorId !== 'string' || !UUID.test(actorId) ||
-        typeof taskId !== 'string' || !HUB_TASK_ID.test(taskId)) throw new TypeError('Invalid Hub launch redemption');
+        !((typeof taskId === 'string' && HUB_TASK_ID.test(taskId) && entry === undefined) ||
+          (taskId === undefined && entry === 'personal-tasks'))) throw new TypeError('Invalid Hub launch redemption');
     const key = HUB_LAUNCH_PREFIX + code;
     const value = await this.ctx.storage.get(key);
     if (!this.#validHubLaunch(value) || value.expiresAt <= Date.now()) {
@@ -187,7 +190,7 @@ export class PlannerSyncHub extends DurableObject {
       return { ok: false, reason: 'not_found' };
     }
     if (value.actorId !== actorId.toLowerCase()) return { ok: false, reason: 'identity_mismatch' };
-    if (value.taskId !== taskId) return { ok: false, reason: 'task_mismatch' };
+    if (value.taskId !== taskId || value.entry !== entry) return { ok: false, reason: 'task_mismatch' };
     await this.ctx.storage.delete(key);
     await this.#scheduleExpiry();
     return { ok: true, href: value.href };
@@ -250,7 +253,9 @@ export class PlannerSyncHub extends DurableObject {
   }
 
   #validHubLaunch(value) {
-    return value && typeof value === 'object' && UUID.test(value.actorId || '') && HUB_TASK_ID.test(value.taskId || '') &&
+    return value && typeof value === 'object' && UUID.test(value.actorId || '') &&
+      ((HUB_TASK_ID.test(value.taskId || '') && value.entry === undefined) ||
+       (value.taskId === undefined && value.entry === 'personal-tasks' && value.href === '/')) &&
       Number.isSafeInteger(value.expiresAt) && value.expiresAt > 0 && (() => {
         try { return launchHref(value.href) === value.href; } catch { return false; }
       })();

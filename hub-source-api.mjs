@@ -445,7 +445,7 @@ function safeError(error) {
 }
 
 export function isHubSourceApi(pathname) {
-  return pathname === '/api/hub/tasks' || pathname.startsWith('/api/hub/tasks/');
+  return pathname === '/api/hub/tasks' || pathname.startsWith('/api/hub/tasks/') || pathname === '/api/hub/entry/personal-tasks/launch';
 }
 
 export async function resolveHubLaunchTarget(rpc, token, id, { workflowEnabled = false, actorId } = {}) {
@@ -459,7 +459,10 @@ export async function hubSourceApi(request, env, deps) {
     const url = new URL(request.url);
     if (!isHubSourceApi(url.pathname)) fail(404, 'not_found');
     let operation;
-    if (url.pathname === '/api/hub/tasks') {
+    if (url.pathname === '/api/hub/entry/personal-tasks/launch') {
+      if (request.method !== 'POST' || url.search) fail(404, 'not_found');
+      operation = { kind: 'personal-entry' };
+    } else if (url.pathname === '/api/hub/tasks') {
       if (request.method !== 'GET') fail(404, 'not_found');
       const view = url.searchParams.get('view');
       const inputPage = url.searchParams.get('page');
@@ -480,6 +483,14 @@ export async function hubSourceApi(request, env, deps) {
     const token = bearer(request);
     const profile = await deps.rpc(token, 'profile');
     if (!profile || !uuidPattern.test(profile.user_id ?? '')) fail(401, 'sign_in_required');
+    if (operation.kind === 'personal-entry') {
+      await requireEmptyBody(request);
+      if (typeof deps.issueLaunch !== 'function') fail(503, 'launch_unavailable');
+      const launch = await deps.issueLaunch({ actorId: profile.user_id.toLowerCase(), entry: 'personal-tasks', href: '/' });
+      if (!launch || !/^[A-Za-z0-9_-]{32,128}$/.test(launch.code ?? '') ||
+          !Number.isSafeInteger(launch.expiresAt) || launch.expiresAt <= Date.now() || launch.expiresAt > Date.now() + 60_000) fail(503, 'launch_unavailable');
+      return json({ url: new URL('/hub/task/launch/' + launch.code, url.origin).href });
+    }
     const workflowEnabled = Array.isArray(profile.planner_tabs) && profile.planner_tabs.includes('w');
     if (operation.kind === 'list') return json(await list(deps.rpc, token, operation.view, operation.page, workflowEnabled, profile.user_id));
     if (operation.kind === 'detail') return json(await detail(deps.rpc, token, operation.id, workflowEnabled, profile.user_id));
