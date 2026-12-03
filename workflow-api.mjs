@@ -72,7 +72,7 @@ export const isWorkflowApi = pathname => pathname === prefix || pathname.startsW
 
 export function isWorkflowAsset(pathname) {
   try { pathname = decodeURIComponent(pathname); } catch { return false; }
-  return /^\/+(?:workflows(?:[/.]|$)|workflow-inbox\.js(?:\/|$))/.test(pathname);
+  return /^\/+(?:workflows(?:-templates)?(?:[/.]|$)|workflow-inbox\.js(?:\/|$))/.test(pathname);
 }
 
 async function boundedBody(message, limit, sizeError) {
@@ -511,6 +511,32 @@ export async function workflowApi(request, env, url, token) {
       if (!version(input.version) || !object(input.config) || !request_id) fail(400, 'workflow_invalid');
       const result = await db.rpc('settings_save', { expected_version: input.version, configuration: input.config, request_id });
       return json(verifyMutation(result, input.version));
+    }
+    if (path === '/templates' && method === 'GET') {
+      const result = await db.rpc('templates');
+      if (!Array.isArray(result.templates)) fail(502, 'workflow_invalid_response');
+      return json(result);
+    }
+    const templateRoute = path.match(/^\/templates\/([^/]+)(\/apply)?$/);
+    if (templateRoute) {
+      const target_template = asUuid(templateRoute[1]);
+      if (!target_template) fail(404, 'not_found');
+      if (templateRoute[2] && method === 'POST') {
+        const input = await inputJson(request);
+        if (!Number.isInteger(input.release) || input.release < 1 || input.release > 1000 || !object(input.bindings))
+          fail(400, 'workflow_invalid');
+        return json(await db.rpc('template_apply', { target_template, target_release: input.release, bindings: input.bindings }));
+      }
+      if (!templateRoute[2] && method === 'PUT') {
+        const input = await inputJson(request);
+        const request_id = asUuid(input.request_id);
+        if (!version(input.version) || !['save', 'publish', 'archive'].includes(input.action) || !object(input.config) || !request_id)
+          fail(400, 'workflow_invalid');
+        return json(await db.rpc('template_write', {
+          target_template, expected_version: input.version, operation: input.action, configuration: input.config, request_id
+        }));
+      }
+      fail(404, 'not_found');
     }
     if (path === '/artifacts' && method === 'POST') return await reserveArtifact(request, db);
     const segments = path.slice(1).split('/');

@@ -1,4 +1,11 @@
 const uuid = () => crypto.randomUUID();
+
+export function applyTemplateDraft(defaults, applied) {
+  if (!applied || !applied.template || !Array.isArray(applied.stages) || !applied.stages.length)
+    throw new Error('ไม่พบข้อมูลแม่แบบสำหรับโครงการร่าง กรุณาเลือกแม่แบบใหม่');
+  return { ...createDraft(defaults), title: applied.template.name, stages: structuredClone(applied.stages),
+    template_source: structuredClone(applied.template) };
+}
 const MIB = 1024 * 1024;
 const LIMIT = 20 * MIB;
 const MIME = [
@@ -574,6 +581,7 @@ function initialize() {
   const dialogFeedback = byId('wf-dialog-feedback');
   const query = new URLSearchParams(location.search);
   const reportArtifact = query.get('artifact');
+  const templateCopy = query.get('templateCopy');
   let projectId = query.get('project');
   let newDraft = query.get('new') === '1';
   const settings = query.get('settings') === '1' && !projectId && !newDraft;
@@ -628,6 +636,8 @@ function initialize() {
   function draftMarkup() {
     return '<form class="wf-editor" id="wf-draft" novalidate><section class="wf-panel wf-editor">'
       + '<h2>รายละเอียดโครงการ</h2>'
+      + (draft.template_source?.name ? '<p class="muted">โครงการร่างนี้คัดลอกจากแม่แบบ '
+        + esc(String(draft.template_source.name)) + ' · v' + Number(draft.template_source.release) + '</p>' : '')
       + field('ชื่อโครงการ', input('title', draft.title, 'text', 'required maxlength="240"'), true)
       + field('บรีฟโครงการ', textarea('brief', draft.brief), true)
       + (newDraft && context.can_settings ? field('ผู้วางแผนโครงการ',
@@ -725,6 +735,7 @@ function initialize() {
     if (projectId || settings || newDraft) links.push('<a class="wf-action-link" href="/workflows.html">รายการโครงการ</a>');
     if (!projectId && context.can_create && !newDraft) links.push('<a class="wf-action-link" href="/workflows.html?new=1">+ สร้างโครงการ</a>');
     if (context.can_settings && !settings) links.push('<a class="wf-action-link" href="/workflows.html?settings=1">ตั้งค่ากำหนดส่ง</a>');
+    if (!projectId && context.can_create && !newDraft) links.push('<a class="wf-action-link" href="/workflows-templates.html">แม่แบบงานและการมอบหมาย</a>');
     if (detail) links.push(button('โหลดสถานะล่าสุด', 'reload'));
     nav.innerHTML = links.join('');
     byId('wf-planner').hidden = context.profile.planner_role === 'none' || context.profile.planner_tabs?.length === 0;
@@ -920,6 +931,7 @@ function initialize() {
       projectId = id;
       newDraft = false;
       history.replaceState(null, '', projectLink(id));
+      if (templateCopy) { try { window.sessionStorage.removeItem('wf-template:' + templateCopy); } catch {} }
     }
     let fresh = next;
     try { fresh = await request(projectPath(id)); }
@@ -942,7 +954,11 @@ function initialize() {
         adoptDetail(await request(projectPath(projectId)));
       } else {
         if (settings) defaults = structuredClone(context.defaults);
-        else if (newDraft && context.can_create) draft = createDraft(context.defaults);
+        else if (newDraft && context.can_create) {
+          if (templateCopy && !validId(templateCopy)) throw new Error('ไม่พบแม่แบบ กรุณาเลือกใหม่');
+          const copied = templateCopy && JSON.parse(window.sessionStorage.getItem('wf-template:' + templateCopy));
+          draft = templateCopy ? applyTemplateDraft(context.defaults, copied) : createDraft(context.defaults);
+        }
         else list = await request(listPath(listCursors.at(-1)));
         render();
         if (draft) schedulePreview(0);
