@@ -171,19 +171,26 @@ test('release is an ordered bounded migration package, not a connector-sized SQL
   const manifest = JSON.parse(await readFile(manifestUrl, 'utf8'));
   const targets = manifest.databaseFiles.map(file => file.target.split('/').at(-1));
   assert.deepEqual(targets, files);
-  assert.equal(files.length, 46);
+  assert.equal(files.length, 49);
+  assert.deepEqual(files.slice(46), [
+    '20261203110000_parallel_handoff_evidence.sql',
+    '20261203110100_parallel_engine_closed.sql',
+    '20261203110200_parallel_activation.sql',
+  ]);
   assert.equal(files.some(name => /consolidated|combined|bundle/i.test(name)), false);
   const sizes = await Promise.all(files.map(async name => (await stat(new URL(name, migrationsUrl))).size));
   assert.ok(Math.max(...sizes) <= 70 * 1024, `largest migration is ${Math.max(...sizes)} bytes`);
-  for (const name of files) {
+  // The audited historical privilege rewrites are static. New overlays have
+  // separately reviewed guarded dynamic SQL and must not inherit that claim.
+  for (const name of files.slice(0, 46)) {
     const sql = await readFile(new URL(name, migrationsUrl), 'utf8');
     assert.doesNotMatch(sql, /\bexecute\s+(?:format\s*\(|['"])/i, `${name} contains dynamic EXECUTE`);
   }
 });
 
-test('every ordered migration prefix remains closed to Product and shared-Auth mutation', async () => {
+test('each historical phase through 46 stays closed to Product and shared-Auth mutation', async () => {
   const ledger = JSON.parse(await readFile(deploymentLedgerUrl, 'utf8'));
-  for (const [index, file] of files.entries()) {
+  for (const [index, file] of files.slice(0, 46).entries()) {
     await db.exec(await readFile(new URL(file, migrationsUrl), 'utf8'));
     await assertPhaseClosed(db, file);
     if (index > 0) {
@@ -202,6 +209,25 @@ test('every ordered migration prefix remains closed to Product and shared-Auth m
     [{ id: 'uat-receipts', public: false }]);
   assert.equal((await db.query("select count(*)::int as count from storage.objects where bucket_id='uat-receipts'")).rows[0].count, 0);
   assert.equal((await db.query("select count(*)::int as count from pg_policies where schemaname='storage' and tablename='objects' and policyname like 'uat_receipt_%'")).rows[0].count, 0);
+});
+
+test('parallel activation without the HR receiver rolls back and leaves the engine closed', async () => {
+  assert.equal((await db.query("select exists(select 1 from pg_namespace where nspname='hhc_hr') as value")).rows[0].value, false);
+  await db.exec(await readFile(new URL(files[46], migrationsUrl), 'utf8'));
+  await db.exec(await readFile(new URL(files[47], migrationsUrl), 'utf8'));
+  const inspect = async () => (await db.query(`select
+    (select prosrc from pg_proc where oid='public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)'::regprocedure) as command,
+    (select prosrc from pg_proc where oid='public.uat_workflow_context()'::regprocedure) as context,
+    (select pg_get_constraintdef(oid) from pg_constraint where conrelid='uat_private.production_release_phase'::regclass
+      and conname='production_release_phase_phase_order_check') as receipt_constraint,
+    (select jsonb_agg(to_jsonb(r) order by phase_order) from uat_private.production_release_phase r) as receipts`)).rows[0];
+  const before = await inspect();
+  assert.equal(before.receipts.at(-1).phase_order, 48);
+  await assert.rejects(db.exec(await readFile(new URL(files[48], migrationsUrl), 'utf8')),
+    error => error?.message?.includes('parallel_hr_receiver_mismatch'));
+  await db.exec('rollback');
+  assert.deepEqual(await inspect(), before);
+  await assertPhaseClosed(db, files[48]);
 });
 
 test('phase 44 appends to the installed phase 2-43 receipt history', async () => {

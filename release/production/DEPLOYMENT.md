@@ -61,6 +61,12 @@ of generated output is not required. Run the approved tests and independently
 compare the candidate Worker and assets with the latest deployed readback.
 Building and verifying do not authorize upload, migration or activation.
 
+The local baseline tests exercise phases 1–46 separately from the new overlays.
+An isolated fixture without the HR receiver must reject activation and retain
+the prior receipt and function state; this is not an HR integration proof.
+Record the independent native receiver pairing and signed browser results
+separately, including failed attempts and applicable timeout limits.
+
 The package retains the central owner foundation and historical Product SQL for
 audit and clean rebuilds. Their presence is **not** an instruction to install
 them on this shared target. The historical builder's static privilege rewrites

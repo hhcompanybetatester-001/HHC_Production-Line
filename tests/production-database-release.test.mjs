@@ -37,13 +37,15 @@ before(async () => {
     grant select, update on auth.users to supabase_auth_admin;
   `);
   const files = (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort();
-  for (const file of files) await db.exec(await readFile(new URL(file, migrations), 'utf8'));
+  assert.equal(files.length, 49);
+  assert.equal(files[45], '20261202090100_production_line_043.sql');
+  for (const file of files.slice(0, 46)) await db.exec(await readFile(new URL(file, migrations), 'utf8'));
   await db.exec('grant usage on schema auth to supabase_auth_admin; grant select,update on auth.users to supabase_auth_admin');
 });
 
 after(() => db?.close());
 
-test('fresh Production database package is empty of tenant data and retains central owner authority', async () => {
+test('historical phase 1–46 fixture is empty of tenant data and retains central owner authority', async () => {
   const objects = await db.query(`
     select
       to_regprocedure('public.hhc_admin_claim_owner()') is not null as claim_owner,

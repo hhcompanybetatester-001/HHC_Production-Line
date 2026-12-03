@@ -3,12 +3,11 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const ownerRoot = resolve(process.env.HHC_SQL_DATABASE_ROOT ?? join(root, '..', '..', 'HHC_SQL-Database'));
 const paths = [
   'release/production/sql/20261203110000_parallel_handoff_evidence.sql',
   'release/production/sql/20261203110100_parallel_engine_closed.sql',
@@ -26,6 +25,13 @@ test('parallel release appends transactional receipts while preserving the insta
   const generated = join(clone, 'release/production/generated');
   const migrations = join(generated, 'HHC_SQL-Database/supabase/migrations');
   const oldFiles = new Map(await Promise.all((await readdir(migrations)).map(async name => [name, await readFile(join(migrations, name))])));
+  // Reuse the checked-in, builder-hash-verified owner foundation as an isolated
+  // fixture; a release clone need not be next to the operator's database repo.
+  const ownerRoot = join(tmp, 'owner');
+  const ownerMigrations = join(ownerRoot, 'supabase/migrations');
+  await mkdir(ownerMigrations, { recursive: true });
+  await copyFile(join(migrations, '20261130080251_hhc_admin_owner_foundation.sql'),
+    join(ownerMigrations, '20261130080251_hhc_admin_owner_foundation.sql'));
   for (const name of ['build-production-release.mjs', 'verify-production-release.mjs']) {
     await copyFile(join(root, 'tools', name), join(clone, 'tools', name));
   }
