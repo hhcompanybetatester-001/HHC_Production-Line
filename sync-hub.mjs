@@ -10,6 +10,43 @@ const HUB_LAUNCH_TTL_MS = 60_000;
 const MAX_HUB_LAUNCHES = 1000;
 const HUB_TASK_ID = /^[A-Za-z0-9:._-]{1,256}$/;
 const HUB_LAUNCH_CODE = /^[A-Za-z0-9_-]{43}$/;
+const SSO_TRANSACTION_KEY = 'sso:transaction';
+const SSO_SESSION_KEY = 'sso:session';
+const SSO_MAX_TRANSACTION_MS = 5 * 60_000;
+const SSO_MAX_SESSION_MS = 24 * 60 * 60_000;
+const SSO_SECRET = /^[A-Za-z0-9_-]{43}$/;
+const PKCE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
+
+function ssoContinuation(value) {
+  return value === '/' || typeof value === 'string' && /^\/hub\/task\/launch\/[A-Za-z0-9_-]{43}$/.test(value);
+}
+
+function exactKeys(value, keys) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+}
+
+function validTransaction(value) {
+  return exactKeys(value, ['state', 'verifier', 'continuation', 'expiresAt']) &&
+    typeof value.state === 'string' && SSO_SECRET.test(value.state) &&
+    typeof value.verifier === 'string' && PKCE_VERIFIER.test(value.verifier) &&
+    ssoContinuation(value.continuation) && Number.isSafeInteger(value.expiresAt);
+}
+
+function sessionExpiry(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value)) return NaN;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return NaN;
+  const canonical = value.replace(/(?:\.(\d{1,3}))?Z$/, (_, fraction = '') => '.' + fraction.padEnd(3, '0') + 'Z');
+  return new Date(parsed).toISOString() === canonical ? parsed : NaN;
+}
+
+function validSession(value) {
+  return exactKeys(value, ['ref', 'subjectId', 'continuation', 'expiresAt']) &&
+    typeof value.ref === 'string' && SSO_SECRET.test(value.ref) &&
+    typeof value.subjectId === 'string' && UUID.test(value.subjectId) &&
+    ssoContinuation(value.continuation) && Number.isFinite(sessionExpiry(value.expiresAt));
+}
 
 function launchHref(value) {
   if (typeof value !== 'string' || value.length < 1 || value.length > 2048 || !value.startsWith('/') || value.startsWith('//')) {
@@ -196,6 +233,63 @@ export class PlannerSyncHub extends DurableObject {
     return { ok: true, href: value.href };
   }
 
+  // Called only by the authenticated Worker on a new `sso:` + random-handle
+  // object. No browser can address this RPC binding, and no bearer is stored.
+  async putTransaction(value) {
+    const now = Date.now();
+    if (!validTransaction(value) || value.expiresAt <= now || value.expiresAt > now + SSO_MAX_TRANSACTION_MS) {
+      throw new TypeError('Invalid SSO transaction');
+    }
+    await this.ctx.storage.transaction(async storage => {
+      if (await storage.get(SSO_TRANSACTION_KEY)) throw new TypeError('SSO transaction already exists');
+      await storage.put(SSO_TRANSACTION_KEY, value);
+    });
+    await this.#scheduleExpiry();
+  }
+
+  async takeTransaction(state) {
+    const validState = typeof state === 'string' && SSO_SECRET.test(state);
+    const value = await this.ctx.storage.transaction(async storage => {
+      const saved = await storage.get(SSO_TRANSACTION_KEY);
+      if (!validTransaction(saved) || saved.expiresAt <= Date.now()) return null;
+      // Burn even on a state mismatch, and retain no PKCE material in the tombstone.
+      await storage.put(SSO_TRANSACTION_KEY, { spent: true, expiresAt: saved.expiresAt });
+      return validState && saved.state === state ? saved : null;
+    });
+    await this.#scheduleExpiry();
+    return value;
+  }
+
+  async putSession(value) {
+    const now = Date.now();
+    const expiry = sessionExpiry(value?.expiresAt);
+    if (!validSession(value) || expiry <= now || expiry > now + SSO_MAX_SESSION_MS) {
+      throw new TypeError('Invalid SSO session');
+    }
+    await this.ctx.storage.transaction(async storage => {
+      if (await storage.get(SSO_SESSION_KEY)) throw new TypeError('SSO session already exists');
+      await storage.put(SSO_SESSION_KEY, value);
+    });
+    await this.#scheduleExpiry();
+  }
+
+  async getSession() {
+    const value = await this.ctx.storage.get(SSO_SESSION_KEY);
+    if (!validSession(value) || sessionExpiry(value.expiresAt) <= Date.now()) {
+      await this.#scheduleExpiry();
+      return null;
+    }
+    return value;
+  }
+
+  async deleteSession() {
+    await this.ctx.storage.transaction(async storage => {
+      const saved = await storage.get(SSO_SESSION_KEY);
+      if (validSession(saved)) await storage.put(SSO_SESSION_KEY, { spent: true, expiresAt: saved.expiresAt });
+    });
+    await this.#scheduleExpiry();
+  }
+
   async alarm() {
     // Scan hibernation attachments rather than in-memory maps so this works
     // after the runtime evicts and reconstructs the object.
@@ -281,6 +375,17 @@ export class PlannerSyncHub extends DurableObject {
     const expires = this.#liveSockets().map(({ identity }) => identity.expiresAt);
     const launches = await this.#purgeHubLaunches();
     if (launches.next !== null) expires.push(launches.next);
+    const now = Date.now();
+    for (const key of [SSO_TRANSACTION_KEY, SSO_SESSION_KEY]) {
+      const value = await this.ctx.storage.get(key);
+      if (value === undefined) continue;
+      const tombstone = exactKeys(value, ['spent', 'expiresAt']) && value.spent === true;
+      const valid = key === SSO_TRANSACTION_KEY ? validTransaction(value) : validSession(value);
+      const expiry = key === SSO_TRANSACTION_KEY ? value.expiresAt : sessionExpiry(value.expiresAt);
+      if ((!valid && !tombstone) || !Number.isSafeInteger(expiry) || expiry <= now) {
+        await this.ctx.storage.delete(key);
+      } else expires.push(expiry);
+    }
     const next = expires.length ? Math.min(...expires) : null;
     const current = await this.ctx.storage.getAlarm();
     if (next === current) return;

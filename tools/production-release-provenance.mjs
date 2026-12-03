@@ -11,6 +11,7 @@ export const releaseSourcePathspecs = Object.freeze([
   'wrangler.production.jsonc',
   'worker-entry.mjs',
   'worker.mjs',
+  'hub-sso.mjs',
   'calendar-feed.mjs',
   'sync-notifications.mjs',
   'sync-hub.mjs',

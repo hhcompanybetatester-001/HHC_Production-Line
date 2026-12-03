@@ -251,7 +251,7 @@ const deploymentLedgerBytes = Buffer.from(JSON.stringify(deploymentLedger, null,
 await writeFile(join(output, 'deployment-ledger.template.json'), deploymentLedgerBytes);
 
 const workerInputs = [
-  'wrangler.production.jsonc', 'worker-entry.mjs', 'worker.mjs', 'calendar-feed.mjs',
+  'wrangler.production.jsonc', 'worker-entry.mjs', 'worker.mjs', 'hub-sso.mjs', 'calendar-feed.mjs',
   'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
   'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs', 'access-provisioning-api.mjs',
   'admin-document.mjs',

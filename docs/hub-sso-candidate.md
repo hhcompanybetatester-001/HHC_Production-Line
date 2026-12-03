@@ -1,0 +1,33 @@
+# Hub entry candidate
+
+This receiver is disabled unless `HUB_SSO_ENABLED` is explicitly `true`. It
+uses the Hub broker interface pinned by the Hub owner at `3b07cc79dc274e76aa5f8abfdfcb1a5c19c54bc0`.
+It does not provision accounts, grant permissions, register a broker client,
+or change any existing feature flag. The broker and source origins, client ID,
+and per-client secret must be provisioned through the release owner; the
+secret must never be placed in source, browser storage, or logs.
+
+The browser starts at `/auth/sso/start`. The source stores a PKCE transaction
+in its existing Durable Object namespace, exchanges the callback form code
+with the broker, and uses a same-origin landing before continuing. Each
+protected HTTP request introspects the opaque broker reference and checks the
+current native PL profile against its verified subject; the native workflow
+RPC still applies its own current assignment and authorization rules. The
+broker's identity and central authorization checks are prerequisites, not
+replaced by the profile check. Hub My Apps discovery and task launch are
+separately gated and require their own matching Hub and source configuration.
+
+Source logout invalidates only the PL session. Hub global logout, issuer family
+revocation, the actual identity-to-employee mapping and native signed end to
+end remain independent integration gates. A broker/store failure denies access.
+Existing SSO sessions cannot open the long-lived `/api/sync` socket because its
+messages cannot yet be checked against revoked Hub sessions; the existing
+HTTP polling fallback remains available. Native non-SSO behavior is unchanged.
+The source refuses a native login while an SSO cookie is present: the user
+must first end the source SSO session to avoid mixing identities.
+
+Local component tests use synthetic broker/issuer responses. A native SQL
+fixture can separately exercise source workflow authorization with synthetic
+claims; neither proves a signed user session, a hosted route, cross-app logout,
+or a deployment. Browser verification, explicit Hub client registration,
+live issuer/authority checks, and the serial release slot remain required.
