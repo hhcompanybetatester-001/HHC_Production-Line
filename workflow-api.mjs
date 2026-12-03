@@ -17,6 +17,8 @@ const actions = new Set([
   'create', 'save_draft', 'start', 'submit', 'decide', 'replace_reviewer',
   'request_extension', 'decide_extension', 'blocker'
 ]);
+const finalParallelLaunchEnabled = (env,context) => context?.final_parallel_launch===true ||
+  (env.APP_ENV==='UAT' && env.FINAL_PARALLEL_LAUNCH_ENABLED==='true');
 const privateHeaders = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
 const messages = {
@@ -87,7 +89,7 @@ export const isWorkflowApi = pathname => pathname === prefix || pathname.startsW
 
 export function isWorkflowAsset(pathname) {
   try { pathname = decodeURIComponent(pathname); } catch { return false; }
-  return /^\/+(?:workflows(?:-templates)?(?:[/.]|$)|workflow-(?:inbox|task-inline)\.js(?:\/|$))/.test(pathname);
+  return /^\/+(?:workflows(?:-templates)?(?:[/.]|$)|(?:workflow-(?:inbox|task-inline)|planner-parallel-launch)\.js(?:\/|$))/.test(pathname);
 }
 
 async function boundedBody(message, limit, sizeError) {
@@ -480,7 +482,34 @@ function renderReport(project, origin) {
 async function projectApi(request, db, url, segments, env) {
   const [rawId, route, ...rest] = segments;
   const id = asUuid(rawId);
-  if (!id || rest.length || (route && !['commands', 'report', 'stage-draft'].includes(route))) fail(404, 'not_found');
+  if (!id || rest.length || (route && !['commands', 'report', 'stage-draft', 'final-parallel-launch','final-parallel-check'].includes(route))) fail(404, 'not_found');
+  if (route === 'final-parallel-launch') {
+    if (request.method !== 'POST') fail(404,'not_found');
+    const context=await db.rpc('context');
+    if(!finalParallelLaunchEnabled(env,context)) fail(404,'not_found');
+    const input=await inputJson(request), request_id=asUuid(input.request_id), expected_actor_id=asUuid(input.expected_actor_id);
+    if(!object(input.configuration) || input.configuration.workflow_kind!=='planner_parallel_v1' || !request_id || !expected_actor_id) fail(400,'workflow_invalid');
+    requireReviewCapability(env,input.configuration);
+    if(context?.can_create!==true || asUuid(context?.profile?.user_id)!==expected_actor_id) fail(403,'workflow_forbidden');
+    const result=await db.rpc('command',{target_project:id,expected_version:0,action:'launch_parallel',
+      payload:{config:input.configuration,expected_actor_id},request_id});
+    if(result?.outcome==='rejected') {
+      if(result.reason!=='validation' || result.request_id!==request_id || result.project_id!==id) fail(502,'workflow_invalid_response');
+      return json({outcome:'rejected',reason:'validation',request_id,project_id:id});
+    }
+    return json(verifyMutation(result,1,id));
+  }
+  if (route === 'final-parallel-check') {
+    if(request.method!=='POST') fail(404,'not_found');
+    const context=await db.rpc('context');
+    if(!finalParallelLaunchEnabled(env,context)) fail(404,'not_found');
+    const input=await inputJson(request),expected_actor_id=asUuid(input.expected_actor_id);
+    if(!expected_actor_id) fail(400,'workflow_invalid');
+    if(asUuid(context?.profile?.user_id)!==expected_actor_id) fail(403,'workflow_forbidden');
+    const detail=await db.rpc('detail',{target_project:id});
+    if(detail?.id!==id || typeof detail.status!=='string') fail(502,'workflow_invalid_response');
+    return json({id:detail.id,status:detail.status});
+  }
   if (route === 'stage-draft' && ['GET','POST'].includes(request.method)) {
     const stage = asUuid(url.searchParams.get('stage'));
     if (!stage) fail(400, 'workflow_invalid');
@@ -493,6 +522,7 @@ async function projectApi(request, db, url, segments, env) {
   }
   if (request.method === 'POST' && route === 'commands') {
     const input = await inputJson(request);
+    if(input.payload?.config?.workflow_kind==='planner_parallel_v1') fail(400,'workflow_invalid');
     requireReviewCapability(env, input.payload);
     const request_id = asUuid(input.request_id);
     if (!version(input.version) || !actions.has(input.action) || !object(input.payload) || !request_id) {
@@ -565,10 +595,19 @@ export async function workflowApi(request, env, url, token) {
       return json(await db.rpc('kpi', { starts_on: start, ends_on: end,
         project_filter: asUuid(project), actor_filter: asUuid(actor), role_filter: role }));
     }
-    if (path === '/context' && method === 'GET') return json(await db.rpc('context'));
+    if (path === '/context' && method === 'GET') {
+      const context=await db.rpc('context');
+      if(finalParallelLaunchEnabled(env,context) && context?.can_create===true) return json({...context,final_parallel_launch:true});
+      const {final_parallel_launch:ignored,...safe}=context;
+      return json(safe);
+    }
     if (path === '/preview' && method === 'POST') {
       const { config } = await inputJson(request);
       if (!object(config)) fail(400, 'workflow_invalid');
+      if(config.workflow_kind==='planner_parallel_v1') {
+        const context=await db.rpc('context');
+        if(!finalParallelLaunchEnabled(env,context) || context?.can_create!==true) fail(400,'workflow_invalid');
+      }
       requireReviewCapability(env, config);
       return json(await db.rpc('preview', { configuration: config }));
     }

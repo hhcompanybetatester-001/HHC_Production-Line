@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>โครงการอนุมัติ · Hamhang</title>
+  <title data-i18n="projects">โครงการอนุมัติ · Hamhang</title>
   <link rel="icon" href="/favicon.ico?v=20261123">
   <link rel="stylesheet" href="/uat.css">
   <link rel="stylesheet" href="/planner-shell.css">
@@ -11,6 +11,7 @@
   <script src="/planner-shell.js"></script>
   <script defer src="/api.js"></script>
   <script defer src="/auto-refresh.js"></script>
+  <script type="module" src="/locale.js"></script>
   <script type="module" src="/workflows.js"></script>
 </head>
 <body class="planner-shell workflow-page">
@@ -19,11 +20,11 @@
     <span class="environment" data-uat-only>UAT</span>
   </header>
   <main class="workspace-main" data-workflow-only>
-    <nav class="workspace-nav" aria-label="ระบบงาน">
-      <a href="/">งานของฉัน</a>
-      <a id="wf-planner" href="/planner.html" hidden>แพลนลงคลิป</a>
-      <a href="/workflows.html" aria-current="page">โครงการอนุมัติ</a>
-      <a href="/workflows.kpi.html" id="wf-kpi-link">ส่งออก KPI</a>
+    <nav class="workspace-nav" aria-label="ระบบงาน" data-i18n-aria="navigation">
+      <a href="/" data-i18n="home">งานของฉัน</a>
+      <a id="wf-planner" href="/planner.html" data-i18n="planner" hidden>แพลนลงคลิป</a>
+      <a href="/workflows.html" aria-current="page" data-i18n="projects">โครงการอนุมัติ</a>
+      <a href="/workflows.kpi.html" id="wf-kpi-link" data-i18n="exportKpi">ส่งออก KPI</a>
     </nav>
     <div class="page-heading">
       <h1 id="wf-heading" tabindex="-1">โครงการอนุมัติ</h1>
@@ -31,7 +32,7 @@
     </div>
     <div id="wf-feedback" class="wf-feedback" role="status" aria-live="polite"></div>
     <div id="wf-content" class="wf-stack" aria-busy="true">
-      <p class="muted">กำลังโหลดโครงการ…</p>
+      <p class="muted" data-i18n="loading">กำลังโหลดโครงการ…</p>
     </div>
     <dialog id="wf-dialog" aria-labelledby="wf-dialog-title">
       <form class="edit" id="wf-dialog-form">
@@ -39,8 +40,8 @@
         <div id="wf-dialog-content" class="wf-stack"></div>
         <div id="wf-dialog-feedback" class="wf-feedback" role="status" aria-live="polite"></div>
         <div class="row">
-          <button type="submit" id="wf-dialog-save" class="primary">ยืนยัน</button>
-          <button type="button" data-wf="close-dialog">ยกเลิก</button>
+          <button type="submit" id="wf-dialog-save" class="primary" data-i18n="confirm">ยืนยัน</button>
+          <button type="button" data-wf="close-dialog" data-i18n="cancel">ยกเลิก</button>
         </div>
       </form>
     </dialog>

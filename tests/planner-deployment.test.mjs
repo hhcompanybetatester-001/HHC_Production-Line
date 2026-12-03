@@ -83,7 +83,7 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
     for (const path of ['/cash', '/cash.html', '/cash.js', '/api/cash', '/api/cash/123/receipt']) {
       assert.equal((await fetchPage(production, path)).status, 404, path);
     }
-    for (const file of ['workflows.html', 'workflows.css', 'workflows.js', 'workflow-inbox.js']) {
+    for (const file of ['workflows.html', 'workflows.css', 'workflows.js', 'workflow-inbox.js','planner-parallel-launch.js']) {
       const response = await fetchPage(uat, '/' + file);
       assert.equal(response.status, 200, file);
       assert.equal(await response.text(), await readFile(new URL('../public/' + file, import.meta.url), 'utf8'));

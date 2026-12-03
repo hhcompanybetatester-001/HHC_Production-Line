@@ -22,6 +22,7 @@ const assetTypes = {
   'workflows.kpi.js': 'application/javascript; charset=utf-8',
   'workflows.kpi-format.js': 'application/javascript; charset=utf-8',
   'workflows.js': 'application/javascript; charset=utf-8',
+  'planner-parallel-launch.js': 'application/javascript; charset=utf-8',
   'workflows.css': 'text/css; charset=utf-8',
   'workflows-templates.html': 'text/html; charset=utf-8',
   'workflows-templates.js': 'application/javascript; charset=utf-8',

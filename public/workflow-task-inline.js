@@ -1,4 +1,5 @@
 import { uploadArtifact, uploadReviewVideo, reviewLinkForSubmission, retryingMutation } from './workflows.js';
+import { t,bindText,unbindText } from './locale.js';
 const uuid = value => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value ?? '');
 const LIMIT = 20 * 1024 * 1024;
 const TYPES = ['text/plain','application/pdf','image/jpeg','image/png','image/webp','audio/mpeg','audio/wav','video/mp4','video/webm','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];
@@ -35,7 +36,7 @@ export function taskModel(detail, task, user) {
   return {mode,stage,round,slot,inputs,pending,previous,returned,submissionCount:live.submissions?.length ?? 0};
 }
 export function inputRevisionTitle(input) {
-  return (input?.completionMode==='submit'?'ฉบับส่งตรง: ':'ฉบับอนุมัติ: ')+(input?.title ?? '—');
+  return t(input?.completionMode==='submit'?'directRevision':'approvedRevision')+(input?.title ?? '—');
 }
 export async function sendFiles(files, receipts, upload, report) {
   const ids = [];
@@ -65,19 +66,22 @@ function el(name, text, parent) {
   parent?.append(node);
   return node;
 }
-function showRevision(parent, title, rev, projectId, stageId) {
+const localized=(name,key,parent)=>bindText(el(name,null,parent),key);
+function showRevision(parent, titleKey, titleValue, rev, projectId, stageId) {
   const box = el('section',null,parent); box.className='wf-revision wf-stack';
-  el('h4', title + ' · ฉบับ ' + rev.revision,box);
+  const heading=el('h4',null,box);localized('span',titleKey,heading);
+  if(titleValue) el('span',titleValue,heading);
+  el('span',' · ',heading);localized('span','revision',heading);el('span',' '+rev.revision,heading);
   if (rev.body) el('p',rev.body,box).className='wf-text';
   if (/^https?:\/\//i.test(rev.link ?? '')) {
-    const link=el('a','เปิดลิงก์แนบ',box); link.href=rev.link; link.target='_blank'; link.rel='noopener noreferrer';
+    const link=localized('a','openLink',box); link.href=rev.link; link.target='_blank'; link.rel='noopener noreferrer';
   }
   const reviewHref = reviewLinkForSubmission(projectId, stageId, rev);
-  if (reviewHref) el('a','เปิดหน้า Review วิดีโอและคอมเมนต์',box).href = reviewHref;
+  if (reviewHref) localized('a','inlineReviewPage',box).href = reviewHref;
   for (const [index,id] of (rev.artifact_ids ?? []).entries()) {
     if(!uuid(id)) continue;
     if (id === rev.review_artifact_id) continue;
-    const link=el('a','ดาวน์โหลดไฟล์ต้นฉบับ ' + (index+1),box);
+    const link=el('a',null,box);localized('span','download',link);el('span',' '+(index+1),link);
     link.href='/api/workflows/artifacts/'+encodeURIComponent(id); link.download='';
   }
 }
@@ -104,7 +108,7 @@ export async function mountTask(panel, task, profile, {onChanged, isCurrent = ()
   if (!panel.isConnected || !isCurrent()) return;
   const model = taskModel(detail,task,profile.user_id);
   panel.replaceChildren();
-  if (!model) {el('p','งานนี้ไม่อยู่ในคิวของคุณแล้ว โปรดโหลดรายการล่าสุด',panel);return;}
+  if (!model) {localized('p','taskGone',panel);return;}
   const {stage,mode,round,slot}=model;
   const draftPath = mode==='submit' && stage.submission_kind==='text'
     ? project+'/stage-draft?stage='+encodeURIComponent(stage.id) : null;
@@ -114,99 +118,100 @@ export async function mountTask(panel, task, profile, {onChanged, isCurrent = ()
     catch {draftUnavailable=true;}
     if(!panel.isConnected || !isCurrent()) return;
   }
-  for(const input of model.inputs) showRevision(panel,inputRevisionTitle(input),input.revision,task.project_id,input.stageId);
-  if (model.pending) showRevision(panel,'ฉบับที่กำลังตรวจ',model.pending,task.project_id,stage.id);
-  if (model.returned?.reason) el('p','เหตุผลที่ส่งกลับ: '+model.returned.reason,panel);
+  for(const input of model.inputs) showRevision(panel,input.completionMode==='submit'?'directRevision':'approvedRevision',input.title??'—',input.revision,task.project_id,input.stageId);
+  if (model.pending) showRevision(panel,'pendingRevision','',model.pending,task.project_id,stage.id);
+  if (model.returned?.reason) {const p=el('p',null,panel);localized('span','returnedReason',p);el('span',model.returned.reason,p);}
   const pendingReviewHref = reviewLinkForSubmission(task.project_id,stage.id,model.pending);
   if (mode === 'review' && (stage.review_video || pendingReviewHref)) {
-    if (!pendingReviewHref) el('p','ไม่พบวิดีโอของรอบตรวจนี้',panel);
+    if (!pendingReviewHref) localized('p','inlineVideoMissing',panel);
     return;
   }
   const form=el('form',null,panel); form.className='wf-stack';
   let body,link,picker,list,reason,reviewPicker,reviewProgress;
-  const label=(name, control)=>{
-    const l=el('label',name,form); const c=el(control,null,l); return c;
+  const label=(key, control)=>{
+    const l=el('label',null,form); localized('span',key,l); const c=el(control,null,l); return c;
   };
   let selected=[]; const receipts=new Map(), reservations=new Map(), videoUploads=new Map();
   const statuses=new Map();
   if(mode==='submit') {
-    body=label(stage.submission_kind==='text'?'เขียน Plot / เนื้อหางาน':'หมายเหตุถึงผู้ตรวจ','textarea');
+    body=label(stage.submission_kind==='text'?'writePlot':'note','textarea');
     body.rows=7; body.required=stage.submission_kind==='text'; body.value=draft?.version ? draft.body : (model.previous?.body ?? '');
-    link=label('ลิงก์ประกอบ (ถ้าต้องใช้)','input'); link.type='url'; link.required=stage.submission_kind==='link';
+    link=label('supportingLink','input'); link.type='url'; link.required=stage.submission_kind==='link';
     body.defaultValue=body.value; link.value=model.previous?.link ?? ''; link.defaultValue=link.value; link.maxLength=4096;
     if (stage.review_video) {
-      reviewPicker=label('เลือก MP4/H.264 สำหรับ Review','input');
+      reviewPicker=label('inlineReviewChoose','input');
       reviewPicker.type='file'; reviewPicker.accept='video/mp4,.mp4'; reviewPicker.required=true;
-      reviewProgress=el('p','วิดีโอ Review สูงสุด 2 GiB',form);
+      reviewProgress=localized('p','inlineReviewLimit',form);
       reviewProgress.setAttribute('aria-live','polite');
     }
-    picker=label('แนบไฟล์ประกอบ','input'); picker.type='file'; picker.multiple=true;
+    picker=label('attachments','input'); picker.type='file'; picker.multiple=true;
     const allowedTypes=stage.review_video ? TYPES.filter(type=>!type.startsWith('video/')) : TYPES;
     picker.accept=allowedTypes.join(',');
-    el('small','สูงสุด 20 MiB ต่อไฟล์ · เลือกได้หลายไฟล์',form);
+    localized('small','fileLimit',form);
     list=el('ul',null,form);
     picker.addEventListener('change',()=>{
       selected=[...picker.files]; list.replaceChildren(); statuses.clear();
-      for(const f of selected){const li=el('li',f.name+' · ยังไม่ส่ง',list);statuses.set(f,li);}
+      for(const f of selected){const li=el('li',null,list);el('span',f.name+' · ',li);statuses.set(f,localized('span','inlineFilePending',li));}
     });
   } else {
-    reason=label('เหตุผลเมื่อส่งกลับแก้','textarea'); reason.rows=3;
+    reason=label('returnReason','textarea'); reason.rows=3;
   }
   const actions=el('div',null,form); actions.className='row';
-  const send=el('button',mode==='submit'?'ส่งงาน':'อนุมัติฉบับนี้',actions);
+  const send=localized('button',mode==='submit'?'submit':'approve',actions);
   send.type='submit'; send.value='approve';send.className='primary';
-  if(mode==='review'){const ret=el('button','ส่งกลับแก้ไข',actions); ret.type='submit';ret.value='return';}
+  if(mode==='review'){const ret=localized('button','return',actions); ret.type='submit';ret.value='return';}
   const status=el('p',null,form); status.setAttribute('role','status');
   let busy=false;
+  const setStatus=key=>bindText(status,key);
   if(draftPath){
-    const save=el('button','บันทึกร่าง Plot',actions);save.type='button';
-    if(draftUnavailable){save.disabled=true;status.textContent='โหลดร่างเดิมไม่ได้ ยังเขียนและส่งงานได้';}
+    const save=localized('button','saveDraft',actions);save.type='button';
+    if(draftUnavailable){save.disabled=true;setStatus('inlineDraftUnavailable');}
     save.addEventListener('click',async()=>{
       if(busy||!isCurrent()) return;
-      if(new TextEncoder().encode(body.value).length>48000){status.textContent='ข้อความร่างยาวเกินกำหนด';return;}
+      if(new TextEncoder().encode(body.value).length>48000){setStatus('inlineDraftTooLong');return;}
       busy=true;form.setAttribute('aria-busy','true');const value=body.value;
       const fields=[...form.elements].filter(x=>!x.disabled);fields.forEach(x=>x.disabled=true);
       try {
         draft=await req(draftPath,'POST',{version:draft?.version ?? 0,body:value});
-        body.defaultValue=value;status.textContent='บันทึกร่างแล้ว เปิดงานนี้ใหม่เพื่อทำต่อได้';
+        body.defaultValue=value;setStatus('inlineDraftSaved');
       } catch(err){
-        status.textContent=err.status===409?'มีร่างใหม่จากอีกหน้าจอ คัดลอกข้อความนี้ไว้ก่อน แล้วเปิดงานใหม่เพื่อเทียบร่าง':err.message;
+        setStatus(err.status===409?'inlineDraftConflict':err.status===403?'forbidden':'genericError');
       } finally{busy=false;form.removeAttribute('aria-busy');fields.forEach(x=>x.disabled=false);}
     });
   }
   form.addEventListener('submit',async e=>{
     e.preventDefault();
     if (busy || !isCurrent()) return;
-    const failure=(message)=>{status.textContent=message;};
+    const failure=key=>setStatus(key);
     let payload,action;
     if(mode==='submit') {
-      if(body.required && !body.value.trim()) return failure('กรุณาเขียนข้อความก่อนส่ง');
-      if((link.value || link.required) && !/^https?:\/\//i.test(link.value)) return failure('ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://');
-      if (stage.review_video && !reviewPicker.files[0]) return failure('กรุณาเลือก MP4 สำหรับ Review');
-      if (!stage.review_video && stage.submission_kind!=='text' && !selected.length) return failure('เลือกไฟล์ก่อนส่ง');
+      if(body.required && !body.value.trim()) return failure('bodyRequired');
+      if((link.value || link.required) && !/^https?:\/\//i.test(link.value)) return failure('linkInvalid');
+      if (stage.review_video && !reviewPicker.files[0]) return failure('inlineVideoRequired');
+      if (!stage.review_video && stage.submission_kind!=='text' && !selected.length) return failure('inlineFileRequired');
       if(selected.length>(stage.review_video ? 19 : 20) || selected.some(f=>!f.size || f.size>LIMIT ||
-          !TYPES.includes(f.type) || (stage.review_video && f.type.startsWith('video/')))) return failure('ตรวจประเภทไฟล์ จำนวน และขนาดสูงสุด 20 MiB ต่อไฟล์');
+          !TYPES.includes(f.type) || (stage.review_video && f.type.startsWith('video/')))) return failure('inlineFileInvalid');
       action='submit';
     } else {
       const decision=e.submitter?.value ?? 'approve';
-      if(decision==='return'&&!reason.value.trim()) return failure('กรุณากรอกเหตุผลก่อนส่งกลับ');
-      action='decide'; payload={stage_id:stage.id,round_id:round.id,slot_id:slot.id,decision,reason:reason.value.trim()};
+      if(decision==='return'&&!reason.value.trim()) return failure('reasonRequired');
+      action='decide'; payload={stage_id:stage.id,round_id:round.id,slot_id:slot.id,decision,reason:reason.value};
     }
     const fields=[...form.elements]; fields.forEach(x=>x.disabled=true);busy=true;form.setAttribute('aria-busy','true');
-    status.textContent='กำลังส่ง…';
+    setStatus('sending');
     try {
       if (mode==='submit') payload=await prepareInlineSubmission({ request:req, projectId:task.project_id, stage,
         reviewFile:reviewPicker?.files[0], videoUploads, attemptKey:String(model.submissionCount),
-        onProgress:(loaded,total)=>{reviewProgress.textContent='อัปโหลดวิดีโอ '+Math.round(loaded/(total || 1)*100)+'%';},
-        persistence:window.sessionStorage, body:body.value.trim(), link:link.value.trim(),
+        onProgress:(loaded,total)=>{bindText(reviewProgress,'inlineVideoUpload',' '+Math.round(loaded/(total || 1)*100)+'%');},
+        persistence:window.sessionStorage, body:body.value, link:link.value,
         uploadSupportingFiles:()=>sendFiles(selected,receipts,f=>
           uploadArtifact((path,method,data)=>method==='PUT'
-            ? putFile(path,data,pct=>{statuses.get(f).textContent=f.name+' · '+pct+'%';})
+            ? putFile(path,data,pct=>{unbindText(statuses.get(f));statuses.get(f).textContent=pct+'%';})
             : req(path,method,data),reservations,task.project_id,stage.id,f),
-          (f,s)=>{statuses.get(f).textContent=f.name+' · '+({uploading:'กำลังอัปโหลด',ready:'ไฟล์พร้อมส่ง',error:'อัปโหลดไม่สำเร็จ'}[s]);}) });
+          (f,s)=>{bindText(statuses.get(f),({uploading:'inlineFileUploading',ready:'inlineFileReady',error:'inlineFileError'}[s]));}) });
       if(!panel.isConnected || !isCurrent()) return;
       const result = await mutate(project+'/commands','POST',{version:detail.version,action,payload});
-      status.textContent=mode==='submit'?'ส่งงานแล้ว':'บันทึกผลตรวจแล้ว';
+      setStatus(mode==='submit'?'submitted':'reviewed');
       if (payload.review_artifact_id) {
         const revision = result.runtime?.stages?.find(item=>item.id===stage.id)?.submissions?.findLast(item=>
           item.review_artifact_id===payload.review_artifact_id && item.artifact_ids?.includes(payload.review_artifact_id));
@@ -215,7 +220,7 @@ export async function mountTask(panel, task, profile, {onChanged, isCurrent = ()
       }
       onChanged?.(status.textContent);
     } catch(err) {
-      failure(err.status===409?'สถานะอาจเปลี่ยนแล้ว เปิดรายการล่าสุดเพื่อตรวจสอบก่อนส่งซ้ำ':err.message);
+      failure(err.status===409?'conflict':err.status===403?'forbidden':'genericError');
       fields.forEach(x=>x.disabled=false);
     } finally {busy=false;form.removeAttribute('aria-busy');}
   });

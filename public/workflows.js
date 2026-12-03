@@ -344,15 +344,15 @@ export function workflowTaskTarget(detail, stageId, taskId, userId) {
   return null;
 }
 
-function completedWorkflowTaskMarkup(linked,detail,who){
+export function completedWorkflowTaskMarkup(linked,detail,who){
   const review=linked.slot
-    ? '<p><strong>ผลตรวจ</strong> · '+statusLabel(linked.slot.status)
+    ? '<p><strong data-i18n="reviewResult">ผลรอบตรวจ</strong> · '+statusLabel(linked.slot.status)
       +' · '+esc(who(linked.slot.reviewer_id))
       +(linked.slot.decision_at?' · '+time(linked.slot.decision_at):'')+'</p>'
       +(linked.slot.reason?readable(linked.slot.reason):'')
     : '';
   return '<section class="wf-panel wf-stack" aria-labelledby="wf-linked-task">'
-    +'<h2 id="wf-linked-task" tabindex="-1">ประวัติงาน · '+esc(linked.stage.title)+'</h2>'
+    +'<h2 id="wf-linked-task" tabindex="-1"><span data-i18n="taskHistory">ประวัติงาน</span> · '+esc(linked.stage.title)+'</h2>'
     +revisionCard(linked.submission,detail.id,linked.stage.id)+review+'</section>';
 }
 
@@ -409,24 +409,61 @@ const validationText = {
 };
 const fileHelp = 'ไฟล์ละไม่เกิน 20 MiB • TXT, PDF, JPG, PNG, WebP, MP3, WAV, MP4, WebM, DOCX หรือ XLSX';
 const capacityHelp = 'หากต้องส่ง Plot หรือเนื้อหาชิ้นใหญ่ ให้กรอกสรุปสั้น ๆ และแนบฉบับเต็มเป็นไฟล์หลักฐาน';
-const labels = new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
-const days = new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeZone: 'Asia/Bangkok' });
+const localeTag=()=>typeof window!=='undefined' && window.HamhangLocale?.language()==='en'?'en-GB':'th-TH';
 const mib = new Intl.NumberFormat('th-TH', { maximumFractionDigits: 2 });
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[char]);
+const parallelValidationKeys = {
+  'Select the supported Planner launch stages':'parallelValidationStages',
+  'Select the same single review lead for each reviewed stage':'parallelValidationSameLead',
+  'Select a review lead other than each assignee':'parallelValidationDistinctLead'
+};
+export function validationMessageMarkup(message) {
+  const key=Object.hasOwn(parallelValidationKeys,message) ? parallelValidationKeys[message] : undefined;
+  return key ? '<span data-i18n="'+key+'">'+esc(message)+'</span>' : esc(validationText[message] ?? message);
+}
 const validId = value => /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value ?? '');
 const projectPath = id => '/workflows/' + encodeURIComponent(id);
 const projectLink = id => '/workflows.html?project=' + encodeURIComponent(id);
 const listPath = cursor => cursor ? '/workflows?after=' + encodeURIComponent(cursor) + '&limit=50' : '/workflows';
-const displayDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? days.format(new Date(value + 'T00:00:00+07:00')) : '—';
-const time = value => Number.isFinite(Date.parse(value)) ? '<time datetime="' + esc(value) + '">' + labels.format(new Date(value)) + '</time>' : '—';
+const displayDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? new Intl.DateTimeFormat(localeTag(),{dateStyle:'medium',timeZone:'Asia/Bangkok'}).format(new Date(value+'T00:00:00+07:00')) : '—';
+const dateHtml = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? '<time data-locale-date datetime="'+value+'">'+esc(displayDate(value))+'</time>' : '—';
+const time = value => Number.isFinite(Date.parse(value)) ? '<time data-locale-time datetime="' + esc(value) + '">' + new Intl.DateTimeFormat(localeTag(),{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Bangkok'}).format(new Date(value)) + '</time>' : '—';
 const readable = value => '<p class="wf-text">' + esc(value || '—') + '</p>';
 const required = '<span class="wf-required" aria-hidden="true"> *</span>';
 const personName = person => [person.full_name, person.username && '@' + person.username].filter(Boolean).join(' ');
-const field = (name, control, isRequired = false) => '<label><span>' + esc(name) + (isRequired ? required : '')
+const systemTextKeys={'ส่งงาน':'submit','ส่งฉบับแก้ไข':'reviseSubmit','อนุมัติฉบับนี้':'approve','ส่งกลับแก้ไข':'return',
+  'บันทึกอุปสรรค':'blocker','โหลดสถานะล่าสุด':'reloadLatest','ก่อนหน้า':'previous','ถัดไป':'next','ข้อความ / Plot':'kindText','ข้อความประกอบ':'messageNote',
+  'ลิงก์ประกอบ (ไม่บังคับ)':'optionalLink','ลิงก์อ้างอิง (http หรือ https)':'referenceLink',
+  'ไฟล์ประกอบ':'supportingFiles','ไฟล์หลักฐานที่เก็บไว้':'evidenceFiles','เหตุผลที่ส่งกลับ':'returnReasonLabel'};
+const systemLabel=text=>systemTextKeys[text]?'<span data-i18n="'+systemTextKeys[text]+'">'+esc(text)+'</span>':esc(text);
+const field = (name, control, isRequired = false) => '<label><span>' + systemLabel(name) + (isRequired ? required : '')
   + '</span>' + control + '</label>';
-const button = (text, command, extra = '') => '<button type="button" data-wf="' + command + '" ' + extra + '>' + esc(text) + '</button>';
+const button = (text, command, extra = '') => '<button type="button" data-wf="' + command + '" ' + extra + '>' + systemLabel(text) + '</button>';
+export const projectNavLabels=()=>({
+  allProjects:'<a class="wf-action-link" href="/workflows.html" data-i18n="projectList">รายการโครงการ</a>',
+  create:'<a class="wf-action-link" href="/workflows.html?new=1" data-i18n="createProjectAction">+ สร้างโครงการ</a>',
+  templates:'<a class="wf-action-link" href="/workflows-templates.html" data-i18n="templates">แม่แบบงานและการมอบหมาย</a>',
+  reload:button('โหลดสถานะล่าสุด','reload')
+});
+export const uncertainSubmitGuidance=()=>'<p data-i18n="submitUnconfirmed">ยังยืนยันผลการส่งไม่ได้ กดส่งอีกครั้งด้วยข้อมูลเดิม หรือโหลดสถานะล่าสุดเพื่อตรวจผล</p>'+button('โหลดสถานะล่าสุด','reload');
+export function projectListMarkup(projects,list,cursors) {
+  const cursor=cursors.at(-1);
+  const canNext=list?.has_more && validId(list.next_cursor) && list.next_cursor!==cursor;
+  return '<section class="wf-panel wf-stack" aria-labelledby="wf-list-page">'
+    + '<h2 id="wf-list-page" tabindex="-1" data-i18n="projectListPage">หน้ารายการโครงการ</h2>'
+    + (projects.length ? '<ul class="wf-ledger">' + projects.map(project => '<li><div class="wf-stage-header">'
+      + '<a href="' + esc(projectLink(project.id)) + '"><strong>' + esc(project.title) + '</strong></a>'
+      + statusLabel(project.status) + '</div><p class="muted"><span data-i18n="startLabel">เริ่ม</span> ' + dateHtml(project.starts_on)
+      + ' · <span data-i18n="deliveryLabel">ส่งมอบ</span> ' + dateHtml(project.delivery_on) + '</p></li>').join('') + '</ul>'
+      : '<p class="muted" data-i18n="emptyProjectList">ไม่มีโครงการในหน้านี้</p>')
+    + '<nav class="row" aria-label="เปลี่ยนหน้ารายการโครงการ" data-i18n-aria="projectPagination">'
+    + button('ก่อนหน้า','list-previous',cursors.length === 1 ? 'disabled' : '')
+    + '<span class="muted"><span data-i18n="pageLabel">หน้า</span> ' + cursors.length + ' · <span data-i18n="perPage">สูงสุด 50 โครงการต่อหน้า</span>'
+    + (Number.isFinite(list?.total_projects) ? ' · <span data-i18n="totalProjects">ทั้งหมด</span> ' + esc(list.total_projects) + ' <span data-i18n="projectCount">โครงการ</span>' : '') + '</span>'
+    + button('ถัดไป','list-next',canNext ? '' : 'disabled') + '</nav></section>';
+}
 const input = (path, value, type = 'text', attributes = '') => '<input data-path="' + path + '" type="' + type
   + '" value="' + esc(value) + '" ' + attributes + '>';
 const textarea = (path, value) => '<textarea data-path="' + path + '" rows="3">' + esc(value) + '</textarea>';
@@ -454,6 +491,16 @@ function fieldName(path) {
   }).join(' ');
 }
 
+export function validationFieldMarkup(path) {
+  const labels={stages:['stage','ขั้นตอน'],reviewers:['validationReviewers','ลำดับผู้ตรวจ'],
+    reviewer_id:['validationReviewer','ผู้ตรวจ'],stage_flow:['validationStageFlow','ลำดับขั้นตอน']};
+  return String(path || '').split('.').map((part,index)=>{
+    if(Object.hasOwn(labels,part)) return '<span data-i18n="'+labels[part][0]+'">'+esc(labels[part][1])+'</span>';
+    if(index && /^\d+$/.test(part)) return esc(String(Number(part)+1));
+    return esc(Object.hasOwn(names,part) ? names[part] : part);
+  }).join(' ');
+}
+
 function policyFields(config, id) {
   const { day_policy: policy, cutoff } = config;
   return '<fieldset class="wf-policy"><legend>ปฏิทินกำหนดส่ง</legend><div class="field-grid">'
@@ -471,10 +518,12 @@ function policyFields(config, id) {
 function policySummary(config) {
   const policy = config.day_policy;
   const mode = policy?.mode === 'working'
-    ? 'วันทำการ ' + (policy.weekdays ?? []).map(index => weekdays[index - 1]).join(', ')
-      + (policy.holidays?.length ? ' • หยุด ' + policy.holidays.map(displayDate).join(', ') : '')
-    : 'วันปฏิทิน';
-  return '<p class="muted">' + esc(mode) + ' • ตัดรอบ ' + esc(config.cutoff || '—') + ' น. (Asia/Bangkok)</p>';
+    ? '<span data-i18n="workingDays">วันทำการ</span> ' + (policy.weekdays ?? []).map(index => {
+        const key = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'][index - 1];
+        return key ? '<span data-i18n="'+key+'">'+esc(weekdays[index - 1])+'</span>' : '';
+      }).join(', ') + (policy.holidays?.length ? ' • <span data-i18n="holidaysLabel">หยุด</span> ' + policy.holidays.map(dateHtml).join(', ') : '')
+    : '<span data-i18n="calendarDays">วันปฏิทิน</span>';
+  return '<p class="muted">' + mode + ' • <span data-i18n="scheduleCutoff">ตัดรอบ</span> ' + esc(config.cutoff || '—') + ' (Asia/Bangkok)</p>';
 }
 
 function peopleOptions(people, current, placeholder) {
@@ -541,16 +590,18 @@ function stageFields(stage, index, count, people, predecessors = null, fixedPatt
 }
 
 function statusLabel(status) {
-  return '<span class="wf-status" data-status="' + esc(status) + '">' + esc(workflowStageStatusText(null,status)) + '</span>';
+  const key={draft:'statusDraft',active:'statusActive',closed:'statusClosed',waiting:'statusWaiting',assigned:'statusAssigned',review:'statusReview',approved:'statusApproved',returned:'statusReturned',pending:'statusPending',rejected:'statusRejected',cancelled:'statusCancelled',superseded:'statusSuperseded'}[status];
+  return '<span class="wf-status" data-status="' + esc(status) + '"'+(key?' data-i18n="'+key+'"':'')+'>' + esc(workflowStageStatusText(null,status)) + '</span>';
 }
 
 function workflowStageStatusLabel(stage,status) {
-  return '<span class="wf-status" data-status="' + esc(status) + '">' + esc(workflowStageStatusText(stage,status)) + '</span>';
+  if(stage?.completion_mode==='submit' && status==='completed') return '<span class="wf-status" data-status="completed" data-i18n="statusDirect">ส่งต่อแล้ว</span>';
+  return statusLabel(status);
 }
 
 function artifactLinks(ids) {
   const links = (ids ?? []).filter(validId).map((id, index) => '<a href="/api/workflows/artifacts/'
-    + encodeURIComponent(id) + '">ดาวน์โหลดไฟล์หลักฐาน ' + (index + 1) + '</a>');
+    + encodeURIComponent(id) + '"><span data-i18n="downloadEvidence">ดาวน์โหลดไฟล์หลักฐาน</span> ' + (index + 1) + '</a>');
   return links.length ? '<ul class="wf-ledger">' + links.map(link => '<li>' + link + '</li>').join('') + '</ul>' : '';
 }
 
@@ -567,13 +618,13 @@ function revisionCard(submission, projectId, stageId) {
   if (!submission) return '';
   const url = webLink(submission.link);
   const reviewUrl = reviewLinkForSubmission(projectId, stageId, submission);
-  return '<div class="wf-revision wf-stack"><p><strong>ฉบับที่ ' + esc(submission.revision)
-    + '</strong> · ส่งเมื่อ ' + time(submission.submitted_at) + '</p>'
-    + '<p class="muted">กำหนดเมื่อส่ง ' + displayDate(submission.due_on)
-    + ' · แผนเริ่มต้น ' + displayDate(submission.baseline_due_on) + '</p>'
+  return '<div class="wf-revision wf-stack"><p><strong><span data-i18n="revision">ฉบับที่</span> ' + esc(submission.revision)
+    + '</strong> · <span data-i18n="submittedAt">ส่งเมื่อ</span> ' + time(submission.submitted_at) + '</p>'
+    + '<p class="muted"><span data-i18n="dueAtSubmission">กำหนดเมื่อส่ง</span> ' + dateHtml(submission.due_on)
+    + ' · <span data-i18n="baseline">แผนเริ่มต้น</span> ' + dateHtml(submission.baseline_due_on) + '</p>'
     + (submission.body ? readable(submission.body) : '')
     + (reviewUrl ? '<p><a class="wf-review-link" href="' + esc(reviewUrl) + '">เปิดหน้า Review วิดีโอและคอมเมนต์ →</a></p>' : '')
-    + (url ? '<p><a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">เปิดลิงก์อ้างอิง ↗</a></p>' : '')
+    + (url ? '<p><a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" data-i18n="openReference">เปิดลิงก์อ้างอิง ↗</a></p>' : '')
     + artifactLinks(submission.artifact_ids?.filter(id => id !== submission.review_artifact_id)) + '</div>';
 }
 
@@ -586,31 +637,36 @@ const eventTitles = {
   extension_requested: 'ขอเลื่อนส่ง', extension_rejected: 'ปฏิเสธคำขอเลื่อนส่ง',
   extension_approved: 'อนุมัติคำขอเลื่อนส่ง', extension_superseded: 'คำขอเลื่อนส่งสิ้นสุด'
 };
+const eventKeys={created:'eventCreated',draft_saved:'eventDraft',started:'eventStarted',assigned:'eventAssigned',stage_assigned:'eventAssigned',
+  submitted:'eventSubmitted',resubmitted:'eventResubmitted',approved:'eventApproved',returned:'eventReturned',review_approved:'eventReviewApproved',
+  review_returned:'eventReviewReturned',stage_approved:'eventStageApproved',handoff:'eventHandoff',delivered:'eventDelivered',closed:'eventClosed',
+  reviewer_replaced:'eventReviewerReplaced',blocker:'eventBlocker',extension_requested:'eventExtensionRequested',extension_rejected:'eventExtensionRejected',
+  extension_approved:'eventExtensionApproved',extension_superseded:'eventExtensionSuperseded'};
 
 function duration(seconds) {
   if (seconds == null) return '—';
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 1) return seconds === 0 ? '0 นาที' : 'น้อยกว่า 1 นาที';
+  if (minutes < 1) return seconds === 0 ? '0 <span data-i18n="minuteUnit">นาที</span>' : '<span data-i18n="lessMinute">น้อยกว่า 1 นาที</span>';
   const parts = [];
-  if (minutes >= 1440) parts.push(Math.floor(minutes / 1440) + ' วัน');
-  if (minutes % 1440 >= 60) parts.push(Math.floor(minutes % 1440 / 60) + ' ชม.');
-  if (minutes % 60) parts.push(minutes % 60 + ' นาที');
+  if (minutes >= 1440) parts.push(Math.floor(minutes / 1440) + ' <span data-i18n="dayUnit">วัน</span>');
+  if (minutes % 1440 >= 60) parts.push(Math.floor(minutes % 1440 / 60) + ' <span data-i18n="hourUnit">ชม.</span>');
+  if (minutes % 60) parts.push(minutes % 60 + ' <span data-i18n="minuteUnit">นาที</span>');
   return parts.join(' ');
 }
 
 function onTime(value) {
-  return value === true ? 'ทันกำหนด' : value === false ? 'เกินกำหนด' : '—';
+  return value === true ? '<span data-i18n="onTime">ทันกำหนด</span>' : value === false ? '<span data-i18n="late">เกินกำหนด</span>' : '—';
 }
 
-function timeline(detail, titleFor, who) {
+export function timeline(detail, titleFor, who) {
   const history = [...(detail.history ?? [])].sort((a, b) => a.seq - b.seq);
   const { metrics = {} } = detail;
   const summary = [
-    ['คำขอเลื่อนที่รอ', 'extension_pending'], ['อนุมัติให้เลื่อน', 'extension_approved'],
-    ['ปฏิเสธคำขอเลื่อน', 'extension_rejected'], ['กำหนดที่เปลี่ยน', 'approved_date_changes'],
-    ['รอบแก้ไขงาน', 'rework_rounds'], ['ครั้งที่เปลี่ยนผู้ตรวจ', 'reviewer_replacements']
+    ['คำขอเลื่อนที่รอ', 'extension_pending','pendingExtensions'], ['อนุมัติให้เลื่อน', 'extension_approved','approvedExtensions'],
+    ['ปฏิเสธคำขอเลื่อน', 'extension_rejected','rejectedExtensions'], ['กำหนดที่เปลี่ยน', 'approved_date_changes','changedDeadlines'],
+    ['รอบแก้ไขงาน', 'rework_rounds','reworkRounds'], ['ครั้งที่เปลี่ยนผู้ตรวจ', 'reviewer_replacements','reviewerChanges']
   ];
-  const counts = summary.map(([label, key]) => '<div><dt>' + label + '</dt><dd>' + esc(metrics[key] ?? 0) + '</dd></div>').join('');
+  const counts = summary.map(([label, key,localeKey]) => '<div><dt data-i18n="'+localeKey+'">' + label + '</dt><dd>' + esc(metrics[key] ?? 0) + '</dd></div>').join('');
   const timing = (metrics.stages ?? []).map(stage => '<tr><th scope="row">' + esc(titleFor(stage.stage_id))
     + '</th><td>' + time(stage.available_at) + '</td><td>' + time(stage.submitted_at) + '</td><td>'
     + time(stage.handoff_at) + '</td><td>' + onTime(stage.first_submission_on_time)
@@ -626,32 +682,33 @@ function timeline(detail, titleFor, who) {
     const changes = (data.changes ?? []).flatMap(change => dueFields.flatMap(key => {
       const before = change['old_' + key];
       const after = change['new_' + key];
-      return before === after ? [] : ['<li>' + esc(titleFor(change.stage_id)) + ' · ' + names[key] + ' · '
-        + displayDate(before) + ' → ' + displayDate(after) + '</li>'];
+      return before === after ? [] : ['<li>' + esc(titleFor(change.stage_id)) + ' · <span data-i18n="'
+        + (key === 'work_due' ? 'workDue' : 'reviewDue') + '">' + esc(names[key]) + '</span> · '
+        + dateHtml(before) + ' → ' + dateHtml(after) + '</li>'];
     }));
     if (data.new_delivery_on && data.new_delivery_on !== data.old_delivery_on) {
-      changes.push('<li>ส่งมอบโครงการ · ' + displayDate(data.old_delivery_on) + ' → ' + displayDate(data.new_delivery_on) + '</li>');
+      changes.push('<li><span data-i18n="deliveryDate">วันส่งมอบโครงการ</span> · ' + dateHtml(data.old_delivery_on) + ' → ' + dateHtml(data.new_delivery_on) + '</li>');
     }
-    return '<li><strong>' + esc(eventTitles[event.type] || event.type) + (stageId ? ' · ' + esc(titleFor(stageId)) : '')
+    return '<li><strong>' + (eventKeys[event.type]?'<span data-i18n="'+eventKeys[event.type]+'">'+esc(eventTitles[event.type])+'</span>':esc(event.type)) + (stageId ? ' · ' + esc(titleFor(stageId)) : '')
       + '</strong><p class="muted">' + time(event.created_at) + ' · ' + esc(event.actor_name || who(event.actor_id)) + '</p>'
       + (data.old_reviewer_id ? '<p>' + esc(who(data.old_reviewer_id)) + ' → ' + esc(who(data.substitute_id)) + '</p>' : '')
-      + (data.proposed_due_on ? '<p>วันที่เสนอ ' + displayDate(data.proposed_due_on) + '</p>' : '')
-      + (data.next_stage_id ? '<p>ส่งต่อให้ ' + esc(who(data.assignee_id)) + ' · ' + esc(titleFor(data.next_stage_id))
-        + ' · กำหนด ' + displayDate(data.due_on) + '</p>' : '')
-      + (event.type === 'assigned' ? '<p>มอบหมายให้ ' + esc(who(data.assignee_id))
-        + ' · กำหนด ' + displayDate(data.due_on) + '</p>' : '')
-      + (data.revision ? '<p>ฉบับที่ ' + esc(data.revision) + ' · กำหนด ' + displayDate(data.due_on) + '</p>' : '')
+      + (data.proposed_due_on ? '<p><span data-i18n="proposedDate">วันที่เสนอ</span> ' + dateHtml(data.proposed_due_on) + '</p>' : '')
+      + (data.next_stage_id ? '<p><span data-i18n="handedTo">ส่งต่อให้</span> ' + esc(who(data.assignee_id)) + ' · ' + esc(titleFor(data.next_stage_id))
+        + ' · <span data-i18n="due">กำหนด</span> ' + dateHtml(data.due_on) + '</p>' : '')
+      + (event.type === 'assigned' ? '<p><span data-i18n="assignedTo">มอบหมายให้</span> ' + esc(who(data.assignee_id))
+        + ' · <span data-i18n="due">กำหนด</span> ' + dateHtml(data.due_on) + '</p>' : '')
+      + (data.revision ? '<p><span data-i18n="revision">ฉบับที่</span> ' + esc(data.revision) + ' · <span data-i18n="due">กำหนด</span> ' + dateHtml(data.due_on) + '</p>' : '')
       + (data.reason ? readable(event.type === 'extension_superseded' ? validationText[data.reason] ?? data.reason : data.reason) : '')
-      + threads.map((href, index) => '<p><a href="' + esc(href) + '">เปิดคอมเมนต์ที่ส่งกลับ ' + (index + 1) + '</a></p>').join('')
+      + threads.map((href, index) => '<p><a href="' + esc(href) + '"><span data-i18n="openReturnedComment">เปิดคอมเมนต์ที่ส่งกลับ</span> ' + (index + 1) + '</a></p>').join('')
       + (changes.length ? '<ul>' + changes.join('') + '</ul>' : '') + '</li>';
   }).join('');
-  return '<section class="wf-panel wf-stack" aria-labelledby="wf-history"><div class="wf-stage-header"><h2 id="wf-history" tabindex="-1">ประวัติและตัวชี้วัด</h2>'
+  return '<section class="wf-panel wf-stack" aria-labelledby="wf-history"><div class="wf-stage-header"><h2 id="wf-history" tabindex="-1" data-i18n="history">ประวัติและตัวชี้วัด</h2>'
     + (detail.capabilities?.report ? '<a href="/api' + projectPath(detail.id)
-      + '/report">ดาวน์โหลดรายงาน HTML สำหรับพิมพ์เป็น PDF</a>' : '') + '</div>'
+      + '/report" data-i18n="downloadPrintReport">ดาวน์โหลดรายงาน HTML สำหรับพิมพ์เป็น PDF</a>' : '') + '</div>'
     + '<dl class="wf-kpi">' + counts + '</dl>'
-    + (timing ? '<div class="wf-table" tabindex="0" role="region" aria-label="เวลาของแต่ละขั้นตอน"><table><thead><tr>'
-      + ['ขั้นตอน', 'รับงาน', 'ส่งงาน', 'ส่งต่อ', 'ส่งครั้งแรก', 'เทียบแผนตั้งต้น', 'เทียบกำหนดตอนส่ง', 'รอขั้นตอนก่อนหน้า', 'เวลาตรวจ', 'รอบแก้ไข']
-        .map(text => '<th scope="col">' + text + '</th>').join('')
+    + (timing ? '<div class="wf-table" tabindex="0" role="region" aria-label="เวลาของแต่ละขั้นตอน" data-i18n-aria="stageTimes"><table><thead><tr>'
+      + [['ขั้นตอน','stage'],['รับงาน','queue'],['ส่งงาน','workSubmitted'],['ส่งต่อ','handoff'],['ส่งครั้งแรก','firstSubmit'],['เทียบแผนตั้งต้น','baselineCompare'],['เทียบกำหนดตอนส่ง','dueCompare'],['รอขั้นตอนก่อนหน้า','priorWait'],['เวลาตรวจ','reviewTime'],['รอบแก้ไข','reworkRounds']]
+        .map(([text,key]) => '<th scope="col" data-i18n="'+key+'">' + text + '</th>').join('')
       + '</tr></thead><tbody>' + timing + '</tbody></table></div>' : '')
     + '<ol class="wf-timeline">' + rows + '</ol></section>';
 }
@@ -665,22 +722,32 @@ function currentStage(detail, stageId) {
   return { live, stage, round: live?.rounds?.findLast(round => round.status === 'pending'), index };
 }
 
-function stageCapabilities(detail, stage) {
-  const primary = detail.runtime?.stages?.[detail.runtime.current_index]?.id === stage?.id;
-  return detail.plan?.stage_flow === 'dependencies'
-    ? { ...(primary ? detail.capabilities : { plan: detail.capabilities?.plan }), ...detail.stage_capabilities?.[stage?.id] }
-    : detail.capabilities ?? {};
+export function linkedTaskPanel(linked) {
+  return '<section class="wf-panel wf-stack"><h2 id="wf-linked-task" tabindex="-1">'
+    + (linked ? esc(linked.stage.title) : '<span data-i18n="linkedTaskUnavailable">เปิดงานนี้ไม่ได้</span>') + '</h2>'
+    + (linked?.reviewHref ? '<a id="wf-linked-review" href="' + esc(linked.reviewHref) + '">เปิดหน้า Review วิดีโอและคอมเมนต์</a>'
+      : linked ? '<div id="wf-linked-action"></div>' : '<p data-i18n="linkedTaskNotInQueue">งานนี้ไม่มีในคิวของบัญชีปัจจุบันแล้ว</p>') + '</section>';
 }
 
-function projectActions(detail, who, userId, stageId) {
+export function stageCapabilities(detail, stage) {
+  const primary = detail.runtime?.stages?.[detail.runtime.current_index]?.id === stage?.id;
+  const capabilities = detail.plan?.stage_flow === 'dependencies'
+    ? { ...(primary ? detail.capabilities : { plan: detail.capabilities?.plan }), ...detail.stage_capabilities?.[stage?.id] }
+    : detail.capabilities ?? {};
+  return detail.plan?.workflow_kind==='planner_parallel_v1' ? {...capabilities,replace:false} : capabilities;
+}
+
+export function projectActions(detail, who, userId, stageId) {
   if (detail.status !== 'active') return '';
   const { live, stage, round, index } = currentStage(detail, stageId);
   const capabilities = stageCapabilities(detail, stage);
   const pending = round?.slots.filter(slot => slot.status === 'pending') ?? [];
   const ownReview = pending.find(slot => slot.reviewer_id === userId);
   const pendingExtension = detail.runtime.extensions?.find(item => item.status === 'pending' && item.stage_id === stage?.id);
-  const prior = detail.runtime.stages?.[index - 1];
-  const priorStage = detail.plan.stages?.[index - 1];
+  const priorIndex=detail.plan?.workflow_kind==='planner_parallel_v1'
+    ? detail.plan.stages.findIndex(candidate=>stage?.depends_on?.[0]===candidate.id) : index-1;
+  const prior = detail.runtime.stages?.[priorIndex];
+  const priorStage = detail.plan.stages?.[priorIndex];
   const priorEvidence = prior?.submissions.find(revision => revision.id === prior.approved_revision_id);
   const evidence = round && live.submissions.find(revision => revision.id === round.revision_id);
   const reviewHref = reviewLinkForSubmission(detail.id, stage?.id, evidence);
@@ -697,70 +764,70 @@ function projectActions(detail, who, userId, stageId) {
   }
   if (capabilities.plan && pendingExtension) actions.push(button('พิจารณาคำขอเลื่อนส่ง', 'open-decide-extension'));
   actions.push(button('บันทึกอุปสรรค', 'open-blocker'));
-  return '<section class="wf-panel wf-stack" aria-labelledby="wf-actions" data-wf-stage="' + esc(stage?.id ?? '') + '"><h2 id="wf-actions" tabindex="-1">ขั้นตอนปัจจุบัน'
+  return '<section class="wf-panel wf-stack" aria-labelledby="wf-actions" data-wf-stage="' + esc(stage?.id ?? '') + '"><h2 id="wf-actions" tabindex="-1"><span data-i18n="currentStage">ขั้นตอนปัจจุบัน</span>'
     + (stage?.title ? ' · ' + esc(stage.title) : '') + '</h2>'
     + '<div class="row">' + statusLabel(live?.status)
-    + '<span>ผู้รับมอบหมาย ' + esc(who(stage?.assignee_id)) + '</span>'
-    + '<span>ส่ง ' + displayDate(stage?.work_due) + '</span><span>ตรวจ ' + displayDate(stage?.review_due) + '</span></div>'
+    + '<span><span data-i18n="assignee">ผู้รับมอบหมาย</span> ' + esc(who(stage?.assignee_id)) + '</span>'
+    + '<span><span data-i18n="workDue">ส่ง</span> ' + dateHtml(stage?.work_due) + '</span><span><span data-i18n="reviewDue">ตรวจ</span> ' + dateHtml(stage?.review_due) + '</span></div>'
     + (stage?.brief ? readable(stage.brief) : '')
-    + (stage?.deliverable ? '<p><strong>สิ่งที่ต้องส่ง</strong> · ' + esc(stage.deliverable) + '</p>' : '')
-    + (priorEvidence ? '<h3>' + predecessorRevisionHeading(priorStage) + '</h3>'
+    + (stage?.deliverable ? '<p><strong data-i18n="deliverable">สิ่งที่ต้องส่ง</strong> · ' + esc(stage.deliverable) + '</p>' : '')
+    + (priorEvidence ? '<h3 data-i18n="'+(priorStage?.completion_mode==='submit'?'previousDirect':'previousApproved')+'">' + predecessorRevisionHeading(priorStage) + '</h3>'
       + revisionCard(priorEvidence, detail.id, priorStage?.id) : '')
-    + (returned ? '<p><strong>เหตุผลที่ส่งกลับ · ' + esc(who(returned.reviewer_id)) + '</strong></p>' + readable(returned.reason) : '')
-    + (returned && latestSubmission ? '<h3>ฉบับที่ถูกส่งกลับ</h3>' + revisionCard(latestSubmission, detail.id, stage.id) : '')
-    + (evidence ? '<h3>ฉบับที่กำลังตรวจ</h3>' + revisionCard(evidence, detail.id, stage.id) : '')
-    + (round ? '<section><h3>ผู้ตรวจที่ต้องอนุมัติครบ ' + round.slots.length + ' คน</h3><p>'
-      + (pending.length ? 'รอ ' + pending.map(slot => esc(who(slot.reviewer_id))).join(', ') : 'ครบแล้ว')
+    + (returned ? '<p><strong><span data-i18n="returnReasonLabel">เหตุผลที่ส่งกลับ</span> · ' + esc(who(returned.reviewer_id)) + '</strong></p>' + readable(returned.reason) : '')
+    + (returned && latestSubmission ? '<h3 data-i18n="returnRevisionHeading">ฉบับที่ถูกส่งกลับ</h3>' + revisionCard(latestSubmission, detail.id, stage.id) : '')
+    + (evidence ? '<h3 data-i18n="pendingRevision">ฉบับที่กำลังตรวจ</h3>' + revisionCard(evidence, detail.id, stage.id) : '')
+    + (round ? '<section><h3><span data-i18n="requiredReviews">ผู้ตรวจที่ต้องอนุมัติครบ</span> ' + round.slots.length + ' <span data-i18n="personCount">คน</span></h3><p>'
+      + (pending.length ? '<span data-i18n="waitingFor">รอ</span> ' + pending.map(slot => esc(who(slot.reviewer_id))).join(', ') : '<span data-i18n="allAnswered">ครบแล้ว</span>')
       + '</p><ul class="wf-reviewers">' + round.slots.map(slot => '<li><div class="row" data-slot="' + esc(slot.id) + '">'
         + '<strong>' + esc(who(slot.reviewer_id)) + '</strong>' + statusLabel(slot.status)
-        + (slot.backup_id ? '<span class="muted">สำรอง ' + esc(who(slot.backup_id)) + '</span>' : '')
+        + (slot.backup_id ? '<span class="muted"><span data-i18n="backup">สำรอง</span> ' + esc(who(slot.backup_id)) + '</span>' : '')
         + (capabilities.replace && slot.status === 'pending' ? button('เปลี่ยนผู้ตรวจ', 'open-replace') : '')
         + '</div></li>').join('') + '</ul></section>' : '')
-    + (pendingExtension ? '<p class="wf-text"><strong>ขอเลื่อนเป็น ' + displayDate(pendingExtension.proposed_due_on)
-      + '</strong> · ' + esc(pendingExtension.reason) + '</p><p class="muted">ระหว่างรอผล ใช้กำหนดเดิมและส่งงานได้</p>' : '')
+    + (pendingExtension ? '<p class="wf-text"><strong><span data-i18n="requestUntil">ขอเลื่อนเป็น</span> ' + dateHtml(pendingExtension.proposed_due_on)
+      + '</strong> · ' + esc(pendingExtension.reason) + '</p><p class="muted" data-i18n="extensionPendingNotice">ระหว่างรอผล ใช้กำหนดเดิมและส่งงานได้</p>' : '')
     + '<div class="row">' + actions.join('') + '</div></section>';
 }
 
-function publishedPlan(detail, titleFor, who) {
+export function publishedPlan(detail, titleFor, who) {
   const { config, plan, runtime } = detail;
   const stages = plan.stages.map((stage, index) => {
     const origin = detail.baseline?.stages?.find(item => item.id === stage.id) ?? stage;
     const live = runtime?.stages?.find(item => item.id === stage.id);
     const reviewers = stage.reviewers.map(slot => esc(who(slot.reviewer_id))
-      + (slot.backup_id ? ' (สำรอง ' + esc(who(slot.backup_id)) + ')' : '')).join(', ');
+      + (slot.backup_id ? ' (<span data-i18n="backup">สำรอง</span> ' + esc(who(slot.backup_id)) + ')' : '')).join(', ');
     const revisions = (live?.submissions ?? []).map(revision => {
       const round = live.rounds.find(round => round.revision_id === revision.id);
-      return revisionCard(revision, detail.id, stage.id) + (round ? '<p>ผลรอบตรวจ · ' + statusLabel(round.status) + '</p><ul class="wf-ledger">'
+      return revisionCard(revision, detail.id, stage.id) + (round ? '<p><span data-i18n="reviewResult">ผลรอบตรวจ</span> · ' + statusLabel(round.status) + '</p><ul class="wf-ledger">'
         + round.slots.map(slot => '<li>' + esc(who(slot.reviewer_id)) + ' · ' + statusLabel(slot.status)
           + (slot.decision_at ? ' · ' + time(slot.decision_at) : '')
           + (slot.reason ? readable(slot.reason) : '') + '</li>').join('') + '</ul>' : '');
     });
     return '<li class="wf-stage wf-stack" data-current="' + (runtime?.current_index === index && detail.status === 'active') + '">'
       + '<div class="wf-stage-header"><h3>' + esc(stage.title) + '</h3>' + workflowStageStatusLabel(stage,live?.status) + '</div>'
-      + '<div class="wf-grid"><div><p>ผู้รับมอบหมาย · <strong>' + esc(who(stage.assignee_id)) + '</strong></p>'
-      + '<p>สิ่งที่ต้องส่ง · ' + esc(stage.deliverable) + ' (' + esc(kinds[stage.submission_kind]) + ')</p>'
-      + '<p>ผู้ตรวจตามแผน · ' + reviewers + '</p></div>'
-      + '<div><p>กำหนดส่ง ' + displayDate(stage.work_due) + ' · ตรวจ ' + displayDate(stage.review_due) + '</p>'
-      + '<p class="muted">แผนตั้งต้น · ส่ง ' + displayDate(origin.work_due) + ' · ตรวจ ' + displayDate(origin.review_due) + '</p></div></div>'
+      + '<div class="wf-grid"><div><p><span data-i18n="assignee">ผู้รับมอบหมาย</span> · <strong>' + esc(who(stage.assignee_id)) + '</strong></p>'
+      + '<p><span data-i18n="deliverable">สิ่งที่ต้องส่ง</span> · ' + esc(stage.deliverable) + ' (' + systemLabel(kinds[stage.submission_kind]) + ')</p>'
+      + '<p><span data-i18n="plannedReviewers">ผู้ตรวจตามแผน</span> · ' + reviewers + '</p></div>'
+      + '<div><p><span data-i18n="workDue">กำหนดส่ง</span> ' + dateHtml(stage.work_due) + ' · <span data-i18n="reviewDue">ตรวจ</span> ' + dateHtml(stage.review_due) + '</p>'
+      + '<p class="muted"><span data-i18n="baseline">แผนตั้งต้น</span> · <span data-i18n="workDue">ส่ง</span> ' + dateHtml(origin.work_due) + ' · <span data-i18n="reviewDue">ตรวจ</span> ' + dateHtml(origin.review_due) + '</p></div></div>'
       + readable(stage.brief)
-      + (revisions.length ? '<details><summary>ฉบับที่ส่งและผลการตรวจ (' + revisions.length + ')</summary>'
+      + (revisions.length ? '<details><summary><span data-i18n="revisionHistory">ฉบับที่ส่งและผลการตรวจ</span> (' + revisions.length + ')</summary>'
         + '<div class="wf-stack">' + revisions.join('') + '</div></details>' : '') + '</li>';
   }).join('');
   const extensions = (runtime?.extensions ?? []).map(item => '<li><strong>' + esc(titleFor(item.stage_id))
-    + '</strong> · ' + statusLabel(item.status) + '<p>เสนอ ' + displayDate(item.proposed_due_on) + ' · '
+    + '</strong> · ' + statusLabel(item.status) + '<p><span data-i18n="proposed">เสนอ</span> ' + dateHtml(item.proposed_due_on) + ' · '
     + esc(who(item.requester_id)) + ' · ' + time(item.requested_at) + '</p>' + readable(item.reason)
-    + (item.decided_at ? '<p>ผลเมื่อ ' + time(item.decided_at) + ' · ' + esc(who(item.decision_by)) + '</p>' : '')
+    + (item.decided_at ? '<p><span data-i18n="extensionDecidedAt">ผลเมื่อ</span> ' + time(item.decided_at) + ' · ' + esc(who(item.decision_by)) + '</p>' : '')
     + (item.decision_reason ? readable(item.decision_reason) : '') + '</li>');
-  return '<section class="wf-panel wf-stack" aria-labelledby="wf-plan"><div class="wf-stage-header"><h2 id="wf-plan">แผนและลำดับการอนุมัติ</h2>'
+  return '<section class="wf-panel wf-stack" aria-labelledby="wf-plan"><div class="wf-stage-header"><h2 id="wf-plan" data-i18n="planHeading">แผนและลำดับการอนุมัติ</h2>'
     + statusLabel(detail.status) + '</div>' + readable(config.brief)
-    + '<div class="wf-grid"><div><p>วันเริ่มตามแผน ' + displayDate(plan.starts_on) + '</p>'
-    + '<p>กำหนดส่งมอบตั้งต้น ' + displayDate(detail.baseline?.delivery_on) + '</p>'
-    + '<p>กำหนดส่งมอบปัจจุบัน ' + displayDate(plan.delivery_on) + '</p></div>'
-    + '<div><p>เริ่มจริง ' + time(detail.started_at) + '</p><p>ส่งมอบจริง ' + time(detail.delivered_at)
-    + '</p><p>ปิดโครงการ ' + time(detail.closed_at) + '</p></div></div>'
-    + policySummary(config) + '<p class="muted">ใช้วิธีนับวันและเวลาตัดรอบที่ยืนยันเมื่อเริ่มโครงการ</p>'
+    + '<div class="wf-grid"><div><p><span data-i18n="startDate">วันเริ่มโครงการ</span> ' + dateHtml(plan.starts_on) + '</p>'
+    + '<p><span data-i18n="originalDelivery">กำหนดส่งมอบตั้งต้น</span> ' + dateHtml(detail.baseline?.delivery_on) + '</p>'
+    + '<p><span data-i18n="currentDelivery">กำหนดส่งมอบปัจจุบัน</span> ' + dateHtml(plan.delivery_on) + '</p></div>'
+    + '<div><p><span data-i18n="startedActual">เริ่มจริง</span> ' + time(detail.started_at) + '</p><p><span data-i18n="deliveredActual">ส่งมอบจริง</span> ' + time(detail.delivered_at)
+    + '</p><p><span data-i18n="closedActual">ปิดโครงการ</span> ' + time(detail.closed_at) + '</p></div></div>'
+    + policySummary(config) + '<p class="muted" data-i18n="planPolicy">ใช้วิธีนับวันและเวลาตัดรอบที่ยืนยันเมื่อเริ่มโครงการ</p>'
     + '<ol class="wf-stage-list">' + stages + '</ol></section>'
-    + (extensions.length ? '<section class="wf-panel wf-stack"><h2>คำขอเลื่อนกำหนดส่ง</h2><ol class="wf-ledger">'
+    + (extensions.length ? '<section class="wf-panel wf-stack"><h2 data-i18n="extensionRequests">คำขอเลื่อนกำหนดส่ง</h2><ol class="wf-ledger">'
       + extensions.join('') + '</ol></section>' : '');
 }
 
@@ -791,7 +858,8 @@ function initialize() {
   const reportArtifact = query.get('artifact');
   const templateCopy = query.get('templateCopy');
   let projectId = query.get('project');
-  let newDraft = query.get('new') === '1';
+  const parallelLaunch=query.get('launch')==='1' && !projectId;
+  let newDraft = query.get('new') === '1' || parallelLaunch;
   const settings = query.get('settings') === '1' && !projectId && !newDraft;
   const newId = newDraft ? uuid() : null;
   const request = window.uatRequest;
@@ -810,6 +878,132 @@ function initialize() {
   let extensionTimer;
   let editorConflicts = [];
   let listCursors = [''];
+  let parallelRecovery={state:'none'};
+  let parallelApi;
+  let parallelRestore;
+
+  const launchText=key=>window.HamhangLocale?.text('parallel_'+key) ?? key;
+  const launchLabel=key=>'<span data-i18n="parallel_'+key+'">'+esc(launchText(key))+'</span>';
+  const canLaunchParallel=()=>context?.can_create===true && context?.final_parallel_launch===true;
+  const recoveryDependencies=()=>({actor:context.profile.user_id,storage:window.localStorage,
+    session:window.sessionStorage,locks:window.navigator?.locks});
+
+  function launchFeedback(key,error=false) {
+    feedback.dataset.error=String(error);feedback.setAttribute('role',error?'alert':'status');
+    feedback.innerHTML='<span data-i18n="parallel_'+key+'">'+esc(launchText(key))+'</span>';
+  }
+
+  function showLaunchError(error) {
+    const key=error?.code==='workflow_forbidden'?'action_denied'
+      :error?.code==='sign_in_required'?'session_expired'
+      :error?.code?.startsWith('parallel_recovery_')?'recovery_storage'
+      :error?.code==='parallel_invalid_people'?'invalid_people'
+      :error?.status===400?'invalid_request':'service_unavailable';
+    launchFeedback(key,true);
+  }
+
+  function syncParallelRoles(form) {
+    const mode=form.elements.lanes.value,plot=['plot','both'].includes(mode),graphic=['graphic','both'].includes(mode);
+    for(const node of form.querySelectorAll('[data-parallel-role]')) {
+      const kind=node.dataset.parallelRole,shown=kind==='reviewer'||(kind==='graphic'?graphic:plot);
+      node.hidden=!shown;node.querySelector('select').required=shown;
+    }
+  }
+
+  function restoreParallelForm(form,configuration) {
+    if(!form?.elements.lanes || !configuration) return;
+    for(const key of ['title','brief','starts_on','delivery_on']) form.elements[key].value=configuration[key]??'';
+    const stages=Array.isArray(configuration.stages)?configuration.stages:[];
+    const find=kind=>stages.find(stage=>stage.stage_type===kind);
+    const plot=find('plot'),graphic=find('graphic');
+    form.elements.lanes.value=plot?(graphic?'both':'plot'):'graphic';
+    for(const kind of ['plot','graphic','filming','editing']) form.elements[kind].value=find(kind)?.assignee_id??'';
+    form.elements.reviewer.value=(plot??graphic)?.reviewers?.[0]?.reviewer_id??'';
+    syncParallelRoles(form);
+  }
+
+  function parallelLaunchMarkup() {
+    if(!canLaunchParallel()) return '<p role="alert">'+launchLabel('unavailable')+'</p>';
+    if(parallelRecovery.state==='unavailable') return '<p role="alert">'+launchLabel('recovery_storage')+'</p>';
+    if(parallelRecovery.state!=='none') {
+      const retry=parallelRecovery.state==='retryable'
+        ? '<button type="submit" class="primary">'+launchLabel('retry')+'</button>' : '';
+      return '<form id="wf-final-parallel" class="wf-panel wf-editor" novalidate><h2>'+launchLabel('heading')+'</h2>'
+        +'<p role="status">'+launchLabel('recovery_unresolved')+'</p>'
+        +'<a href="'+esc(projectLink(parallelRecovery.projectId))+'">'+launchLabel('original_project')+'</a>'
+        +'<div class="row">'+retry+'<button type="button" data-wf="parallel-resolve">'+launchLabel('recovery_check')+'</button></div></form>';
+    }
+    const choices=peopleOptions(context.people??[],'',launchText('choose_person')).map(([value,name])=>
+      '<option value="'+esc(value)+'"'+(!value?' data-i18n="parallel_choose_person"':'')+'>'+esc(name)+'</option>').join('');
+    const role=key=>'<label data-parallel-role="'+key+'">'+launchLabel(key)+'<select name="'+key+'">'+choices+'</select></label>';
+    const input=(key,type)=>'<label>'+launchLabel(key)+'<input name="'+key+'" type="'+type+'" required aria-required="true"'
+      +(key==='title'?' maxlength="240"':'')+'></label>';
+    return '<form id="wf-final-parallel" class="wf-panel wf-editor" novalidate><h2>'+launchLabel('heading')+'</h2>'
+      +'<p>'+launchLabel('help')+'</p>'+input('title','text')
+      +'<label>'+launchLabel('brief')+'<textarea name="brief" rows="3" required aria-required="true"></textarea></label>'
+      +'<div class="field-grid">'+input('starts_on','date')+input('delivery_on','date')+'</div>'
+      +'<label>'+launchLabel('lanes')+'<select name="lanes" required aria-required="true"><option value="" data-i18n="parallel_choose_lane">'+esc(launchText('choose_lane'))+'</option>'
+      +'<option value="plot">Plot</option><option value="graphic">Graphic</option><option value="both" data-i18n="parallel_both">'+esc(launchText('both'))+'</option></select></label>'
+      +'<div class="field-grid">'+['plot','graphic','filming','editing','reviewer'].map(role).join('')+'</div>'
+      +'<button type="submit" class="primary">'+launchLabel('start')+'</button></form>';
+  }
+
+  async function launchParallel(event) {
+    event.preventDefault();
+    if(busy||!parallelLaunch||!canLaunchParallel()||parallelRecovery.state==='unavailable') return;
+    const fields=new FormData(event.target), value=key=>String(fields.get(key)??'');
+    setBusy(true);
+    try {
+      let configuration;
+      if(parallelRecovery.state==='none') {
+        const mode=value('lanes'), plot=['plot','both'].includes(mode), graphic=['graphic','both'].includes(mode);
+        const selection={plot:plot?value('plot'):'',graphic:graphic?value('graphic'):'',
+          filming:plot?value('filming'):'',editing:plot?value('editing'):'',reviewer:value('reviewer')};
+        if(!value('title').trim()||!value('brief').trim()||!/^\d{4}-\d{2}-\d{2}$/.test(value('starts_on'))||
+          !/^\d{4}-\d{2}-\d{2}$/.test(value('delivery_on'))||value('delivery_on')<=value('starts_on')) {
+          launchFeedback('invalid_request',true);return;
+        }
+        const labels=Object.fromEntries(['plot','graphic','filming','editing'].map(key=>
+          [key,{title:launchText(key+'_title'),brief:launchText(key+'_brief'),deliverable:launchText(key+'_deliverable')}]));
+        configuration=parallelApi.createFinalPlannerLaunchDraft({createDraft,createStage:newStage,defaults:context.defaults,selection,labels});
+        for(const key of ['title','brief','starts_on','delivery_on']) configuration[key]=value(key);
+        launchFeedback('validating');
+        const check=await request('/workflows/preview','POST',{config:configuration});
+        if(check?.valid!==true) {
+          launchFeedback('invalid_request',true);
+          if(Array.isArray(check?.errors) && check.errors.length) feedback.insertAdjacentHTML('beforeend',errorList(check.errors));
+          return;
+        }
+      }
+      launchFeedback('starting');
+      const result=await parallelApi.startParallelAttempt({...recoveryDependencies(),projectId:newId,configuration,makeId:uuid,
+        request:attempt=>request(projectPath(attempt.projectId)+'/final-parallel-launch','POST',{
+          request_id:attempt.request_id,expected_actor_id:attempt.expected_actor_id,configuration:attempt.configuration})});
+      if(result.state==='rejected') {
+        parallelRecovery={state:'none'};parallelRestore=result.configuration;render();
+        launchFeedback('invalid_request',true);return;
+      }
+      if(result.state==='superseded') {launchFeedback('recovery_changed',true);return;}
+      if(result.state==='sent'||result.state==='resolved') {
+        dirty=false;setBusy(false);window.location.replace(projectLink(result.projectId));return;
+      }
+      parallelRecovery=result;render();
+    } catch(error) {
+      try {const state=await parallelApi.inspectParallelAttempt(recoveryDependencies());if(state.state!=='none'){parallelRecovery=state;render();}} catch {}
+      showLaunchError(error);
+    } finally {setBusy(false);}
+  }
+
+  async function resolveParallel() {
+    if(busy||!canLaunchParallel()) return;
+    setBusy(true);launchFeedback('recovery_checking');
+    try {
+      const result=await parallelApi.resolveParallelAttempt({...recoveryDependencies(),readProject:id=>request(projectPath(id)+'/final-parallel-check','POST',{
+        expected_actor_id:context.profile.user_id})});
+      if(result.state!=='resolved') throw new Error('not confirmed');
+      dirty=false;setBusy(false);window.location.replace(projectLink(result.projectId));
+    } catch {launchFeedback('recovery_unconfirmed',true);} finally {setBusy(false);}
+  }
 
   const personList = () => detail?.people ?? context.people ?? [];
   const who = id => {
@@ -823,7 +1017,19 @@ function initialize() {
   function setFeedback(message = '', error = false, target = feedback) {
     target.dataset.error = String(error);
     target.setAttribute('role', error ? 'alert' : 'status');
-    target.textContent = message;
+    const keys = {
+      'กำลังบันทึก…':'saving',
+      'ข้อมูลเปลี่ยนแล้ว กรุณาโหลดสถานะล่าสุด ข้อความที่กรอกจะยังอยู่':'staleDraft',
+      'กรุณากรอกเหตุผลหรือรายละเอียด':'actionReasonRequired',
+      'กรุณากรอกข้อความที่ต้องส่ง':'actionTextRequired',
+      'กรุณาระบุลิงก์ http หรือ https':'actionLinkRequired',
+      'กรุณาแนบไฟล์หลักฐาน':'actionEvidenceRequired',
+      'แนบไฟล์ได้สูงสุด 20 ไฟล์ต่อฉบับรวมวิดีโอ':'actionFileCount',
+      'ขั้นตอนหรือรายการตรวจนี้สิ้นสุดแล้ว ปิดหน้าต่างเพื่อดูสถานะล่าสุด':'actionEnded'
+    };
+    const key = keys[message];
+    if (key) target.innerHTML = '<span data-i18n="'+key+'">'+esc(message)+'</span>';
+    else target.textContent = message;
   }
 
   function showError(error, target = feedback) {
@@ -838,8 +1044,8 @@ function initialize() {
 
   function errorList(errors) {
     return '<ul class="wf-errors">' + errors.map(error => '<li>'
-      + (error.field ? '<strong>' + esc(fieldName(error.field)) + '</strong> · ' : '')
-      + esc(validationText[error.message] ?? error.message) + '</li>').join('') + '</ul>';
+      + (error.field ? '<strong>' + validationFieldMarkup(error.field) + '</strong> · ' : '')
+      + validationMessageMarkup(error.message) + '</li>').join('') + '</ul>';
   }
 
   function draftMarkup() {
@@ -953,12 +1159,17 @@ function initialize() {
 
   function render() {
     heading.textContent = settings ? 'ตั้งค่ากำหนดส่งโครงการ' : detail?.title || (newDraft ? 'สร้างโครงการ' : 'โครงการอนุมัติ');
+    if(parallelLaunch){heading.dataset.i18n='parallel_heading';heading.textContent=launchText('heading');}
+    else delete heading.dataset.i18n;
     const links = [];
-    if (projectId || settings || newDraft) links.push('<a class="wf-action-link" href="/workflows.html">รายการโครงการ</a>');
-    if (!projectId && context.can_create && !newDraft) links.push('<a class="wf-action-link" href="/workflows.html?new=1">+ สร้างโครงการ</a>');
-    if (context.can_settings && !settings) links.push('<a class="wf-action-link" href="/workflows.html?settings=1">ตั้งค่ากำหนดส่ง</a>');
-    if (!projectId && context.can_create && !newDraft) links.push('<a class="wf-action-link" href="/workflows-templates.html">แม่แบบงานและการมอบหมาย</a>');
-    if (detail) links.push(button('โหลดสถานะล่าสุด', 'reload'));
+    if (projectId || settings || newDraft) links.push(parallelLaunch
+      ? '<a class="wf-action-link" href="/workflows.html">'+launchLabel('all_projects')+'</a>'
+      : projectNavLabels().allProjects);
+    if (!projectId && context.can_create && !newDraft) links.push(projectNavLabels().create);
+    if (context.can_settings && !settings) links.push('<a class="wf-action-link" href="/workflows.html?settings=1">'+launchLabel('settings')+'</a>');
+    if (!projectId && context.can_create && !newDraft) links.push(projectNavLabels().templates);
+    if(!projectId && !newDraft && canLaunchParallel()) links.push('<a class="wf-action-link" href="/workflows.html?launch=1">'+launchLabel('heading')+'</a>');
+    if (detail) links.push(projectNavLabels().reload);
     nav.innerHTML = links.join('');
     byId('wf-planner').hidden = context.profile.planner_role === 'none' || context.profile.planner_tabs?.length === 0;
     if (settings) {
@@ -968,6 +1179,12 @@ function initialize() {
           + policyFields(defaults, 'wf-settings-holidays')
           + '<div class="row"><button type="submit" class="primary">บันทึกค่าเริ่มต้น</button></div></form>'
         : '<p>บัญชีนี้ไม่มีสิทธิ์ตั้งค่ากำหนดส่ง</p>';
+    } else if(parallelLaunch) {
+      content.innerHTML=parallelLaunchMarkup();
+      const form=byId('wf-final-parallel');if(form?.elements.lanes) {
+        if(parallelRestore) {restoreParallelForm(form,parallelRestore);parallelRestore=undefined;}
+        else syncParallelRoles(form);
+      }
     } else if (draft && (!detail || detail.status === 'draft' && detail.capabilities.plan)) {
       content.innerHTML = draftMarkup() + (detail ? timeline(detail, titleFor, who) : '');
       renderPreview();
@@ -978,9 +1195,7 @@ function initialize() {
         : linked?.task.kind === 'extension'
         ? projectActions(detail, who, context.profile.user_id, linked.stage.id)
         : hasLinkedTask
-          ? '<section class="wf-panel wf-stack"><h2 id="wf-linked-task" tabindex="-1">' + esc(linked?.stage.title ?? 'เปิดงานนี้ไม่ได้') + '</h2>'
-            + (linked?.reviewHref ? '<a id="wf-linked-review" href="' + esc(linked.reviewHref) + '">เปิดหน้า Review วิดีโอและคอมเมนต์</a>'
-              : linked ? '<div id="wf-linked-action"></div>' : '<p>งานนี้ไม่มีในคิวของบัญชีปัจจุบันแล้ว</p>') + '</section>'
+          ? linkedTaskPanel(linked)
           : projectActions(detail, who, context.profile.user_id);
       const plan = detail.plan ? actions + publishedPlan(detail, titleFor, who)
         : '<section class="wf-panel wf-stack"><h2>แบบร่าง</h2>' + readable(detail.config?.brief) + '</section>';
@@ -1010,20 +1225,7 @@ function initialize() {
       content.innerHTML = '<p>บัญชีนี้ไม่มีสิทธิ์สร้างโครงการ</p>';
     } else {
       const projects = list?.projects ?? [];
-      const cursor = listCursors.at(-1);
-      const canNext = list?.has_more && validId(list.next_cursor) && list.next_cursor !== cursor;
-      content.innerHTML = '<section class="wf-panel wf-stack" aria-labelledby="wf-list-page">'
-        + '<h2 id="wf-list-page" tabindex="-1">หน้ารายการโครงการ</h2>'
-        + (projects.length ? '<ul class="wf-ledger">' + projects.map(project => '<li><div class="wf-stage-header">'
-          + '<a href="' + esc(projectLink(project.id)) + '"><strong>' + esc(project.title) + '</strong></a>'
-          + statusLabel(project.status) + '</div><p class="muted">เริ่ม ' + displayDate(project.starts_on)
-          + ' · ส่งมอบ ' + displayDate(project.delivery_on) + '</p></li>').join('') + '</ul>'
-          : '<p class="muted">ไม่มีโครงการในหน้านี้</p>')
-        + '<nav class="row" aria-label="เปลี่ยนหน้ารายการโครงการ">'
-        + button('ก่อนหน้า', 'list-previous', listCursors.length === 1 ? 'disabled' : '')
-        + '<span class="muted">หน้า ' + listCursors.length + ' · สูงสุด 50 โครงการต่อหน้า'
-        + (Number.isFinite(list?.total_projects) ? ' · ทั้งหมด ' + esc(list.total_projects) + ' โครงการ' : '') + '</span>'
-        + button('ถัดไป', 'list-next', canNext ? '' : 'disabled') + '</nav></section>';
+      content.innerHTML = projectListMarkup(projects,list,listCursors);
     }
     const quota = capacityMarkup(detail);
     if (quota) content.insertAdjacentHTML('afterbegin', quota);
@@ -1200,7 +1402,12 @@ function initialize() {
         if (!validId(projectId)) throw new Error('รหัสโครงการไม่ถูกต้อง');
         adoptDetail(await request(projectPath(projectId)));
       } else {
-        if (settings) defaults = structuredClone(context.defaults);
+        if(parallelLaunch) {
+          if(canLaunchParallel()) {
+            try {parallelApi=await import('./planner-parallel-launch.js');parallelRecovery=await parallelApi.inspectParallelAttempt(recoveryDependencies());}
+            catch {parallelRecovery={state:'unavailable'};}
+          }
+        } else if (settings) defaults = structuredClone(context.defaults);
         else if (newDraft && context.can_create) {
           if (templateCopy && !validId(templateCopy)) throw new Error('ไม่พบแม่แบบ กรุณาเลือกใหม่');
           const copied = templateCopy && JSON.parse(window.sessionStorage.getItem('wf-template:' + templateCopy));
@@ -1232,8 +1439,13 @@ function initialize() {
       });
     } catch (error) {
       content.removeAttribute('aria-busy');
-      content.innerHTML = '<p>เปิดหน้านี้ไม่สำเร็จ</p><div>' + button('ลองโหลดอีกครั้ง', 'boot') + '</div>';
-      showError(error);
+      if(parallelLaunch) {
+        content.innerHTML='<p role="alert">'+launchLabel('service_unavailable')+'</p><button type="button" data-wf="boot">'+launchLabel('reload_page')+'</button>';
+        showLaunchError(error);
+      } else {
+        content.innerHTML = '<p>เปิดหน้านี้ไม่สำเร็จ</p><div>' + button('ลองโหลดอีกครั้ง', 'boot') + '</div>';
+        showError(error);
+      }
     }
   }
 
@@ -1450,13 +1662,13 @@ function initialize() {
     } else if (type === 'submit' && capabilities.submit && live?.status === 'assigned') {
       title = 'ส่งงาน · ' + stage.title;
       save = 'ยืนยันส่งงาน';
-      body = '<p>ฉบับที่ส่งแต่ละครั้งจะถูกเก็บไว้เป็นหลักฐานสำหรับตรวจงาน</p>'
+      body = '<p data-i18n="submitNote">ฉบับที่ส่งแต่ละครั้งจะถูกเก็บไว้เป็นหลักฐานสำหรับตรวจงาน</p>'
         + notes(stage.submission_kind === 'text' ? 'ข้อความ / Plot' : 'ข้อความประกอบ', 'body', stage.submission_kind === 'text')
         + field(stage.submission_kind === 'link' ? 'ลิงก์อ้างอิง (http หรือ https)' : 'ลิงก์ประกอบ (ไม่บังคับ)',
           '<input type="url" name="link" maxlength="4096"' + (stage.submission_kind === 'link' ? ' required' : '') + '>',
           stage.submission_kind === 'link')
         + (stage.submission_kind === 'link'
-          ? '<p class="muted">แนบไฟล์สำเนาที่เก็บไว้สำหรับอนุมัติ เช่น เอกสารส่งออกหรือวิดีโอพร็อกซี</p>' : '')
+          ? '<p class="muted" data-i18n="retainedCopyHelp">แนบไฟล์สำเนาที่เก็บไว้สำหรับอนุมัติ เช่น เอกสารส่งออกหรือวิดีโอพร็อกซี</p>' : '')
         + (stage.review_video ? field('วิดีโอ Draft สำหรับ Review',
           '<input type="file" name="review_video" accept="video/mp4,.mp4" required aria-describedby="wf-review-video-help">', true)
           + '<p class="muted" id="wf-review-video-help">MP4/H.264 สูงสุด 2 GiB · ระบบจะตรวจ codec ก่อนเปิดรอบ Review</p>'
@@ -1467,13 +1679,13 @@ function initialize() {
           + (stage.review_video ? MIME.filter(type => !type.startsWith('video/')) : MIME).join(',')
           + '" aria-describedby="wf-file-limit"'
           + (stage.submission_kind === 'text' || stage.review_video ? '' : ' required') + '>', stage.submission_kind !== 'text' && !stage.review_video)
-        + '<p class="muted" id="wf-file-limit">' + fileHelp + '</p>';
+        + '<p class="muted" id="wf-file-limit" data-i18n="fullFileHelp">' + fileHelp + '</p>';
     } else if (['approve', 'return'].includes(type) && capabilities.review && slot && stage.review_video !== true &&
       !reviewLinkForSubmission(detail.id, stage.id, live.submissions.find(item => item.id === round.revision_id))) {
       title = type === 'approve' ? 'อนุมัติฉบับที่ส่ง' : 'ส่งฉบับกลับแก้ไข';
       save = title;
       body = revisionCard(live.submissions.find(item => item.id === round.revision_id), detail.id, stage.id)
-        + (type === 'return' ? notes('เหตุผลที่ส่งกลับ') : '<p>ขั้นตอนจะผ่านเมื่อผู้ตรวจที่กำหนดอนุมัติครบทุกคน</p>');
+        + (type === 'return' ? notes('เหตุผลที่ส่งกลับ') : '<p data-i18n="reviewRule">ขั้นตอนจะผ่านเมื่อผู้ตรวจที่กำหนดอนุมัติครบทุกคน</p>');
     } else if (type === 'replace' && capabilities.replace && slot) {
       title = 'เปลี่ยนผู้ตรวจ · ' + who(slot.reviewer_id);
       save = 'ยืนยันเปลี่ยนผู้ตรวจ';
@@ -1501,8 +1713,18 @@ function initialize() {
     }
     if (!title) return;
     action = { type, stageId: stage?.id, roundId: round?.id, slotId, reviewerId: slot?.reviewer_id, extensionId: extension?.id };
-    byId('wf-dialog-title').textContent = title;
-    byId('wf-dialog-save').textContent = save;
+    const dialogTitle = byId('wf-dialog-title');
+    const dialogSave = byId('wf-dialog-save');
+    delete dialogTitle.dataset.i18n;
+    delete dialogSave.dataset.i18n;
+    if (type === 'submit') dialogTitle.innerHTML = '<span data-i18n="submit">ส่งงาน</span> · ' + esc(stage.title);
+    else {
+      dialogTitle.textContent = title;
+      if (type === 'approve' || type === 'return') dialogTitle.dataset.i18n = type === 'approve' ? 'approveRevision' : 'returnRevision';
+    }
+    dialogSave.textContent = save;
+    if (type === 'submit') dialogSave.dataset.i18n = 'confirmSubmit';
+    if (type === 'approve' || type === 'return') dialogSave.dataset.i18n = type === 'approve' ? 'approveRevision' : 'returnRevision';
     byId('wf-dialog-save').disabled = false;
     dialogContent.innerHTML = body;
     setFeedback('', false, dialogFeedback);
@@ -1527,7 +1749,7 @@ function initialize() {
     if (needsReload) { showError(new Error(''), dialogFeedback); return; }
     const data = new FormData(dialogForm);
     const { type, stageId, roundId, slotId, extensionId } = action;
-    const reason = String(data.get('reason') ?? '').trim();
+    const reason = String(data.get('reason') ?? '');
     let sending = false;
     setBusy(true);
     setFeedback('กำลังบันทึก…', false, dialogFeedback);
@@ -1535,16 +1757,16 @@ function initialize() {
       validateActiveAction(action);
       let payload = {};
       let command = type;
-      if (['return', 'replace', 'request-extension', 'decide-extension', 'blocker'].includes(type) && !reason) {
+      if (['return', 'replace', 'request-extension', 'decide-extension', 'blocker'].includes(type) && !reason.trim()) {
         throw new Error('กรุณากรอกเหตุผลหรือรายละเอียด');
       }
       if (type === 'submit') {
-        const { stage, live } = currentStage(detail);
-        const body = String(data.get('body') ?? '').trim();
-        const link = String(data.get('link') ?? '').trim();
+        const { stage, live } = currentStage(detail, stageId);
+        const body = String(data.get('body') ?? '');
+        const link = String(data.get('link') ?? '');
         const selected = [...dialogForm.elements.artifacts.files];
         const reviewFile = stage.review_video ? dialogForm.elements.review_video.files[0] : null;
-        if (stage.submission_kind === 'text' && !body) throw new Error('กรุณากรอกข้อความที่ต้องส่ง');
+        if (stage.submission_kind === 'text' && !body.trim()) throw new Error('กรุณากรอกข้อความที่ต้องส่ง');
         if ((link || stage.submission_kind === 'link') && !webLink(link)) throw new Error('กรุณาระบุลิงก์ http หรือ https');
         if (stage.submission_kind !== 'text' && !stage.review_video && !selected.length) throw new Error('กรุณาแนบไฟล์หลักฐาน');
         if (selected.length > (reviewFile ? 19 : 20)) throw new Error('แนบไฟล์ได้สูงสุด 20 ไฟล์ต่อฉบับรวมวิดีโอ');
@@ -1610,9 +1832,7 @@ function initialize() {
     } catch (error) {
       showError(error, dialogFeedback);
       if (sending && type === 'submit' && (!error.status || error.status >= 500)) {
-        dialogFeedback.insertAdjacentHTML('beforeend',
-          '<p>ยังยืนยันผลการส่งไม่ได้ กดส่งอีกครั้งด้วยข้อมูลเดิม หรือโหลดสถานะล่าสุดเพื่อตรวจผล</p>'
-          + button('โหลดสถานะล่าสุด', 'reload'));
+        dialogFeedback.insertAdjacentHTML('beforeend',uncertainSubmitGuidance());
       }
     } finally {
       setBusy(false);
@@ -1665,6 +1885,11 @@ function initialize() {
   document.addEventListener('input', event => {
     const target = event.target;
     const id = target.closest('form')?.id;
+    if(id==='wf-final-parallel' && parallelRecovery.state==='none') {
+      dirty=true;
+      if(target.name==='lanes') syncParallelRoles(target.closest('form'));
+      return;
+    }
     const edited = id === 'wf-draft' ? draft : id === 'wf-settings' ? defaults : null;
     if (id==='wf-draft' && target.id==='wf-graph-mode') {
       draft.stage_flow=target.checked?'dependencies':'linear';
@@ -1700,12 +1925,16 @@ function initialize() {
     else if (command === 'list-next' || command === 'list-previous') changeListPage(command === 'list-next');
     else if (command.startsWith('open-')) openDialog(command.slice(5), control);
     else if (command === 'preview') schedulePreview(0);
+    else if (command === 'parallel-resolve') resolveParallel();
     else if (command === 'accept-short-window') {
       if(acceptShortWindow(draft,preview)){dirty=true;render();schedulePreview(0);}
     }
     else changeDraft(command, control);
   });
-  content.addEventListener('submit', saveEditor);
+  content.addEventListener('submit', event=>{
+    if(event.target.id==='wf-final-parallel') return launchParallel(event);
+    return saveEditor(event);
+  });
   dialogForm.addEventListener('submit', submitDialog);
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   dialog.addEventListener('close', () => { action = undefined; clearTimeout(extensionTimer); ++extensionPreviewGeneration; });
@@ -1715,7 +1944,8 @@ function initialize() {
     event.returnValue = '';
   });
   window.addEventListener('uat:sign-in-required', () => {
-    showError(new Error('หมดเวลาเข้าสู่ระบบ ข้อมูลที่กรอกยังอยู่ในหน้านี้ เปิดงานของฉันในแท็บใหม่เพื่อเข้าสู่ระบบอีกครั้ง'));
+    if(parallelLaunch) launchFeedback('session_expired',true);
+    else showError(new Error('หมดเวลาเข้าสู่ระบบ ข้อมูลที่กรอกยังอยู่ในหน้านี้ เปิดงานของฉันในแท็บใหม่เพื่อเข้าสู่ระบบอีกครั้ง'));
   });
   boot();
 }
