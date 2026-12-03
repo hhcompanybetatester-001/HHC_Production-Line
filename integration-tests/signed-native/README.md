@@ -27,7 +27,7 @@ attestation.
 The session adapter is injected with its own restricted DB connection and a
 mandatory quarantine callback. An uncertain commit is not a success: close
 the owned gateway and keeper, reconcile the exact session while closed, then
-reopen only after independent readback. Runner issuer `89db431` can swallow
+reopen only after independent readback. Runner issuer `08ec88b` can swallow
 notification errors, so an independent owner/watchdog must also enforce closure.
 Secrets are accepted only through owner-controlled process memory, inherited
 environment or current-user DPAPI, never through argv, logs, chat, or Git.

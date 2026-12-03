@@ -75,7 +75,7 @@ test('wrong connected database is rejected before reading fixture rows',async()=
 });
 test('the current runner tuple still requires explicit ownership attestation',async()=>{
   const ownedTarget={...target,issuer:'http://127.0.0.1:60855/auth/v1/simulated',sourcePort:60856,hubPort:60854,
-    issuerPin:'89db431970e27aab67bfed9793deb3ba9be140ea',issuerOwner:'integration-runner'};
+    issuerPin:'08ec88b3b80ef6a3dab230c2034dff99f6216fd3',issuerOwner:'integration-runner'};
   let connected=0,closed=0;
   const options={target:ownedTarget,allowedSubjects:[member],connect:async()=>{connected++;},assertOwned:async()=>false,quarantine:async()=>{closed++;return true;},now:()=>2000000000};
   const store=createSignedFixtureSessionStore(options);await assert.rejects(store.create(record),/fixture_target_invalid/);

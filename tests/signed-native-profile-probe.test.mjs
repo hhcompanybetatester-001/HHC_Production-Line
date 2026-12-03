@@ -44,7 +44,7 @@ test('unowned or reserved targets fail before issuing any credential',async()=>{
   let issued=false;const options={target:{...target,sourcePort:58067},key,issue:async()=>{issued=true;},revoke:async()=>{},cleanup:async()=>true,assertOwned:async()=>true};
   await assert.rejects(runSignedNativeProbe(options),/invalid_fixture_port/);assert.equal(issued,false);
   options.target={...target,issuerPort:60855};await assert.rejects(runSignedNativeProbe(options),/invalid_fixture_port/);assert.equal(issued,false);
-  options.target={...target,issuerPort:60855,sourcePort:60856,hubPort:60854,issuerPin:'89db431970e27aab67bfed9793deb3ba9be140ea',issuerOwner:'integration-runner'};
+  options.target={...target,issuerPort:60855,sourcePort:60856,hubPort:60854,issuerPin:'08ec88b3b80ef6a3dab230c2034dff99f6216fd3',issuerOwner:'integration-runner'};
   options.assertOwned=async()=>false;await assert.rejects(runSignedNativeProbe(options),/fixture_target_unowned/);assert.equal(issued,false);
   options.target={...options.target,issuerPin:'wrong'};await assert.rejects(runSignedNativeProbe(options),/invalid_fixture_port/);assert.equal(issued,false);
   options.target=target;options.assertOwned=async()=>false;

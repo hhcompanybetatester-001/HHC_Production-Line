@@ -54,7 +54,7 @@ export async function runSignedNativeProbe({target,key,issue,revoke,cleanup,asse
     target.issuerMode!=='simulated-not-gotrue'||typeof issue!=='function'||typeof revoke!=='function'||typeof cleanup!=='function'||typeof assertOwned!=='function'||
     !Buffer.isBuffer(key)||key.length<32||typeof fetchImpl!=='function'||typeof now!=='function') fail('fixture_config_invalid');
   const owned608=target.issuerPort===60855&&target.sourcePort===60856&&target.hubPort===60854&&
-    target.issuerPin==='89db431970e27aab67bfed9793deb3ba9be140ea'&&target.issuerOwner==='integration-runner';
+    target.issuerPin==='08ec88b3b80ef6a3dab230c2034dff99f6216fd3'&&target.issuerOwner==='integration-runner';
   const ports=[localPort(target.issuerPort,owned608),localPort(target.sourcePort,owned608),localPort(target.restPort)];
   if(new Set(ports).size!==ports.length)fail('fixture_target_unowned');
   let owned=false;try {owned=await assertOwned(target)===true;} catch {fail('fixture_target_unowned');}

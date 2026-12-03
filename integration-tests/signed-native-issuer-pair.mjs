@@ -11,7 +11,7 @@ import { createSignedFixtureSessionStore } from './signed-native-session-store.m
 const issuerFile=process.env.PL_SYNTHETIC_ISSUER_SOURCE;
 if(!issuerFile) throw Error('synthetic_issuer_source_required');
 const bytes=await readFile(issuerFile);
-if(createHash('sha256').update(bytes).digest('hex')!=='d712ef527a9caa127ca04cfdc07cfb14b2ed276aad7feafbc9cf12936bacc020') throw Error('synthetic_issuer_source_mismatch');
+if(createHash('sha256').update(bytes).digest('hex')!=='d3dba25bc1f7591b33528d0a6713c1771b828fd1424f8e369cc371811809b841') throw Error('synthetic_issuer_source_mismatch');
 const {createFixtureIssuer}=await import(pathToFileURL(issuerFile).href);
 const now=2000000000;
 function fixture({breakCreate=false}={}) {

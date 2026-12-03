@@ -10,7 +10,7 @@ function validPort(port,allowOwned608=false) { return Number.isInteger(port)&&po
 export function createSignedFixtureSessionStore({target,allowedSubjects,connect,assertOwned,quarantine,now=()=>Math.floor(Date.now()/1000)}={}) {
   const issuerPort=Number(issuerShape.exec(target?.issuer||'')?.[1]);
   const owned608=issuerPort===60855&&target?.sourcePort===60856&&target?.hubPort===60854&&
-    target?.issuerPin==='89db431970e27aab67bfed9793deb3ba9be140ea'&&target?.issuerOwner==='integration-runner';
+    target?.issuerPin==='08ec88b3b80ef6a3dab230c2034dff99f6216fd3'&&target?.issuerOwner==='integration-runner';
   if(!target||!databaseName.test(target.database||'')||!validPort(target.port)||!validPort(issuerPort,owned608)||issuerPort===target.port||
      !Array.isArray(allowedSubjects)||!allowedSubjects.length||allowedSubjects.some(value=>!uuid.test(value))||
      typeof connect!=='function'||typeof assertOwned!=='function'||typeof quarantine!=='function'||typeof now!=='function') fail('fixture_target_invalid');

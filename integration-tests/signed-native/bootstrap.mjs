@@ -20,7 +20,7 @@ const normalizedPath = value => win32.normalize(value).replace(/[\\/]+$/,'').toL
 function validTarget(target) {
   const issuerPort = Number(issuerPattern.exec(target?.issuer || '')?.[1]);
   const owned608 = issuerPort===60855 && target?.sourcePort===60856 && target?.hubPort===60854 &&
-    target?.issuerPin==='89db431970e27aab67bfed9793deb3ba9be140ea' && target?.issuerOwner==='integration-runner';
+    target?.issuerPin==='08ec88b3b80ef6a3dab230c2034dff99f6216fd3' && target?.issuerOwner==='integration-runner';
   return target?.host === '127.0.0.1' && safePort(target?.port) && safePort(issuerPort,owned608) &&
     issuerPort !== target.port && dbPattern.test(target.database || '') &&
     typeof target.dataDirectory === 'string' && win32.isAbsolute(target.dataDirectory) &&
