@@ -104,8 +104,9 @@ function dependencies(overrides = {}) {
   };
 }
 
-function request(path, { method = 'GET', authorization = `Bearer ${token}`, body } = {}) {
-  return new Request(origin + path, { method, headers: authorization ? { authorization } : {}, body,
+function request(path, { method = 'GET', authorization = `Bearer ${token}`, body, taskTitles } = {}) {
+  return new Request(origin + path, { method, headers: { ...(authorization ? { authorization } : {}),
+    ...(taskTitles ? { 'X-Hamhang-Task-Titles': taskTitles } : {}) }, body,
     ...(body instanceof ReadableStream ? { duplex: 'half' } : {}) });
 }
 
@@ -128,7 +129,6 @@ test('Hub active projection uses current native and actionable workflow tasks wi
   ]);
   assert.deepEqual(page.items[1], {
     id: `workflow:work:${project}:${stage}`, source: 'workflow_work', title: 'ส่งงาน · เรียบเรียง',
-    stageTitle: 'เรียบเรียง',
     description: 'โครงการตัวอย่าง — ทำงานตามบรีฟ', assignedBy: null, assignedAt: '2026-11-28T02:00:00Z', dueAt: null,
     plannedOn: '2026-12-01', done: false, myChecked: null, myCheckedAt: null,
     status: 'active', completedAt: null, canReopen: false, sourceVersion: 4,
@@ -137,11 +137,85 @@ test('Hub active projection uses current native and actionable workflow tasks wi
     revisedDueOn: null, submissionId: null, previousSubmissionId:null, revision: null,
     roundId: null, previousRoundId:null, slotId: null,
   });
-  assert.equal(Object.hasOwn(page.items[0], 'stageTitle'), false);
-  assert.equal(page.items[2].stageTitle, 'ตรวจงาน');
-  assert.equal(page.items[3].stageTitle, 'อนุมัติขยายเวลา');
   assert(calls.every(call => call.token === token));
   assert(!calls.some(call => call.name === 'tasks_completed'));
+});
+
+test('stage-v1 is opt-in and keeps native tasks and workflow identities unchanged', async () => {
+  const { deps } = dependencies();
+  const legacy = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, deps);
+  const compact = await hubSourceApi(request('/api/hub/tasks?view=active&page=1', { taskTitles: 'stage-v1' }), env, deps);
+  assert.equal(legacy.status, 200);
+  assert.equal(compact.status, 200);
+  assert.equal(legacy.headers.get('X-Hamhang-Task-Titles'), null);
+  assert.equal(compact.headers.get('X-Hamhang-Task-Titles'), 'stage-v1');
+  assert.equal(compact.headers.get('cache-control'), 'no-store');
+  const old = await legacy.json(), next = await compact.json();
+  assert.deepEqual(next.items[0], old.items[0]);
+  assert.deepEqual(next.items.slice(1).map(item => item.title), ['เรียบเรียง', 'ตรวจงาน', 'อนุมัติขยายเวลา']);
+  assert.deepEqual(next.items.slice(1).map(item => item.taskKind), ['work', 'review', 'extension']);
+  for (let index = 1; index < next.items.length; index++) {
+    const { title: nextTitle, ...nextRest } = next.items[index];
+    const { title: oldTitle, ...oldRest } = old.items[index];
+    assert.deepEqual(nextRest, oldRest);
+  }
+  assert(Buffer.byteLength(JSON.stringify(next)) <= Buffer.byteLength(JSON.stringify(old)));
+  const unknown = await hubSourceApi(request('/api/hub/tasks?view=active&page=1', { taskTitles: 'stage-v2' }), env, deps);
+  assert.equal(unknown.headers.get('X-Hamhang-Task-Titles'), null);
+  assert.deepEqual(await unknown.json(), old);
+});
+
+test('stage-v1 supports detail, completed and missing or blank source labels', async () => {
+  const reply = structuredClone(workflowListPage);
+  reply.production_tasks_v2.active[0].title = null;
+  reply.production_tasks_v2.active[1].title = '   ';
+  delete reply.production_tasks_v2.active[2].title;
+  const { deps } = dependencies({ replies: { tasks: { tasks: [] }, workflow_list: reply } });
+  const response = await hubSourceApi(request('/api/hub/tasks?view=active&page=1', { taskTitles: 'stage-v1' }), env, deps);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).items.map(item => item.title), [null, '', null]);
+  const completed = await hubSourceApi(request('/api/hub/tasks?view=completed&page=1', { taskTitles: 'stage-v1' }), env, deps);
+  assert.equal(completed.headers.get('X-Hamhang-Task-Titles'), 'stage-v1');
+  assert.equal((await completed.json()).items[0].title, 'เรียบเรียง');
+  const detail = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent(`workflow:review:${round}:${slot}`), { taskTitles: 'stage-v1' }), env, deps);
+  assert.equal(detail.headers.get('X-Hamhang-Task-Titles'), 'stage-v1');
+  assert.equal((await detail.json()).title, '');
+});
+
+test('stage-v1 retains all labels on a full bounded workflow page without increasing JSON bytes', async () => {
+  const reply = structuredClone(workflowListPage);
+  reply.production_tasks_v2.active = Array.from({ length: 20 }, (_, index) => ({
+    ...workflowPage.tasks[0],
+    stage_id: `20000000-0000-4000-8000-${String(index + 10).padStart(12, '0')}`,
+    title: 'ก'.repeat(100), clip_title: 'ข'.repeat(100), brief: 'ค'.repeat(500),
+  }));
+  const { deps } = dependencies({ replies: { tasks: { tasks: [] }, workflow_list: reply } });
+  const legacy = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, deps);
+  const compact = await hubSourceApi(request('/api/hub/tasks?view=active&page=1', { taskTitles: 'stage-v1' }), env, deps);
+  assert.equal(legacy.status, 200);
+  assert.equal(compact.status, 200);
+  const oldText = await legacy.text(), nextText = await compact.text();
+  assert(Buffer.byteLength(nextText) <= Buffer.byteLength(oldText));
+  assert(Buffer.byteLength(nextText) <= 64 * 1024);
+  const old = JSON.parse(oldText), next = JSON.parse(nextText);
+  assert.equal(next.items.length, 20);
+  assert(next.items.every(item => item.title === 'ก'.repeat(79) && item.responsibilityActorId === actor));
+  assert.deepEqual(next.items.map(item => item.id), old.items.map(item => item.id));
+});
+
+test('stage-v1 title fits the exact legacy JSON byte budget for escaped and Unicode text', async () => {
+  for (const label of ['ก'.repeat(100), '😀'.repeat(100), '"\\'.repeat(150), '  A\u0001 B  ', null, '   ']) {
+    const reply = structuredClone(workflowListPage);
+    reply.production_tasks_v2.active = [{ ...workflowPage.tasks[0], title: label }];
+    const { deps } = dependencies({ replies: { tasks: { tasks: [] }, workflow_list: reply } });
+    const legacy = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, deps);
+    const compact = await hubSourceApi(request('/api/hub/tasks?view=active&page=1', { taskTitles: 'stage-v1' }), env, deps);
+    const oldText = await legacy.text(), nextText = await compact.text();
+    assert.equal(legacy.status, 200);
+    assert.equal(compact.status, 200);
+    assert(Buffer.byteLength(nextText) <= Buffer.byteLength(oldText));
+    assert.deepEqual(JSON.parse(nextText).items.map(item => item.id), JSON.parse(oldText).items.map(item => item.id));
+  }
 });
 
 test('Hub retains legacy linear workflow rows and prefers v2 on an exact typed ID',async()=>{
@@ -155,8 +229,6 @@ test('Hub retains legacy linear workflow rows and prefers v2 on an exact typed I
   let page=await response.json();
   assert.equal(page.total,1);
   assert.equal(page.items[0].id,`workflow:work:${project}:${stage}`);
-  assert.equal(page.items[0].title,'ส่งงาน · Legacy stage');
-  assert.equal(page.items[0].stageTitle,'Legacy stage');
   assert.equal(page.items[0].stageType,null);
   assert.equal(page.items[0].clipTitle,'Legacy clip');
   const withV2=structuredClone(reply);
@@ -166,29 +238,6 @@ test('Hub retains legacy linear workflow rows and prefers v2 on an exact typed I
   page=await response.json();
   assert.equal(page.total,1);
   assert.equal(page.items[0].stageType,'video_pod');
-});
-
-test('workflow stage title uses existing display normalization and is optional', async () => {
-  const reply = structuredClone(workflowListPage);
-  reply.production_tasks_v2.active[0].title = '  A\u0001 B  ';
-  reply.production_tasks_v2.active[1].title = 'ก'.repeat(100);
-  delete reply.production_tasks_v2.active[2].title;
-  const { deps } = dependencies({ replies: { tasks: { tasks: [] }, workflow_list: reply } });
-  const response = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, deps);
-  assert.equal(response.status, 200);
-  const { items } = await response.json();
-  assert.equal(items[0].stageTitle, 'A  B');
-  assert.equal(items[0].title, 'ส่งงาน ·   A  B');
-  assert.equal(items[1].stageTitle, 'ก'.repeat(80));
-  assert.equal(Object.hasOwn(items[2], 'stageTitle'), false);
-  assert.equal(items[2].id, `workflow:extension:${extension}`);
-
-  reply.production_tasks_v2.active[0].title = null;
-  reply.production_tasks_v2.active[1].title = '   ';
-  const unavailable = dependencies({ replies: { tasks: { tasks: [] }, workflow_list: reply } });
-  const next = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, unavailable.deps);
-  assert.equal(next.status, 200);
-  assert((await next.json()).items.every(item => !Object.hasOwn(item, 'stageTitle')));
 });
 
 test('Hub completed projection keeps current-permission snapshots and excludes revoked history', async () => {
@@ -219,7 +268,7 @@ test('Hub detail re-queries current visibility for exact native and typed workfl
   const workflowResponse = await hubSourceApi(request('/api/hub/tasks/' + encodeURIComponent(workflowId)), env, current.deps);
   assert.equal(workflowResponse.status, 200);
   assert.deepEqual(await workflowResponse.json(), {
-    contractVersion:'production_tasks_v2', id: workflowId, source: 'workflow_review', title: 'ตรวจงาน · ตรวจงาน', stageTitle: 'ตรวจงาน', description: 'โครงการตัวอย่าง — ตรวจทุกเฟรม',
+    contractVersion:'production_tasks_v2', id: workflowId, source: 'workflow_review', title: 'ตรวจงาน · ตรวจงาน', description: 'โครงการตัวอย่าง — ตรวจทุกเฟรม',
     assignedBy: null, assignedAt: '2026-11-28T03:00:00Z', dueAt: null, plannedOn: '2026-12-02',
     done: false, myChecked: null, myCheckedAt: null, status: 'active', completedAt: null, canReopen: false,
     sourceVersion:4,projectId:project,stageId:stage,stageType:'video_pod',taskKind:'review',clipTitle:'โครงการตัวอย่าง',
@@ -400,30 +449,6 @@ test('Hub page keeps all twenty valid Thai descriptors inside the 64 KiB envelop
   assert.equal(page.items.length, 20);
   assert.equal(page.total, 20);
   assert(page.items.every(item => item.description.length > 0));
-});
-
-test('optional workflow stage titles do not break a full bounded page', async () => {
-  const reply = structuredClone(workflowListPage);
-  reply.production_tasks_v2.active = Array.from({ length: 20 }, (_, index) => ({
-    ...workflowPage.tasks[0],
-    stage_id: `20000000-0000-4000-8000-${String(index + 10).padStart(12, '0')}`,
-    title: 'ก'.repeat(100), clip_title: 'ข'.repeat(100), brief: 'ค'.repeat(500),
-  }));
-  const { deps } = dependencies({ replies: { tasks: { tasks: [] }, workflow_list: reply } });
-  const response = await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, deps);
-  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
-  assert((await response.clone().arrayBuffer()).byteLength <= 64 * 1024);
-  const { items } = await response.json();
-  assert.equal(items.length, 20);
-  assert(items.every(item => !Object.hasOwn(item, 'stageTitle') && item.responsibilityActorId === actor));
-  assert.deepEqual(items.map(item => item.id), reply.production_tasks_v2.active.map(task => `workflow:work:${project}:${task.stage_id}`));
-  const small = structuredClone(reply);
-  small.production_tasks_v2.active = [small.production_tasks_v2.active[0]];
-  const single = dependencies({ replies: { tasks: { tasks: [] }, workflow_list: small } });
-  const first = (await (await hubSourceApi(request('/api/hub/tasks?view=active&page=1'), env, single.deps)).json()).items[0];
-  assert.equal(first.stageTitle, 'ก'.repeat(80));
-  assert.equal(items[0].title, first.title);
-  assert.equal(items[0].responsibilityActorId, first.responsibilityActorId);
 });
 
 test('Hub page budgets JSON-escaped text without dropping a valid task page', async () => {

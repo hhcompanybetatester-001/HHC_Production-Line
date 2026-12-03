@@ -17,11 +17,12 @@ class HubSourceError extends Error {
 
 const fail = (status, code) => { throw new HubSourceError(status, code); };
 
-function json(value, status = 200) {
+function json(value, status = 200, headers = {}) {
   return Response.json(value, { status, headers: {
     'cache-control': 'no-store',
     'content-type': 'application/json; charset=utf-8',
     'x-content-type-options': 'nosniff',
+    ...headers,
   } });
 }
 
@@ -123,7 +124,7 @@ function nativeDescriptor(task, status, history) {
   };
 }
 
-function workflowDescriptor(task, status = 'active') {
+function workflowDescriptor(task, status = 'active', stageTitleMode = false) {
   if (!task || typeof task !== 'object' || Array.isArray(task)) fail(503, 'source_invalid_response');
   const project = requiredUuid(task.project_id);
   const stage = requiredUuid(task.stage_id);
@@ -152,12 +153,12 @@ function workflowDescriptor(task, status = 'active') {
   const originalDueOn = nullableDate(task.original_due_on ?? task.due_on);
   const revisedDueOn = nullableDate(task.revised_due_on);
   const completedAt = status === 'completed' ? nullableTimestamp(task.completed_at) : null;
-  const stageTitle = typeof task.title === 'string' ? boundedText(task.title, 240) : null;
+  const legacyTitle = boundedText(action + ' · ' + task.title, 240) || fail(503, 'source_invalid_response');
+  const titleLimit = encoder.encode(JSON.stringify(legacyTitle).slice(1, -1)).byteLength;
   return {
     id: requiredId(id),
     source,
-    title: boundedText(action + ' · ' + task.title, 240) || fail(503, 'source_invalid_response'),
-    ...(stageTitle ? { stageTitle } : {}),
+    title: stageTitleMode ? (typeof task.title === 'string' ? boundedText(task.title, titleLimit) : null) : legacyTitle,
     description: boundedText([task.clip_title, task.brief ?? task.deliverable].filter(Boolean).join(' — '), 2048) ?? '',
     assignedBy: null,
     assignedAt: queueAt,
@@ -294,16 +295,16 @@ function sort(items, view) {
   });
 }
 
-async function list(rpc, token, view, page, workflowEnabled, actorId) {
+async function list(rpc, token, view, page, workflowEnabled, actorId, stageTitleMode = false) {
   const native = await currentNative(rpc, token);
   let items;
   if (view === 'active') {
     const current = native.filter(task => !(task.my_checked ?? task.done)).map(task => nativeDescriptor(task, 'active'));
-    const workflows = workflowEnabled ? (await workflowTasks(rpc, token, 'active', actorId)).map(task => workflowDescriptor(task, 'active')) : [];
+    const workflows = workflowEnabled ? (await workflowTasks(rpc, token, 'active', actorId)).map(task => workflowDescriptor(task, 'active', stageTitleMode)) : [];
     items = unique([...current, ...workflows]);
   } else {
     const history = new Map((await completedHistory(rpc, token)).map(task => [requiredId(task.id), task]));
-    const workflows = workflowEnabled ? (await workflowTasks(rpc, token, 'completed', actorId)).map(task => workflowDescriptor(task, 'completed')) : [];
+    const workflows = workflowEnabled ? (await workflowTasks(rpc, token, 'completed', actorId)).map(task => workflowDescriptor(task, 'completed', stageTitleMode)) : [];
     items = unique([...workflows, ...native.filter(task => task.my_checked ?? task.done)
       .map(task => nativeDescriptor(task, 'completed', history.get(task.id)))]);
   }
@@ -318,14 +319,11 @@ async function list(rpc, token, view, page, workflowEnabled, actorId) {
     hasMore: offset + pageSize < items.length,
     items: items.slice(offset, offset + pageSize),
   };
-  if (encoder.encode(JSON.stringify(envelope)).byteLength > responseLimit) {
-    for (const item of envelope.items) delete item.stageTitle;
-    if (encoder.encode(JSON.stringify(envelope)).byteLength > responseLimit) fail(503, 'source_response_too_large');
-  }
+  if (encoder.encode(JSON.stringify(envelope)).byteLength > responseLimit) fail(503, 'source_response_too_large');
   return envelope;
 }
 
-async function resolvedTask(rpc, token, id, workflowEnabled, actorId) {
+async function resolvedTask(rpc, token, id, workflowEnabled, actorId, stageTitleMode = false) {
   const native = await currentNative(rpc, token);
   const nativeTask = native.find(task => task?.id === id);
   if (nativeTask) {
@@ -340,7 +338,7 @@ async function resolvedTask(rpc, token, id, workflowEnabled, actorId) {
       ? ['completed'] : ['active', 'completed'];
     for (const view of views) {
       for (const task of await workflowTasks(rpc, token, view, actorId)) {
-        const descriptor = workflowDescriptor(task, view);
+        const descriptor = workflowDescriptor(task, view, stageTitleMode);
         const fingerprint = JSON.stringify(task);
         const existing = rows.get(descriptor.id);
         if (existing && (existing.fingerprint !== fingerprint || JSON.stringify(existing.descriptor) !== JSON.stringify(descriptor))) {
@@ -355,8 +353,8 @@ async function resolvedTask(rpc, token, id, workflowEnabled, actorId) {
   fail(404, 'not_found');
 }
 
-async function detail(rpc, token, id, workflowEnabled, actorId) {
-  return { contractVersion: workflowContractVersion, ...(await resolvedTask(rpc, token, id, workflowEnabled, actorId)).descriptor };
+async function detail(rpc, token, id, workflowEnabled, actorId, stageTitleMode = false) {
+  return { contractVersion: workflowContractVersion, ...(await resolvedTask(rpc, token, id, workflowEnabled, actorId, stageTitleMode)).descriptor };
 }
 
 function workflowPageHref(task, id) {
@@ -497,8 +495,10 @@ export async function hubSourceApi(request, env, deps) {
       return json({ url: new URL('/hub/task/launch/' + launch.code, url.origin).href });
     }
     const workflowEnabled = Array.isArray(profile.planner_tabs) && profile.planner_tabs.includes('w');
-    if (operation.kind === 'list') return json(await list(deps.rpc, token, operation.view, operation.page, workflowEnabled, profile.user_id));
-    if (operation.kind === 'detail') return json(await detail(deps.rpc, token, operation.id, workflowEnabled, profile.user_id));
+    const stageTitleMode = request.headers.get('X-Hamhang-Task-Titles') === 'stage-v1';
+    const titleHeaders = stageTitleMode ? { 'X-Hamhang-Task-Titles': 'stage-v1' } : {};
+    if (operation.kind === 'list') return json(await list(deps.rpc, token, operation.view, operation.page, workflowEnabled, profile.user_id, stageTitleMode), 200, titleHeaders);
+    if (operation.kind === 'detail') return json(await detail(deps.rpc, token, operation.id, workflowEnabled, profile.user_id, stageTitleMode), 200, titleHeaders);
     await requireEmptyBody(request);
     if (typeof deps.issueLaunch !== 'function') fail(503, 'launch_unavailable');
     const target = await launchTarget(deps.rpc, token, operation.id, workflowEnabled, profile.user_id);
