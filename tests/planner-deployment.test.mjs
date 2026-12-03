@@ -19,7 +19,7 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
   const runtime = new Miniflare(convertV4MiniflareOptions({ workers: ['PROD', 'UAT', 'PROD_WORKFLOWS'].map(environment => ({
     name: environment,
     modulesRoot: directory,
-    modules: ['worker.mjs', 'calendar-feed.mjs', 'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
+    modules: ['worker.mjs', 'hub-sso.mjs', 'calendar-feed.mjs', 'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
       'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs', 'access-provisioning-api.mjs',
       'admin-document.mjs'].map(file => ({ type: 'ESModule', path: join(directory, file) })),
     durableObjects: { PLANNER_SYNC: { className: 'PlannerSyncHub', useSQLite: true } },
