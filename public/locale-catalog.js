@@ -14,6 +14,8 @@ export const catalog = {
   parallel_action_denied:['บัญชีนี้ไม่มีสิทธิ์ทำรายการ','This account cannot perform this action.'],
   parallel_session_expired:['หมดเวลาเข้าสู่ระบบ กรุณาเข้าสู่ระบบอีกครั้ง','Your session has expired. Sign in again.'],
   parallel_service_unavailable:['ระบบยังยืนยันผลไม่ได้ กรุณาตรวจโครงการเดิมหรือลองคำขอเดิม','The result cannot be confirmed yet. Check the original project or retry the same request.'],
+  parallel_workflow_unavailable:['ระบบเวิร์กโฟลว์ไม่พร้อมใช้งาน กรุณาลองใหม่','Workflow is unavailable. Please try again.'],
+  parallel_conflict:['ข้อมูลหรือคำขอเปลี่ยนแล้ว กรุณาตรวจสถานะก่อนดำเนินการต่อ','The information or request changed. Check its status before continuing.'],
   parallel_all_projects:['รายการโครงการ','All projects'],
   parallel_original_project:['เปิดโครงการเดิม','Open the original project'],
   parallel_recovery_changed:['สถานะคำขอเดิมเปลี่ยนแล้ว กรุณาตรวจข้อมูลก่อนกดส่งอีกครั้ง','The previous request changed. Review your information before submitting again.'],

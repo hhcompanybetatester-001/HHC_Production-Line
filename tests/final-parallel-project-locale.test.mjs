@@ -105,3 +105,27 @@ test('nested validation field labels switch languages while indexes and unknown 
   assert.equal(lang.text('validationReviewer'),'Reviewer');
   assert.match(workflows.validationFieldMarkup('stages.0.<script>'),/&lt;script&gt;/);
 });
+
+test('parallel launch and recovery errors use safe translated status messages',()=>{
+  for(const [error,options,key] of [
+    [{status:401,message:'backend secret'}, {}, 'session_expired'],
+    [{status:403,message:'backend secret'}, {}, 'action_denied'],
+    [{status:409,message:'backend secret'}, {pending:true}, 'conflict'],
+    [{status:400,message:'backend secret'}, {}, 'invalid_request'],
+    [{status:400,message:'backend secret'}, {pending:true}, 'service_unavailable'],
+    [{status:502,message:'backend secret'}, {pending:true}, 'service_unavailable'],
+    [{status:502,message:'backend secret'}, {}, 'workflow_unavailable'],
+    [{message:'backend secret'}, {recovering:true}, 'recovery_unconfirmed'],
+    [{code:'parallel_recovery_unavailable'}, {}, 'recovery_storage']
+  ]) {
+    assert.equal(workflows.parallelLaunchErrorKey(error,options),key);
+    const locale=createLocale(null);assert.notEqual(locale.text('parallel_'+key),'parallel_'+key);
+    locale.setLanguage('en');assert.notEqual(locale.text('parallel_'+key),'parallel_'+key);
+    assert.doesNotMatch(locale.text('parallel_'+key),/backend secret/);
+  }
+  const safe=workflows.parallelPreviewErrors([
+    {field:'stages.0.reviewers',message:'Select a review lead other than each assignee'},
+    {field:'stages.0.<secret>',message:'Select a review lead other than each assignee'},
+    {field:'stages.0',message:'backend secret'}]);
+  assert.equal(safe.length,1);assert.equal(safe[0].field,'stages.0.reviewers');
+});

@@ -419,6 +419,22 @@ const parallelValidationKeys = {
   'Select the same single review lead for each reviewed stage':'parallelValidationSameLead',
   'Select a review lead other than each assignee':'parallelValidationDistinctLead'
 };
+export function parallelPreviewErrors(errors) {
+  if(!Array.isArray(errors)) return [];
+  return errors.filter(item=>item && typeof item.message==='string' && Object.hasOwn(parallelValidationKeys,item.message)
+    && typeof item.field==='string' && /^(stage_flow|stages(?:\.\d+(?:\.reviewers)?)?)$/.test(item.field));
+}
+export function parallelLaunchErrorKey(error,{pending=false,recovering=false}={}) {
+  if(error?.status===401 || error?.code==='sign_in_required') return 'session_expired';
+  if(error?.status===403 || error?.code==='workflow_forbidden') return 'action_denied';
+  if(error?.status===409) return 'conflict';
+  if(typeof error?.code==='string' && error.code.startsWith('parallel_recovery_')) return recovering?'recovery_unconfirmed':'recovery_storage';
+  if(error?.code==='parallel_invalid_people') return 'invalid_people';
+  if(recovering) return 'recovery_unconfirmed';
+  if(pending) return 'service_unavailable';
+  if(error?.status===400) return 'invalid_request';
+  return 'workflow_unavailable';
+}
 export function validationMessageMarkup(message) {
   const key=Object.hasOwn(parallelValidationKeys,message) ? parallelValidationKeys[message] : undefined;
   return key ? '<span data-i18n="'+key+'">'+esc(message)+'</span>' : esc(validationText[message] ?? message);
@@ -893,13 +909,8 @@ function initialize() {
     feedback.innerHTML='<span data-i18n="parallel_'+key+'">'+esc(launchText(key))+'</span>';
   }
 
-  function showLaunchError(error) {
-    const key=error?.code==='workflow_forbidden'?'action_denied'
-      :error?.code==='sign_in_required'?'session_expired'
-      :error?.code?.startsWith('parallel_recovery_')?'recovery_storage'
-      :error?.code==='parallel_invalid_people'?'invalid_people'
-      :error?.status===400?'invalid_request':'service_unavailable';
-    launchFeedback(key,true);
+  function showLaunchError(error,options) {
+    launchFeedback(parallelLaunchErrorKey(error,options),true);
   }
 
   function syncParallelRoles(form) {
@@ -971,7 +982,8 @@ function initialize() {
         const check=await request('/workflows/preview','POST',{config:configuration});
         if(check?.valid!==true) {
           launchFeedback('invalid_request',true);
-          if(Array.isArray(check?.errors) && check.errors.length) feedback.insertAdjacentHTML('beforeend',errorList(check.errors));
+          const errors=parallelPreviewErrors(check?.errors);
+          if(errors.length) feedback.insertAdjacentHTML('beforeend',errorList(errors));
           return;
         }
       }
@@ -989,8 +1001,9 @@ function initialize() {
       }
       parallelRecovery=result;render();
     } catch(error) {
-      try {const state=await parallelApi.inspectParallelAttempt(recoveryDependencies());if(state.state!=='none'){parallelRecovery=state;render();}} catch {}
-      showLaunchError(error);
+      let pending=true;
+      try {const state=await parallelApi.inspectParallelAttempt(recoveryDependencies());pending=state.state!=='none';if(pending){parallelRecovery=state;render();}} catch {}
+      showLaunchError(error,{pending});
     } finally {setBusy(false);}
   }
 
@@ -1002,7 +1015,7 @@ function initialize() {
         expected_actor_id:context.profile.user_id})});
       if(result.state!=='resolved') throw new Error('not confirmed');
       dirty=false;setBusy(false);window.location.replace(projectLink(result.projectId));
-    } catch {launchFeedback('recovery_unconfirmed',true);} finally {setBusy(false);}
+    } catch(error) {showLaunchError(error,{recovering:true});} finally {setBusy(false);}
   }
 
   const personList = () => detail?.people ?? context.people ?? [];
@@ -1435,7 +1448,7 @@ function initialize() {
           if (projectId && next.version !== detail?.version) adoptDetail(next);
           else if (!projectId && JSON.stringify(list) !== JSON.stringify(next)) { list = next; render(); }
         },
-        onError(error) { if (!feedback.textContent) showError(error); }
+        onError(error) { if (!feedback.textContent) {if(parallelLaunch) showLaunchError(error); else showError(error);} }
       });
     } catch (error) {
       content.removeAttribute('aria-busy');

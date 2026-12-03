@@ -85,13 +85,20 @@ test('shared-target ledger sidecar covers every non-owner migration with a concr
   assert.equal(ledger.schemaVersion, 1);
   assert.equal(ledger.supabaseProject, manifest.targets.supabaseProject);
   assert.equal(ledger.skippedExistingMigration, manifest.databaseFiles[0].target);
-  assert.equal(ledger.entries.length, 45);
+  assert([45, 48].includes(ledger.entries.length));
   assert.deepEqual(ledger.entries.map(entry => entry.target), manifest.databaseFiles.slice(1).map(file => file.target));
-  assert.deepEqual(ledger.entries.slice(-3).map(entry=>entry.target),[
+  assert.deepEqual(ledger.entries.slice(42, 45).map(entry=>entry.target),[
     'supabase/migrations/20261201090034_production_line_041.sql',
     'supabase/migrations/20261202090000_production_line_042.sql',
     'supabase/migrations/20261202090100_production_line_043.sql'
   ]);
+  if (ledger.entries.length === 48) {
+    assert.deepEqual(ledger.entries.slice(45).map(entry => entry.target), [
+      'supabase/migrations/20261203110000_parallel_handoff_evidence.sql',
+      'supabase/migrations/20261203110100_parallel_engine_closed.sql',
+      'supabase/migrations/20261203110200_parallel_activation.sql',
+    ]);
+  }
   for (const [index, entry] of ledger.entries.entries()) {
     assert.equal(entry.sha256, manifest.databaseFiles[index + 1].sha256);
     assert.match(entry.phaseId, /^[0-9a-f]{64}$/);

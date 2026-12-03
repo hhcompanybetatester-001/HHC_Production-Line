@@ -13,6 +13,13 @@ const ownerName = '20261130080251_hhc_admin_owner_foundation.sql';
 const ownerSource = join(ownerRoot, 'supabase', 'migrations', ownerName);
 const sharedAuthSafetyPath = 'release/production/sql/20261130170000_shared_auth_safety.sql';
 const guardPath = 'release/production/sql/20261201052000_production_authority_guard.sql';
+const parallelOverlayPaths = [
+  'release/production/sql/20261203110000_parallel_handoff_evidence.sql',
+  'release/production/sql/20261203110100_parallel_engine_closed.sql',
+  'release/production/sql/20261203110200_parallel_activation.sql',
+];
+const rollbackPath = 'release/production/sql/rollback/20261203110200_parallel_deactivation.sql';
+const recoveryRunbookPath = 'release/production/sql/rollback/RECOVERY.md';
 const phaseLockdownPath = 'release/production/sql/intermediate-auth-lockdowns.json';
 const privilegeRewritesPath = 'release/production/sql/static-privilege-rewrites.json';
 const expectedOwnerHash = '990d17fcec51ff1ea607a7ca149aff37b4dc0df6e4f4167e8b7ec6a5c0aa2e4a';
@@ -196,6 +203,44 @@ for (const [offset, path] of migrations.slice(40).entries()) {
   await emitSourceMigration(path, 40 + offset);
 }
 
+// These reviewed overlays are intentionally outside the ordinary migration scan.
+// Widen the receipt constraint inside each source transaction before its receipt.
+for (const path of parallelOverlayPaths) {
+  const source = await gitBlob(root, sourceBaseline, path);
+  rejectUnsafeReleaseText(path, source.toString('utf8'));
+  const text = source.toString('utf8');
+  const controls = [...text.matchAll(/^\s*(begin|commit|rollback)\s*;/gim)].map(match => match[1].toLowerCase());
+  if (controls.length !== 2 || controls[0] !== 'begin' || controls[1] !== 'commit' || !/\bcommit\s*;\s*$/i.test(text)) {
+    throw new Error(`unsupported_overlay_transaction:${path}`);
+  }
+  const order = databaseFiles.length + 1;
+  const addon = phaseReceiptRangeUpgrade(order);
+  const content = Buffer.from(text.replace(/\bcommit\s*;\s*$/i, `${addon.toString('utf8')}commit;\n`), 'utf8');
+  const targetName = basename(path);
+  const target = `supabase/migrations/${targetName}`;
+  const phase = addPhaseReceipt(content, target, order);
+  await writeFile(join(databaseOutput, targetName), phase.output);
+  const databaseFile = {
+    target, source: `HHC_Production-Line/${path}`, sha256: hash(phase.output),
+    contentSha256: phase.contentSha256, phaseReceiptSha256: hash(phase.receipt),
+    sourceSha256: hash(source), phaseReceiptRangeUpgradeSha256: hash(addon),
+  };
+  databaseFiles.push(databaseFile);
+  deploymentEntries.push({
+    order, target, sha256: databaseFile.sha256, contentSha256: phase.contentSha256,
+    phaseId: phase.phaseId, expectedLedgerVersion: targetName.slice(0, 14),
+    connectorLedgerVersion: null, applyReceipt: null,
+    postconditionSql: `select phase_id, target, content_sha256, applied_at from uat_private.production_release_phase where phase_id = '${phase.phaseId}';`,
+  });
+}
+
+const rollbackBytes = await gitBlob(root, sourceBaseline, rollbackPath);
+const recoveryRunbookBytes = await gitBlob(root, sourceBaseline, recoveryRunbookPath);
+rejectUnsafeReleaseText(rollbackPath, rollbackBytes.toString('utf8'));
+await mkdir(join(output, 'rollback'), { recursive: true });
+await writeFile(join(output, 'rollback', basename(rollbackPath)), rollbackBytes);
+await writeFile(join(output, 'rollback', basename(recoveryRunbookPath)), recoveryRunbookBytes);
+
 const deploymentLedger = {
   schemaVersion: 1,
   supabaseProject: 'oxqbyzzojmkoytvkafsp',
@@ -279,6 +324,18 @@ const manifest = {
     entries: deploymentEntries.length,
   },
   databaseFiles,
+  databaseRollback: {
+    source: `HHC_Production-Line/${rollbackPath}`,
+    target: `rollback/${basename(rollbackPath)}`,
+    sha256: hash(rollbackBytes),
+    autoApply: false,
+    purpose: 'disable_parallel_activation',
+  },
+  databaseRecoveryRunbook: {
+    source: `HHC_Production-Line/${recoveryRunbookPath}`,
+    target: `rollback/${basename(recoveryRunbookPath)}`,
+    sha256: hash(recoveryRunbookBytes),
+  },
   workerFiles,
   workerDeployment,
 };

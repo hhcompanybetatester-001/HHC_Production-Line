@@ -22,6 +22,13 @@ const overlayPaths = [
   'release/production/sql/20261130170000_shared_auth_safety.sql',
   'release/production/sql/20261201052000_production_authority_guard.sql',
 ];
+const parallelOverlayPaths = [
+  'release/production/sql/20261203110000_parallel_handoff_evidence.sql',
+  'release/production/sql/20261203110100_parallel_engine_closed.sql',
+  'release/production/sql/20261203110200_parallel_activation.sql',
+];
+const rollbackPath = 'release/production/sql/rollback/20261203110200_parallel_deactivation.sql';
+const recoveryRunbookPath = 'release/production/sql/rollback/RECOVERY.md';
 function phaseReceiptRangeUpgrade(order) {
   return Buffer.from(`
 
@@ -185,6 +192,42 @@ for (const [offset, path] of sourceMigrations.slice(40).entries()) {
   await addExpectedSourceMigration(path, 40 + offset);
 }
 
+const sourceOverlayFiles = new Set(await gitFiles(root, manifest.sourceBaseline, 'release/production/sql'));
+const presentParallelOverlays = parallelOverlayPaths.filter(path => sourceOverlayFiles.has(path));
+if (presentParallelOverlays.length !== 0 && presentParallelOverlays.length !== parallelOverlayPaths.length) {
+  throw new Error('incomplete_parallel_release_overlays');
+}
+if (presentParallelOverlays.length && (!sourceOverlayFiles.has(rollbackPath) || !sourceOverlayFiles.has(recoveryRunbookPath))) {
+  throw new Error('parallel_recovery_artifacts_missing');
+}
+for (const path of presentParallelOverlays) {
+  const source = await gitBlob(root, manifest.sourceBaseline, path);
+  const text = source.toString('utf8');
+  const controls = [...text.matchAll(/^\s*(begin|commit|rollback)\s*;/gim)].map(match => match[1].toLowerCase());
+  if (controls.length !== 2 || controls[0] !== 'begin' || controls[1] !== 'commit' || !/\bcommit\s*;\s*$/i.test(text)) {
+    throw new Error(`unsupported_overlay_transaction:${path}`);
+  }
+  const order = expectedDatabaseFiles.length + 1;
+  const addon = phaseReceiptRangeUpgrade(order);
+  const content = Buffer.from(text.replace(/\bcommit\s*;\s*$/i, `${addon.toString('utf8')}commit;\n`), 'utf8');
+  const targetName = basename(path);
+  const target = `supabase/migrations/${targetName}`;
+  const phase = addPhaseReceipt(content, target, order);
+  expectedDatabaseOutput.set(target, phase.output);
+  const databaseFile = {
+    target, source: `HHC_Production-Line/${path}`, sha256: sha256(phase.output),
+    contentSha256: phase.contentSha256, phaseReceiptSha256: sha256(phase.receipt),
+    sourceSha256: sha256(source), phaseReceiptRangeUpgradeSha256: sha256(addon),
+  };
+  expectedDatabaseFiles.push(databaseFile);
+  deploymentEntries.push({
+    order, target, sha256: databaseFile.sha256, contentSha256: phase.contentSha256,
+    phaseId: phase.phaseId, expectedLedgerVersion: targetName.slice(0, 14),
+    connectorLedgerVersion: null, applyReceipt: null,
+    postconditionSql: `select phase_id, target, content_sha256, applied_at from uat_private.production_release_phase where phase_id = '${phase.phaseId}';`,
+  });
+}
+
 const expectedDeploymentLedger = {
   schemaVersion: 1,
   supabaseProject: 'oxqbyzzojmkoytvkafsp',
@@ -259,6 +302,20 @@ const expectedManifest = {
     entries: deploymentEntries.length,
   },
   databaseFiles: expectedDatabaseFiles,
+  ...(presentParallelOverlays.length ? {
+    databaseRollback: {
+      source: `HHC_Production-Line/${rollbackPath}`,
+      target: `rollback/${basename(rollbackPath)}`,
+      sha256: sha256(await gitBlob(root, manifest.sourceBaseline, rollbackPath)),
+      autoApply: false,
+      purpose: 'disable_parallel_activation',
+    },
+    databaseRecoveryRunbook: {
+      source: `HHC_Production-Line/${recoveryRunbookPath}`,
+      target: `rollback/${basename(recoveryRunbookPath)}`,
+      sha256: sha256(await gitBlob(root, manifest.sourceBaseline, recoveryRunbookPath)),
+    },
+  } : {}),
   workerFiles: expectedWorkerFiles,
   workerDeployment: expectedWorkerDeployment,
 };
@@ -289,6 +346,17 @@ for (const file of expectedDatabaseFiles) {
   if (sha256(output) !== file.sha256) throw new Error(`database_output_mismatch:${file.target}`);
   const expected = expectedDatabaseOutput.get(file.target);
   if (expected && !output.equals(expected)) throw new Error(`database_composition_mismatch:${file.target}`);
+}
+if (presentParallelOverlays.length) {
+  const names = (await readdir(join(generated, 'rollback'))).sort();
+  if (!isDeepStrictEqual(names, [basename(rollbackPath), basename(recoveryRunbookPath)].sort())) {
+    throw new Error('recovery_artifact_set_mismatch');
+  }
+  for (const item of [expectedManifest.databaseRollback, expectedManifest.databaseRecoveryRunbook]) {
+    const output = await readFile(join(generated, item.target));
+    const source = await gitBlob(root, manifest.sourceBaseline, item.source.slice('HHC_Production-Line/'.length));
+    if (!output.equals(source) || sha256(output) !== item.sha256) throw new Error(`recovery_artifact_mismatch:${item.target}`);
+  }
 }
 
 const deployment = await gitBlob(root, manifest.sourceBaseline, 'release/production/DEPLOYMENT.md');

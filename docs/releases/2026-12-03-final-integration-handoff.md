@@ -57,6 +57,14 @@ order, backup/recovery, independent review, flag activation and rollback.
 No hosted migration, secrets, grants, test accounts or business records were
 created by this worktree.
 
+Hub owner source review reports that Hub `57e7480` shows the PL application as
+`source_unavailable` even with an active mapping. The current PL task ticket
+requires an existing matching PL session and does not create one. The PL native
+workflow/My Tasks proof must therefore be reported separately from a Hub card,
+Hub task launch and single-login proof. The two Hub/source feed flags do not
+enable the PL native workflow, and the proposed Hub broker is a separate
+later dependency. A warm PL session or a link alone is not single-login proof.
+
 Live metadata also shows the existing private `wf_can_plan` permits an active
 native admin/co-admin or an employee with an enabled workflow planner
 entitlement; native eligibility additionally requires the existing active
