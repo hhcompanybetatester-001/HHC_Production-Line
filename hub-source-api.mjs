@@ -152,10 +152,12 @@ function workflowDescriptor(task, status = 'active') {
   const originalDueOn = nullableDate(task.original_due_on ?? task.due_on);
   const revisedDueOn = nullableDate(task.revised_due_on);
   const completedAt = status === 'completed' ? nullableTimestamp(task.completed_at) : null;
+  const stageTitle = typeof task.title === 'string' ? boundedText(task.title, 240) : null;
   return {
     id: requiredId(id),
     source,
     title: boundedText(action + ' · ' + task.title, 240) || fail(503, 'source_invalid_response'),
+    ...(stageTitle ? { stageTitle } : {}),
     description: boundedText([task.clip_title, task.brief ?? task.deliverable].filter(Boolean).join(' — '), 2048) ?? '',
     assignedBy: null,
     assignedAt: queueAt,
@@ -316,7 +318,10 @@ async function list(rpc, token, view, page, workflowEnabled, actorId) {
     hasMore: offset + pageSize < items.length,
     items: items.slice(offset, offset + pageSize),
   };
-  if (encoder.encode(JSON.stringify(envelope)).byteLength > responseLimit) fail(503, 'source_response_too_large');
+  if (encoder.encode(JSON.stringify(envelope)).byteLength > responseLimit) {
+    for (const item of envelope.items) delete item.stageTitle;
+    if (encoder.encode(JSON.stringify(envelope)).byteLength > responseLimit) fail(503, 'source_response_too_large');
+  }
   return envelope;
 }
 
