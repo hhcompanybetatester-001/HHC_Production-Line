@@ -96,7 +96,7 @@ export function createHubSso({env,store,verify,fetchImpl,now=()=>Date.now(),stor
     headers.append('set-cookie',cookieHeader(sessionName,session,'/','Strict',Math.max(0,Math.floor((Date.parse(sessionExpiry)-now())/1000))));
     headers.append('set-cookie',cookieHeader(transactionName,'','/auth/sso/callback','None',0));
     headers.append('set-cookie',cookieHeader('__Host-hamhang_session','','/','Lax',0));
-    return new Response("<!doctype html><meta charset=utf-8><title>กำลังเปิดงาน</title><script>location.replace('/auth/sso/continue')</script>",{status:200,headers});
+    return new Response("<!doctype html><meta charset=utf-8><title>Hamhang</title><script>location.replace('/auth/sso/continue')</script>",{status:200,headers});
   }
   async function proceed(request) {
     if(request.method!=='GET'||!atSource(request)||new URL(request.url).pathname!=='/auth/sso/continue') fail(405);
