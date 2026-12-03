@@ -21,6 +21,7 @@
   <script defer src="/calendar.js"></script>
   <script defer src="/google-calendar-sync.js"></script>
   <script data-uat-only defer src="/workflow-inbox.js"></script>
+  <script data-uat-only defer src="/inventory-hold-inbox.js"></script>
   <script defer src="/home.js"></script>
 </head>
 <body class="planner-shell task-home-page">
@@ -104,6 +105,12 @@
             <button type="button" id="open-task-form" aria-expanded="false" aria-controls="task-form" hidden>มอบหมายงานทั่วไป</button>
           </div>
         </div>
+        <section data-uat-only id="inventory-hold-tasks" class="panel wf-inbox wf-stack" aria-labelledby="inventory-hold-heading" hidden>
+          <div class="wf-stage-header"><h2 id="inventory-hold-heading">Inventory · งานอนุมัติ Hold</h2><button id="inventory-hold-refresh" type="button">รีเฟรช</button></div>
+          <p class="muted">Local UAT · การอนุมัติและสต๊อกยังอยู่ใน Inventory</p>
+          <p id="inventory-hold-state" role="status"></p><ul id="inventory-hold-items"></ul>
+          <details><summary>รหัสบัญชีของฉันสำหรับให้ผู้ดูแลจับคู่</summary><code id="inventory-hold-profile-id"></code></details>
+        </section>
         <form id="personal-task-form" class="panel edit spaced-panel" aria-labelledby="personal-task-heading" hidden>
           <h2 id="personal-task-heading">งานส่วนตัว</h2>
           <p class="muted task-form-hint">มีเพียงคุณที่เห็นงานนี้</p>

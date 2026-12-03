@@ -1,3 +1,4 @@
+import { holdBridgeEnabled, inventoryHoldInbox } from './hold-inbox.mjs';
 import { calendarName, renderCalendarFeed } from './calendar-feed.mjs';
 import { verifiedSyncIdentity, syncHub, needsSyncNotice, bestEffortSync, notifyCommittedMutation } from './sync-notifications.mjs';
 import { googleCalendarApi, googleCalendarCallback, kickCalendarSync, syncGoogleCalendars } from './google-calendar-sync.mjs';
@@ -433,6 +434,14 @@ async function taskContext(env, token, id) {
 async function api(request, env, url, ctx) {
   const { pathname } = url;
   const { method } = request;
+  if (pathname === '/api/local-inventory-holds') {
+    if (!holdBridgeEnabled(env, url)) throw new Failure(404, 'not_found');
+    if (method !== 'GET') throw new Failure(405, 'method_not_allowed');
+    const profile = await rpc(env, session(request), 'profile');
+    if (!profile?.user_id) throw new Failure(401, 'sign_in_required');
+    try { return json(await inventoryHoldInbox(env, profile)); }
+    catch { throw new Failure(502, 'inventory_hold_bridge_unavailable'); }
+  }
   if (pathname === '/api/sync') {
     if (request.headers.get('origin') !== url.origin) throw new Failure(403, 'origin_forbidden');
     if (method !== 'GET') throw new Failure(405, 'method_not_allowed');
