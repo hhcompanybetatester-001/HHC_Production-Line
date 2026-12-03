@@ -13,8 +13,6 @@ if ([IO.Path]::GetDirectoryName($taskDir) -ine $localAppData -or
 $dataDir = Join-Path $taskDir 'data'
 $passwordFile = Join-Path $taskDir 'postgres-password.tmp'
 $sealedFile = Join-Path $taskDir 'postgres-credentials.dpapi'
-$logFile = Join-Path $taskDir 'postgres.log'
-$receiptFile = Join-Path $taskDir 'local-fixture.json'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 
 if ($ResumeDirectory) {
@@ -50,6 +48,12 @@ if ($ResumeDirectory) {
   } finally { [Array]::Clear($payload, 0, $payload.Length) }
 }
 
+$evidenceDir = Join-Path $taskDir ('run-evidence-' + [Guid]::NewGuid().ToString('N'))
+if (Test-Path -LiteralPath $evidenceDir) { throw 'fixture_evidence_exists' }
+[IO.Directory]::CreateDirectory($evidenceDir) | Out-Null
+$logFile = Join-Path $evidenceDir 'postgres.log'
+$receiptFile = Join-Path $evidenceDir 'local-fixture.json'
+
 do {
   $lease = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
   $lease.Start()
@@ -61,7 +65,7 @@ do {
 if (!$ResumeDirectory) {
   try {
     [IO.File]::WriteAllText($passwordFile, $password, [Text.UTF8Encoding]::new($false))
-    & (Join-Path $pgBin 'initdb.exe') -D $dataDir -U postgres -A scram-sha-256 --pwfile=$passwordFile --encoding=UTF8 --locale=C *> (Join-Path $taskDir 'initdb.log')
+    & (Join-Path $pgBin 'initdb.exe') -D $dataDir -U postgres -A scram-sha-256 --pwfile=$passwordFile --encoding=UTF8 --locale=C *> (Join-Path $evidenceDir 'initdb.log')
     if ($LASTEXITCODE -ne 0) { throw 'fixture_initdb_failed' }
   } finally {
     $password = $null
@@ -72,7 +76,7 @@ if (!$ResumeDirectory) {
 $options = "-p $port -h 127.0.0.1 -c shared_buffers=24MB -c work_mem=1MB -c maintenance_work_mem=16MB -c max_connections=16 -c max_worker_processes=0 -c max_wal_senders=0 -c log_statement=none -c log_min_error_statement=panic"
 $arguments = '-D "{0}" -l "{1}" -o "{2}" -w start' -f $dataDir, $logFile, $options
 $start = Start-Process -FilePath (Join-Path $pgBin 'pg_ctl.exe') -ArgumentList $arguments -WindowStyle Hidden -PassThru `
-  -RedirectStandardOutput (Join-Path $taskDir 'pg-start.log') -RedirectStandardError (Join-Path $taskDir 'pg-start-error.log')
+  -RedirectStandardOutput (Join-Path $evidenceDir 'pg-start.log') -RedirectStandardError (Join-Path $evidenceDir 'pg-start-error.log')
 if (!$start.WaitForExit(60000)) { throw 'fixture_pg_start_timeout' }
 if ($start.ExitCode -ne 0) { throw 'fixture_pg_start_failed' }
 $lines = [IO.File]::ReadAllLines((Join-Path $dataDir 'postmaster.pid'))
@@ -91,6 +95,6 @@ while ($true) {
 }
 $remaining = [IO.File]::ReadAllLines((Join-Path $dataDir 'postmaster.pid'))
 if ([int]$remaining[0] -ne $pidValue -or $remaining[3] -ne [string]$port) { throw 'fixture_stop_identity_mismatch' }
-& (Join-Path $pgBin 'pg_ctl.exe') -D $dataDir -m fast -w stop *> (Join-Path $taskDir 'pg-stop.log')
+& (Join-Path $pgBin 'pg_ctl.exe') -D $dataDir -m fast -w stop *> (Join-Path $evidenceDir 'pg-stop.log')
 if ($LASTEXITCODE -ne 0) { throw 'fixture_stop_failed' }
 Write-Output '{"stopped":true}'
