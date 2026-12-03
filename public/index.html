@@ -15,6 +15,7 @@
   <link data-workflow-only rel="stylesheet" href="/workflows.css">
   <script src="/planner-shell.js"></script>
   <script defer src="/api.js"></script>
+  <script type="module" src="/locale.js"></script>
   <script defer src="/auto-refresh.js"></script>
   <script defer src="/task-home.js"></script>
   <script defer src="/my-tasks.js"></script>
@@ -40,20 +41,20 @@
   </header>
   <main class="workspace-main">
     <section id="sign-in" hidden>
-      <h1 data-prod-text="เข้าสู่ระบบ">เข้าสู่ระบบทดสอบ</h1>
+      <h1 data-prod-text="เข้าสู่ระบบ" data-i18n="authHeadingUat" data-i18n-prod="authHeading">เข้าสู่ระบบทดสอบ</h1>
       <form id="login" class="panel edit" method="post">
-        <label>Username หรืออีเมล<input name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
-        <label><span data-prod-text="รหัสผ่าน">รหัสผ่านหรือ PIN 6 หลัก</span><input name="password" type="password" autocomplete="current-password" required></label>
-        <button type="submit" class="primary">เข้าสู่ระบบ</button>
-        <button type="button" id="open-login-activation">ใช้รหัสเริ่มต้น</button>
+        <label><span data-i18n="authIdentifier">Username หรืออีเมล</span><input name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
+        <label><span data-prod-text="รหัสผ่าน" data-i18n="authPassword" data-i18n-prod="authPasswordProd">รหัสผ่านหรือ PIN 6 หลัก</span><input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit" class="primary" data-i18n="authSignIn">เข้าสู่ระบบ</button>
+        <button type="button" id="open-login-activation" data-i18n="authUseActivation">ใช้รหัสเริ่มต้น</button>
         <p class="message" id="login-message" role="status"></p>
       </form>
       <form id="login-activation" class="panel edit" method="post" aria-labelledby="login-activation-heading" hidden>
-        <h2 id="login-activation-heading">ใช้รหัสเริ่มต้น</h2>
-        <label>Username หรืออีเมล<input name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
-        <label>รหัสเริ่มต้น<input name="activation_code" type="password" autocomplete="off" maxlength="64" required></label>
-        <button type="submit" class="primary">ตรวจสอบรหัสเริ่มต้น</button>
-        <button type="button" id="cancel-login-activation">กลับไปหน้าเข้าสู่ระบบ</button>
+        <h2 id="login-activation-heading" data-i18n="authUseActivation">ใช้รหัสเริ่มต้น</h2>
+        <label><span data-i18n="authIdentifier">Username หรืออีเมล</span><input name="identifier" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
+        <label><span data-i18n="authActivationCode">รหัสเริ่มต้น</span><input name="activation_code" type="password" autocomplete="off" maxlength="64" required></label>
+        <button type="submit" class="primary" data-i18n="authVerifyActivation">ตรวจสอบรหัสเริ่มต้น</button>
+        <button type="button" id="cancel-login-activation" data-i18n="authBack">กลับไปหน้าเข้าสู่ระบบ</button>
         <p class="message" id="login-activation-message" role="status"></p>
       </form>
       <form id="login-setup" class="panel edit" method="post" aria-labelledby="login-setup-heading" hidden>
@@ -61,21 +62,21 @@
         <label><span id="login-setup-label">รหัสผ่านใหม่</span>
           <input name="new_password" type="password" autocomplete="new-password" aria-describedby="login-setup-rules" required>
         </label>
-        <ul class="password-checklist" id="login-setup-rules" aria-label="เงื่อนไขรหัสผ่าน" aria-live="polite">
-          <li data-password-rule="length"><span>อย่างน้อย 8 ตัวอักษร</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
-          <li data-password-rule="size"><span>ไม่เกิน 72 ไบต์</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
-          <li data-password-rule="uppercase"><span>ตัวพิมพ์ใหญ่ภาษาอังกฤษ (A–Z)</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
-          <li data-password-rule="lowercase"><span>ตัวพิมพ์เล็กภาษาอังกฤษ (a–z)</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
-          <li data-password-rule="digit"><span>ตัวเลข (0–9)</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
-          <li data-password-rule="symbol"><span>อักขระพิเศษ เช่น ! หรือ @</span><span class="password-rule-status">ยังไม่ผ่าน</span></li>
+        <ul class="password-checklist" id="login-setup-rules" aria-label="เงื่อนไขรหัสผ่าน" data-i18n-aria="authPasswordRules" aria-live="polite">
+          <li data-password-rule="length"><span data-i18n="authRuleLength">อย่างน้อย 8 ตัวอักษร</span><span class="password-rule-status" data-i18n="authRulePending">ยังไม่ผ่าน</span></li>
+          <li data-password-rule="size"><span data-i18n="authRuleSize">ไม่เกิน 72 ไบต์</span><span class="password-rule-status" data-i18n="authRulePending">ยังไม่ผ่าน</span></li>
+          <li data-password-rule="uppercase"><span data-i18n="authRuleUpper">ตัวพิมพ์ใหญ่ภาษาอังกฤษ (A–Z)</span><span class="password-rule-status" data-i18n="authRulePending">ยังไม่ผ่าน</span></li>
+          <li data-password-rule="lowercase"><span data-i18n="authRuleLower">ตัวพิมพ์เล็กภาษาอังกฤษ (a–z)</span><span class="password-rule-status" data-i18n="authRulePending">ยังไม่ผ่าน</span></li>
+          <li data-password-rule="digit"><span data-i18n="authRuleDigit">ตัวเลข (0–9)</span><span class="password-rule-status" data-i18n="authRulePending">ยังไม่ผ่าน</span></li>
+          <li data-password-rule="symbol"><span data-i18n="authRuleSymbol">อักขระพิเศษ เช่น ! หรือ @</span><span class="password-rule-status" data-i18n="authRulePending">ยังไม่ผ่าน</span></li>
         </ul>
-        <p id="login-pin-rules" class="muted" hidden>ใช้ตัวเลข 6 หลัก เลือกเลขที่เดายากและไม่ใช้เลขซ้ำทั้งหกหลัก</p>
+        <p id="login-pin-rules" class="muted" data-i18n="authPinRules" hidden>ใช้ตัวเลข 6 หลัก เลือกเลขที่เดายากและไม่ใช้เลขซ้ำทั้งหกหลัก</p>
         <label><span id="login-setup-confirm-label">ยืนยันรหัสผ่านใหม่</span>
           <input name="confirm_password" type="password" autocomplete="new-password" aria-describedby="login-setup-match" required>
         </label>
         <p id="login-setup-match" class="password-match" role="status">กรอกรหัสผ่านยืนยันให้ตรงกัน</p>
         <button type="submit" class="primary" disabled>บันทึกรหัสผ่านและเข้าสู่ระบบ</button>
-        <button type="button" id="cancel-login-setup">กลับไปหน้าเข้าสู่ระบบ</button>
+        <button type="button" id="cancel-login-setup" data-i18n="authBack">กลับไปหน้าเข้าสู่ระบบ</button>
         <p class="message" id="login-setup-message" role="status"></p>
       </form>
     </section>

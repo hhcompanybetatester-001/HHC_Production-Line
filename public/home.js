@@ -20,11 +20,6 @@
   const setupLabel = document.getElementById('login-setup-label');
   const setupConfirmLabel = document.getElementById('login-setup-confirm-label');
   const passwordMatch = document.getElementById('login-setup-match');
-  const matchMessages = {
-    pending: 'กรอกรหัสผ่านยืนยันให้ตรงกัน',
-    match: 'รหัสผ่านตรงกัน',
-    mismatch: 'รหัสผ่านยังไม่ตรงกัน'
-  };
   const workspace = document.getElementById('workspace');
   const navigation = document.getElementById('workspace-navigation');
   const signIn = document.getElementById('sign-in');
@@ -34,16 +29,32 @@
     ? '/hub/task/launch/' + encodeURIComponent(hubLaunchCode) : '';
   let setupCredentials = null;
   let setupSubmitting = false;
+  let signingIn = false;
   const settingPin = () => setupCredentials?.mode === 'pin';
-  const credentialName = () => settingPin() ? 'PIN' : 'รหัสผ่าน';
-  const setupButtonLabel = () => 'บันทึก' + credentialName() + 'และเข้าสู่ระบบ';
+  const text = (key, fallback='') => window.HamhangLocale?.text(key) ?? fallback;
+  const setupButtonLabel = () => signingIn ? text('authSigningIn','กำลังเข้าสู่ระบบ…') : settingPin()
+    ? text('authSavePin','บันทึก PIN และเข้าสู่ระบบ') : text('authSavePassword','บันทึกรหัสผ่านและเข้าสู่ระบบ');
+  const errorKey = error => ({invalid_credentials:'authInvalidCredentials', sign_in_required:'authExpired',
+    forbidden:'authDenied', account_invalid_activation:'authInvalidActivation', account_credential_changed:'authCredentialChanged',
+    account_password_policy:'authPasswordPolicy', account_pin_policy:'authPinPolicy', try_again_later:'authTryLater',
+    invalid_password:'authPasswordPolicy', account_not_found:'authAccountNotFound', account_deleted:'authAccountDeleted',
+    account_inactive:'authAccountInactive', account_protected:'authAccountProtected'})[error?.code] ?? 'authUnavailable';
+  function feedbackMessage(node,key='') {
+    if(!key) {delete node.dataset.i18n;node.textContent='';return;}
+    node.dataset.i18n=key;node.textContent=text(key,'ดำเนินการไม่สำเร็จ กรุณาลองใหม่');
+  }
+  function clearValidation(target) {
+    for (const input of target.querySelectorAll('input')) {
+      input.setCustomValidity('');
+      delete input.dataset.authValidation;
+    }
+  }
 
   function configureSetup() {
     const pin = settingPin();
-    const name = credentialName();
-    setupHeading.textContent = pin ? 'ตั้ง PIN 6 หลัก' : 'ตั้งรหัสผ่านใหม่';
-    setupLabel.textContent = name + 'ใหม่';
-    setupConfirmLabel.textContent = 'ยืนยัน' + name + 'ใหม่';
+    setupHeading.textContent = pin ? text('authSetPin','ตั้ง PIN 6 หลัก') : text('authSetPassword','ตั้งรหัสผ่านใหม่');
+    setupLabel.textContent = pin ? text('authNewPin','PIN ใหม่') : text('authNewPassword','รหัสผ่านใหม่');
+    setupConfirmLabel.textContent = pin ? text('authConfirmPin','ยืนยัน PIN ใหม่') : text('authConfirmPassword','ยืนยันรหัสผ่านใหม่');
     passwordChecklist.hidden = pin;
     pinRules.hidden = !pin;
     setupButton.textContent = setupButtonLabel();
@@ -62,8 +73,9 @@
   function clearSetup() {
     setupCredentials = null;
     setupForm.reset();
+    clearValidation(setupForm);
     setupForm.hidden = true;
-    setupMessage.textContent = '';
+    feedbackMessage(setupMessage);
     configureSetup();
     updatePasswordChecks();
   }
@@ -71,31 +83,38 @@
   function showLogin(feedback = '') {
     navigation.hidden = true;
     clearSetup();
+    clearValidation(form);
+    clearValidation(activationForm);
     activationForm.hidden = true;
     activationForm.elements.activation_code.value = '';
     form.hidden = false;
     signIn.hidden = false;
-    message.textContent = feedback;
+    feedbackMessage(message,feedback);
   }
 
   function showActivation(identifier, feedback = '') {
     clearSetup();
+    clearValidation(form);
+    clearValidation(activationForm);
     form.elements.password.value = '';
     form.hidden = true;
     activationForm.hidden = false;
     activationForm.elements.identifier.value = identifier;
     activationForm.elements.activation_code.value = '';
-    activationMessage.textContent = feedback;
+    feedbackMessage(activationMessage,feedback);
     activationForm.elements[identifier ? 'activation_code' : 'identifier'].focus();
   }
 
   function showCredentialSetup(credentials) {
     setupCredentials = credentials;
+    clearValidation(form);
+    clearValidation(activationForm);
+    clearValidation(setupForm);
     form.elements.identifier.value = credentials.identifier;
     form.hidden = true;
     activationForm.hidden = true;
     setupForm.hidden = false;
-    setupMessage.textContent = '';
+    feedbackMessage(setupMessage);
     configureSetup();
     updatePasswordChecks();
     passwordInput.focus();
@@ -109,6 +128,8 @@
     clearSetup();
     form.reset();
     activationForm.reset();
+    clearValidation(form);
+    clearValidation(activationForm);
     activationForm.hidden = true;
     signIn.hidden = true;
     workspace.hidden = false;
@@ -140,10 +161,13 @@
       const passed = checks[rule.dataset.passwordRule];
       if (rule.dataset.passed === String(passed)) continue;
       rule.dataset.passed = String(passed);
-      rule.querySelector('.password-rule-status').textContent = passed ? 'ผ่าน' : 'ยังไม่ผ่าน';
+      const status=rule.querySelector('.password-rule-status');
+      status.dataset.i18n=passed?'authRulePassed':'authRulePending';
+      status.textContent=passed?text('authRulePassed','ผ่าน'):text('authRulePending','ยังไม่ผ่าน');
     }
     const state = !confirmation ? 'pending' : confirmation === password ? 'match' : 'mismatch';
-    const matchMessage = settingPin() ? matchMessages[state].replace('รหัสผ่าน', 'PIN') : matchMessages[state];
+    const matchKey=(settingPin()?'authPin':'authPassword')+({pending:'Pending',match:'Match',mismatch:'Mismatch'}[state]);
+    const matchMessage=text(matchKey,settingPin()?'กรอก PIN ยืนยันให้ตรงกัน':'กรอกรหัสผ่านยืนยันให้ตรงกัน');
     if (passwordMatch.dataset.state !== state || passwordMatch.textContent !== matchMessage) {
       passwordMatch.dataset.state = state;
       passwordMatch.textContent = matchMessage;
@@ -158,6 +182,18 @@
   setupForm.addEventListener('input', updatePasswordChecks);
   setupForm.addEventListener('change', updatePasswordChecks);
   setupForm.addEventListener('focusin', updatePasswordChecks);
+  const authInputs=[...form.querySelectorAll('input'),...activationForm.querySelectorAll('input'),...setupForm.querySelectorAll('input')];
+  for(const input of authInputs) {
+    input.addEventListener('invalid',()=>{
+      const key=input.validity.valueMissing?'authRequired':'authInvalidFormat';
+      input.dataset.authValidation=key;input.setCustomValidity(text(key,'กรุณาตรวจข้อมูลในช่องนี้'));
+    });
+    input.addEventListener('input',()=>{input.setCustomValidity('');delete input.dataset.authValidation;});
+  }
+  const refreshLocale=()=>{configureSetup();updatePasswordChecks();for(const input of authInputs)
+    if(input.dataset.authValidation) input.setCustomValidity(text(input.dataset.authValidation,'กรุณาตรวจข้อมูลในช่องนี้'));};
+  const bindLocale=()=>{window.HamhangLocale?.subscribe(refreshLocale);refreshLocale();};
+  if(window.HamhangLocale) bindLocale(); else window.addEventListener('hamhang:locale-ready',bindLocale,{once:true});
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -165,7 +201,7 @@
     const { identifier, password } = Object.fromEntries(new FormData(form));
     form.elements.password.value = '';
     loginButton.disabled = openActivation.disabled = true;
-    message.textContent = '';
+    feedbackMessage(message);
     try {
       const result = await uatRequest('/login', 'POST', { identifier, password });
       if (['pin', 'password'].includes(result.credential_setup_required)) {
@@ -174,7 +210,7 @@
         showProfile(result);
       }
     } catch (error) {
-      message.textContent = error.message;
+      feedbackMessage(message,errorKey(error));
     } finally {
       loginButton.disabled = openActivation.disabled = false;
     }
@@ -196,17 +232,17 @@
     const { identifier, activation_code } = Object.fromEntries(new FormData(activationForm));
     activationForm.elements.activation_code.value = '';
     activationButton.disabled = cancelActivation.disabled = true;
-    activationMessage.textContent = '';
+    feedbackMessage(activationMessage);
     try {
       const result = await uatRequest('/login/activation', 'POST', { identifier, activation_code });
       if (result.setup_required !== true) {
-        activationMessage.textContent = 'ตรวจสอบรหัสเริ่มต้นไม่สำเร็จ กรุณาลองใหม่';
+        feedbackMessage(activationMessage,'authActivationFailed');
         return;
       }
       showCredentialSetup({ identifier: result.username || identifier, mode: result.credential,
         activationCode: activation_code });
     } catch (error) {
-      activationMessage.textContent = error.message;
+      feedbackMessage(activationMessage,errorKey(error));
     } finally {
       activationButton.disabled = cancelActivation.disabled = false;
     }
@@ -221,25 +257,25 @@
     event.preventDefault();
     if (!setupCredentials || setupSubmitting || !updatePasswordChecks()) return;
     const newPassword = passwordInput.value;
-    setupMessage.textContent = '';
+    feedbackMessage(setupMessage);
     setupSubmitting = true;
     setupForm.setAttribute('aria-busy', 'true');
     setupButton.disabled = cancelSetup.disabled = true;
     passwordInput.readOnly = confirmationInput.readOnly = true;
     const { identifier, transition, activationCode } = setupCredentials;
-    const name = credentialName();
+    const pin = settingPin();
     try {
       const result = transition
         ? await uatRequest('/login/credential', 'POST', { new_password: newPassword })
         : await uatRequest('/login/setup', 'POST', { identifier, activation_code: activationCode, new_password: newPassword });
       if (result.ok !== true) {
-        setupMessage.textContent = 'ตั้ง' + name + 'ไม่สำเร็จ กรุณาลองใหม่';
+        feedbackMessage(setupMessage,pin?'authSetPinFailed':'authSetPasswordFailed');
         return;
       }
       setupCredentials = null;
       setupForm.reset();
       updatePasswordChecks();
-      setupButton.textContent = 'กำลังเข้าสู่ระบบ…';
+      signingIn=true;setupButton.textContent=setupButtonLabel();
       try {
         const profile = await uatRequest('/login', 'POST', { identifier: result.username || identifier, password: newPassword });
         if (profile.credential_setup_required) {
@@ -249,22 +285,23 @@
         }
         return;
       } catch {
-        showLogin('กรุณาเข้าสู่ระบบอีกครั้งด้วย' + name + 'ใหม่');
+        showLogin(pin?'authSignInNewPin':'authSignInNewPassword');
       }
       form.elements.password.focus();
     } catch (error) {
       if (error.code === 'account_invalid_activation') {
-        showActivation(identifier, error.message);
+        showActivation(identifier, errorKey(error));
       } else if (transition && ['sign_in_required', 'account_credential_changed'].includes(error.code)) {
-        showLogin(error.message);
+        showLogin(errorKey(error));
         form.elements.password.focus();
       } else if (error.code === 'account_credential_changed') {
-        showActivation(identifier, error.message);
+        showActivation(identifier, errorKey(error));
       } else {
-        setupMessage.textContent = error.message;
+        feedbackMessage(setupMessage,errorKey(error));
       }
     } finally {
       setupSubmitting = false;
+      signingIn = false;
       setupForm.removeAttribute('aria-busy');
       cancelSetup.disabled = false;
       passwordInput.readOnly = confirmationInput.readOnly = false;
@@ -292,7 +329,7 @@
   });
 
   uatRequest('/me').then(showProfile).catch((error) => {
-    showLogin(error.status === 401 ? '' : error.message);
+    showLogin(error.status === 401 ? '' : errorKey(error));
   });
 
   window.addEventListener('pageshow', event => {

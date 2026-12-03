@@ -36,9 +36,19 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
     const productionWorkflows = await runtime.getWorker('PROD_WORKFLOWS');
     const fetchPage = (worker, path, init) => worker.fetch('https://planner.example.test' + path, init);
 
-    const prodHome = await (await fetchPage(production, '/')).text();
+    const prodHomeResponse = await fetchPage(production, '/');
+    const prodHome = await prodHomeResponse.text();
     assert.match(prodHome, /<title[^>]*>Hamhang<\/title>/);
-    assert.match(prodHome, /<h1>เข้าสู่ระบบ<\/h1>/);
+    assert.match(prodHome, /<html[^>]*data-app-env="PROD"/);
+    assert.match(prodHome, /<h1\b[^>]*>เข้าสู่ระบบ<\/h1>/);
+    assert.match(prodHome, /<script[^>]*type="module"[^>]*src="\/locale\.js"/);
+    assert.match(prodHomeResponse.headers.get('content-security-policy'), /script-src 'self'/);
+    for (const file of ['locale.js', 'locale-catalog.js']) {
+      const response = await fetchPage(production, '/' + file);
+      assert.equal(response.status, 200, file);
+      assert.match(response.headers.get('content-type'), /^(?:application|text)\/javascript\b/);
+      assert.equal(await response.text(), await readFile(new URL('../public/' + file, import.meta.url), 'utf8'), file + ' bytes');
+    }
     assert.match(prodHome, /<b[^>]*>Hamhang – แพลนลงคลิป<\/b>/);
     assert.doesNotMatch(prodHome, />UAT<|\(UAT\)/);
     assert.match(prodHome, /<button[^>]*id="open-login-activation"[^>]*hidden/);
