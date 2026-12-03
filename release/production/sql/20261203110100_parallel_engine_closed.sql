@@ -773,7 +773,12 @@ begin
         return uat_private.wf_command_detail(target_project,input_bytes);
       end if;
     exception when invalid_parameter_value then
-      return jsonb_build_object('outcome','rejected','reason','validation','request_id',request_id,'project_id',target_project);
+      -- The exception block rolls back the launch and its native receipt.
+      -- Keep the outer actor/request advisory lock and commit a durable fence
+      -- before reporting a terminal validation rejection to the browser.
+      insert into uat_private.parallel_launch_resolution(actor_id,request_id,project_id,outcome)
+        values(m.user_id,request_id,target_project,'sealed');
+      return jsonb_build_object('outcome','rejected','reason','validation','sealed',true,'request_id',request_id,'project_id',target_project);
     end;
     -- A committed retry is resolved outside the exception block; a later read
     -- failure must never be reported as a fresh rolled-back validation error.

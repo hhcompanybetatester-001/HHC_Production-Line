@@ -110,7 +110,7 @@ test('hosted-shaped component uses one atomic action and preserves actor scope',
   assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_project where id=$1',[wrongActorId])).rows[0].n,0);
   const invalidId=randomUUID(),invalidKey=randomUUID(),invalid=structuredClone(config);invalid.title='';
   assert.deepEqual(await f.command(users.planner,invalidId,0,'launch_parallel',{config:invalid,expected_actor_id:users.planner},invalidKey),
-    {outcome:'rejected',reason:'validation',request_id:invalidKey,project_id:invalidId});
+    {outcome:'rejected',reason:'validation',sealed:true,request_id:invalidKey,project_id:invalidId});
   assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_project where id=$1',[invalidId])).rows[0].n,0);
   assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_receipt where actor_id=$1 and request_id=$2',[users.planner,invalidKey])).rows[0].n,0);
   // A preview/start validation error occurs after draft/event creation inside
@@ -122,6 +122,36 @@ test('hosted-shaped component uses one atomic action and preserves actor scope',
   assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_project where id=$1',[startId])).rows[0].n,0);
   assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_event where project_id=$1',[startId])).rows[0].n,0);
   assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_receipt where actor_id=$1 and request_id=$2',[users.planner,startKey])).rows[0].n,0);
+  // A validation result is terminal for this exact request even if the reason
+  // disappears before a delayed copy of the original request arrives.
+  const terminalId=randomUUID(),terminalKey=randomUUID(),terminalInput=structuredClone(input);
+  await f.db.query('update public.uat_members set active=false where user_id=$1',[users.author]);
+  const terminal=await f.command(users.planner,terminalId,0,'launch_parallel',terminalInput,terminalKey);
+  assert.deepEqual(terminal,{outcome:'rejected',reason:'validation',sealed:true,request_id:terminalKey,project_id:terminalId});
+  assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_project where id=$1',[terminalId])).rows[0].n,0);
+  assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_event where project_id=$1',[terminalId])).rows[0].n,0);
+  assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_receipt where actor_id=$1 and request_id=$2',[users.planner,terminalKey])).rows[0].n,0);
+  await f.db.query('update public.uat_members set active=true where user_id=$1',[users.author]);
+  await assert.rejects(f.command(users.planner,terminalId,0,'launch_parallel',terminalInput,terminalKey));
+  assert.deepEqual(await f.command(users.planner,terminalId,0,'resolve_parallel',resolve,terminalKey),
+    {outcome:'sealed',request_id:terminalKey,project_id:terminalId});
+  assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_project where id=$1',[terminalId])).rows[0].n,0);
+  assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_event where project_id=$1',[terminalId])).rows[0].n,0);
+  assert.equal((await f.command(users.planner,terminalId,0,'launch_parallel',terminalInput,randomUUID())).status,'active');
+  // If the fence cannot be stored, the caller must not receive a definitive
+  // rejection that would let it discard the recovery marker.
+  const fenceFailId=randomUUID(),fenceFailKey=randomUUID();
+  await f.db.exec(`alter table uat_private.parallel_launch_resolution add constraint reject_test_fence check(project_id <> '${fenceFailId}'::uuid)`);
+  await f.db.query('update public.uat_members set active=false where user_id=$1',[users.author]);
+  await assert.rejects(f.command(users.planner,fenceFailId,0,'launch_parallel',terminalInput,fenceFailKey));
+  await f.db.query('update public.uat_members set active=true where user_id=$1',[users.author]);
+  await f.db.exec('alter table uat_private.parallel_launch_resolution drop constraint reject_test_fence');
+  for(const [table,filter,args] of [
+    ['workflow_project','id=$1',[fenceFailId]],['workflow_event','project_id=$1',[fenceFailId]],
+    ['workflow_receipt','actor_id=$1 and request_id=$2',[users.planner,fenceFailKey]],
+    ['parallel_launch_resolution','actor_id=$1 and request_id=$2',[users.planner,fenceFailKey]]]) {
+    assert.equal((await f.db.query(`select count(*)::int n from uat_private.${table} where ${filter}`,args)).rows[0].n,0);
+  }
   const bad=structuredClone(config);bad.stages[1].reviewers[0].reviewer_id=users.reviewB;
   const badId=randomUUID();
   await assert.rejects(f.command(users.planner,badId,0,'create',{config:bad}));

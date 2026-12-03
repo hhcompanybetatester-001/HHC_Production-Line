@@ -15,8 +15,11 @@ or grants authority. The action creates and starts in one source transaction.
 The exact same actor/key/payload returns the same project; a mismatched payload
 or actor is denied. A structured `outcome=rejected,reason=validation` response
 is emitted only after the exception subtransaction has rolled back the receipt,
-draft, event and start work. Other ambiguous errors must retain the client
-retry marker.
+draft, event and start work, and the exact request has been durably sealed in
+the enclosing transaction. The Worker and browser require `sealed=true` and
+matching request/project IDs before clearing the marker. A delayed duplicate
+cannot create the project after a policy or eligibility change. Other ambiguous
+errors must retain the client retry marker.
 
 The same native command exposes `resolve_parallel` with the original actor,
 project and request UUID. A private, application-inaccessible resolution row
@@ -44,19 +47,19 @@ the same transaction, in the repository's established release model.
    The target's original capture body, trigger, owner and ACL must match the
    guarded readback. No old evidence is rewritten.
 2. Closed engine `hosted-parallel-engine-atomic-v2.sql`, SHA-256
-   `5b38c77ce51ca45f8d94941be418678ddfb86fa17d87822c75b5004d20b14977`.
+   `35de1e1e29cd109c40101215713c01ef9b7f24ac5c771e04eea8e911a396294a`.
    It combines the tested gate and engine in one transaction, retains native
    ACLs and does not activate the parallel action. It is reproducible from the
    pinned inputs with `node tests/helpers/package-hosted-parallel-v2.mjs`.
 3. Serial activation `hosted-parallel-activation-v2.sql`, SHA-256
-   `fafbbcf5e2b1833e49800b9966df7496334c631b3174b14b38e0f31e4bc21c2a`.
+   `43652807e4bc32fc4529283759a04dbf3d7ff3255366731d7a5e9dfac10f2767`.
    It preflights exact post-engine source functions, ACLs, authority and HR
    triggers, then advertises `final_parallel_launch` only for the existing
    native `can_plan` caller. It opens the action on database commit; therefore
    it belongs in the approved serialized release slot with the matching Worker.
 
 `hosted-parallel-deactivation-v2.sql`, SHA-256
-`38351ae31eebf3f80b8cd513dd6e1e0dc6eb5b51ebe346106bb4befd93078cee`,
+`dc3692fd8a6bd3235913d6ae4945a299ebc46c1c29ebfab585972625e5bfd4e7`,
 closes the action and removes its context capability while retaining all
 projects, events and receipts. Stop new work and independently verify that
 old transactions have drained before executing; a table lock alone does not

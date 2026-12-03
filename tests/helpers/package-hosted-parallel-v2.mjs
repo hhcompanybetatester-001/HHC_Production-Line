@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 const root=new URL('../../',import.meta.url);
 const inputs=[
   ['phase041-parallel-closed-gate.sql','30f4d7e9af6dff5743c8d96a1deb2bba7832136364d2bdfaf46e8e9604fd74d6'],
-  ['hosted-parallel-engine-candidate-v2.sql','0397fc767454cfbc3a0c3d6f3d481f9660cece23fbc2dffac0b782abe1cafbe0'],
+  ['hosted-parallel-engine-candidate-v2.sql','63d8df42d1ba5ca51f844b4131b9ea21ebd29f1b38e0a61ea220e7a075b8e969'],
 ];
 const parts=[];
 for(const [name,expected] of inputs){

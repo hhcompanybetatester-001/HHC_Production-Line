@@ -35,7 +35,7 @@ begin
     raise exception 'parallel_resolution_authority_mismatch';
   end if;
   for item in select * from (values
-    ('public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)','650ad90537697b57179607fc4c1217a3'),
+    ('public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)','e0158f08a62b882ffebc275b631c7e61'),
     ('public.uat_workflow_context()','e7a15c3e9fa5519158c196c30970e8a5'),
     ('uat_private.wf_can_plan(public.uat_members)','12ee89f76c7cc2b29b9a61bacff63046'),
     ('uat_private.wf_eligible(text,boolean)','c24265bdb1cfcbed3b72dd86b1aaa25d'),

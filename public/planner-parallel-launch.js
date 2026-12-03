@@ -109,7 +109,7 @@ export async function startParallelAttempt({actor,projectId,configuration,makeId
     }
     const result=await boundedRequest(signal=>request({projectId:marker.projectId,request_id:marker.requestId,expected_actor_id:actor,configuration:pending.configuration},signal),timeoutMs);
     if(result?.outcome==='rejected') {
-      if(result.reason!=='validation'||result.request_id!==marker.requestId||result.project_id!==marker.projectId) {
+      if(result.reason!=='validation'||result.sealed!==true||result.request_id!==marker.requestId||result.project_id!==marker.projectId) {
         throw unavailable('parallel_recovery_invalid');
       }
       storage.removeItem(markerKey(actor));

@@ -41,17 +41,18 @@ test('opt-in uses fresh native create permission and caller-bound RPC',async t=>
 });
 
 test('only matching source validation rollback is surfaced as definitive',async t=>{
-  let correct=true;
+  let correct=true,sealed=true;
   t.mock.method(globalThis,'fetch',async input=>{
     const name=new URL(input).pathname.split('/').at(-1);
     if(name==='uat_workflow_context')return Response.json({can_create:true,profile:{user_id:actor}});
-    if(name==='uat_workflow_command')return Response.json({outcome:'rejected',reason:'validation',request_id:correct?key:other,project_id:project});
+    if(name==='uat_workflow_command')return Response.json({outcome:'rejected',reason:'validation',sealed,request_id:correct?key:other,project_id:project});
     throw Error('unexpected RPC');
   });
   const path='/api/workflows/'+project+'/final-parallel-launch',body={configuration,request_id:key,expected_actor_id:actor},env={FINAL_PARALLEL_LAUNCH_ENABLED:'true'};
   const good=await call(path,'POST',body,env);assert.equal(good.status,200);
-  assert.deepEqual(await good.json(),{outcome:'rejected',reason:'validation',request_id:key,project_id:project});
+  assert.deepEqual(await good.json(),{outcome:'rejected',reason:'validation',sealed:true,request_id:key,project_id:project});
   correct=false;assert.equal((await call(path,'POST',body,env)).status,502);
+  correct=true;sealed=false;assert.equal((await call(path,'POST',body,env)).status,502);
 });
 
 test('an open page cannot create for a different current browser account',async t=>{

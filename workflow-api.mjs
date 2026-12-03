@@ -494,8 +494,8 @@ async function projectApi(request, db, url, segments, env) {
     const result=await db.rpc('command',{target_project:id,expected_version:0,action:'launch_parallel',
       payload:{config:input.configuration,expected_actor_id},request_id});
     if(result?.outcome==='rejected') {
-      if(result.reason!=='validation' || result.request_id!==request_id || result.project_id!==id) fail(502,'workflow_invalid_response');
-      return json({outcome:'rejected',reason:'validation',request_id,project_id:id});
+      if(result.reason!=='validation' || result.sealed!==true || result.request_id!==request_id || result.project_id!==id) fail(502,'workflow_invalid_response');
+      return json({outcome:'rejected',reason:'validation',sealed:true,request_id,project_id:id});
     }
     return json(verifyMutation(result,1,id));
   }

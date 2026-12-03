@@ -32,7 +32,7 @@ export function createParallelUiShell(){
        if((req.headers.cookie??'').includes('fake_session=B') && submitted.expected_actor_id==='00000000-0000-4000-8000-000000000001'){
          mixedDenied++;return json(res,403,{error:'workflow_forbidden',message:'synthetic denial'});
        }
-       if(launches===1)return json(res,200,{outcome:'rejected',reason:'validation',request_id:submitted.request_id,project_id:url.pathname.split('/')[3]});
+       if(launches===1)return json(res,200,{outcome:'rejected',reason:'validation',sealed:true,request_id:submitted.request_id,project_id:url.pathname.split('/')[3]});
        return json(res,502,{error:'workflow_unavailable',message:'synthetic response'});
      }
      return json(res,403,{error:'forbidden'});

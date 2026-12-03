@@ -47,7 +47,7 @@ test('two tabs serialize and an unresolved marker prevents a second create',asyn
 test('queued tab retains its draft when another tab clears a rejected attempt',async()=>{
   const m=await moduleUnderTest,p=params();let calls=0,release;
   const gate=new Promise(resolve=>release=resolve);
-  const first=m.startParallelAttempt({...p,request:async attempt=>{calls++;await gate;return {outcome:'rejected',reason:'validation',request_id:attempt.request_id,project_id:attempt.projectId};}});
+  const first=m.startParallelAttempt({...p,request:async attempt=>{calls++;await gate;return {outcome:'rejected',reason:'validation',sealed:true,request_id:attempt.request_id,project_id:attempt.projectId};}});
   await new Promise(resolve=>setTimeout(resolve,0));
   const second=m.startParallelAttempt({...p,session:memory(),projectId:randomUUID(),request:async()=>{calls++;return {ok:true};}});
   release();assert.equal((await first).state,'rejected');assert.equal((await second).state,'superseded');assert.equal(calls,1);
@@ -64,7 +64,7 @@ test('same tab retries exactly; a reopened tab cannot send a guessed payload',as
 
 test('definitive matching validation rollback restores draft; generic or mismatched failures do not clear marker',async()=>{
   const m=await moduleUnderTest;const p=params();
-  const rejected=await m.startParallelAttempt({...p,request:async value=>({outcome:'rejected',reason:'validation',request_id:value.request_id,project_id:value.projectId})});
+  const rejected=await m.startParallelAttempt({...p,request:async value=>({outcome:'rejected',reason:'validation',sealed:true,request_id:value.request_id,project_id:value.projectId})});
   assert.equal(rejected.state,'rejected');assert.deepEqual(rejected.configuration,p.configuration);
   assert.equal(p.storage.getItem('wf-final-parallel:'+actor),null);
   const changed={...p.configuration,title:'Corrected synthetic'};
@@ -72,6 +72,9 @@ test('definitive matching validation rollback restores draft; generic or mismatc
   const bad=params();
   await assert.rejects(m.startParallelAttempt({...bad,request:async()=>({outcome:'rejected',reason:'validation',request_id:randomUUID(),project_id:bad.projectId})}));
   assert.notEqual(bad.storage.getItem('wf-final-parallel:'+actor),null);
+  const unsealed=params();
+  await assert.rejects(m.startParallelAttempt({...unsealed,request:async x=>({outcome:'rejected',reason:'validation',request_id:x.request_id,project_id:x.projectId})}));
+  assert.notEqual(unsealed.storage.getItem('wf-final-parallel:'+actor),null);
   const unknown=params();
   await assert.rejects(m.startParallelAttempt({...unknown,request:async()=>{throw Object.assign(Error('bad request'),{status:400});}}));
   assert.notEqual(unknown.storage.getItem('wf-final-parallel:'+actor),null);
@@ -176,7 +179,7 @@ test('a session cleanup failure cannot hide an authoritative committed result',a
 test('validation rollback preserves the draft if marker cleanup fails',async()=>{
   const m=await moduleUnderTest,p=params(),original=p.storage;
   const failing={getItem:original.getItem,setItem:original.setItem,removeItem(){throw Error('storage unavailable');}};
-  await assert.rejects(m.startParallelAttempt({...p,storage:failing,request:async x=>({outcome:'rejected',reason:'validation',request_id:x.request_id,project_id:x.projectId})}));
+  await assert.rejects(m.startParallelAttempt({...p,storage:failing,request:async x=>({outcome:'rejected',reason:'validation',sealed:true,request_id:x.request_id,project_id:x.projectId})}));
   assert.notEqual(original.getItem('wf-final-parallel:'+actor),null);
   assert.notEqual(p.session.getItem('wf-final-parallel-payload:'+actor),null);
 });

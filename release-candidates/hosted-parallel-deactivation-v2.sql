@@ -13,7 +13,7 @@ begin
   target:=to_regprocedure('public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)');
   if not exists(select from pg_proc where oid=target and proowner='postgres'::regrole and prosecdef
     and proacl::text='{postgres=X/postgres,authenticated=X/postgres}'
-    and md5(prosrc)='f60fed3f2b3ab36c0658a169dcc077c9') then raise exception 'parallel_deactivation_command_mismatch'; end if;
+    and md5(prosrc)='43bac72cf5f7293d93d1836b713384fe') then raise exception 'parallel_deactivation_command_mismatch'; end if;
   select pg_get_functiondef(target),proowner,proacl into strict definition,original_owner,original_acl from pg_proc where oid=target;
   needle:=$old$  if action in ('create','save_draft') and payload#>>'{config,workflow_kind}'='planner_parallel_v1' then
     perform uat_private.wf_forbidden();
@@ -33,7 +33,7 @@ begin
   if (length(definition)-length(replace(definition,needle,'')))/length(needle)<>1 then raise exception 'parallel_deactivation_anchor_mismatch'; end if;
   execute replace(definition,needle,replacement);
   if not exists(select from pg_proc where oid=target and proowner=original_owner and proacl is not distinct from original_acl
-    and md5(prosrc)='650ad90537697b57179607fc4c1217a3') then raise exception 'parallel_deactivation_command_changed'; end if;
+    and md5(prosrc)='e0158f08a62b882ffebc275b631c7e61') then raise exception 'parallel_deactivation_command_changed'; end if;
 
   target:=to_regprocedure('public.uat_workflow_context()');
   if not exists(select from pg_proc where oid=target and proowner='postgres'::regrole and prosecdef
