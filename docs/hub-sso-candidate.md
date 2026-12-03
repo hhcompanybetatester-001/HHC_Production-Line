@@ -17,6 +17,18 @@ broker's identity and central authorization checks are prerequisites, not
 replaced by the profile check. Hub My Apps discovery and task launch are
 separately gated and require their own matching Hub and source configuration.
 
+The candidate `GET /api/hub/entry/capability` is independently default-off
+behind `HUB_ENTRY_API_ENABLED` and also requires the SSO receiver to be
+configured and enabled. It accepts only the end-user bearer, no query or body,
+and returns only `{allowed:true,subjectId}` after the existing native profile
+and current-session check. It does not read a source browser cookie or require
+the workflow tab or Planner-creation entitlement. The check validates receiver
+configuration, not live Hub or Durable Object availability. A disabled route
+returns 404; invalid session, native denial, and unavailable source return 401,
+403, and 503 respectively. Responses are no-store. The Hub separately verifies
+issuer and audience, the registered destination, central caller binding, and
+`production.view`; none is asserted by this source capability.
+
 Source logout invalidates only the PL session. Hub global logout, issuer family
 revocation, the actual identity-to-employee mapping and native signed end to
 end remain independent integration gates. A broker/store failure denies access.

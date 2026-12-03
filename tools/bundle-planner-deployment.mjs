@@ -90,7 +90,7 @@ const output = process.argv[2] ?? fileURLToPath(new URL('../.wrangler/connector-
 await mkdir(output, { recursive: true });
 await writeFile(join(output, 'worker.mjs'), handler + '\n' + adapter + '\n', 'utf8');
 await copyFile(new URL('../calendar-feed.mjs', import.meta.url), join(output, 'calendar-feed.mjs'));
-for (const file of ['hub-sso.mjs', 'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
+for (const file of ['hub-sso.mjs', 'production-entry-native.mjs', 'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
   'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs', 'access-provisioning-api.mjs',
   'admin-document.mjs']) {
   await copyFile(new URL('../' + file, import.meta.url), join(output, file));

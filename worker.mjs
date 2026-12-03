@@ -7,6 +7,7 @@ import { isHubSourceApi, hubSourceApi, resolveHubLaunchTarget } from './hub-sour
 import { isAccessProvisioningApi, accessProvisioningApi, accessProvisioningDatabase } from './access-provisioning-api.mjs';
 import adminDocumentHtml from './admin-document.mjs';
 import { createHubSso, HubSsoError } from './hub-sso.mjs';
+import { readNativeEntry, NativeEntryError } from './production-entry-native.mjs';
 
 // The verified bearer stays in this request's server-side context only.
 const hubSsoSessions = new WeakMap();
@@ -243,6 +244,37 @@ async function rpc(env, token, name, payload = {}) {
   if (result?.code === '22023') throw new Failure(400, code);
   if (upstream.status === 400) throw new Failure(400, 'invalid_body');
   throw new Failure(502, 'database_unavailable');
+}
+
+function configuredHubSso(env) {
+  return createHubSso({ env, store: env.PLANNER_SYNC,
+    ...(env.APP_ENV === 'UAT' ? { fetchImpl: fetch } : {}),
+    verify: async (token, subject) => {
+      const profile = await rpc(env, token, 'profile');
+      if (typeof profile?.user_id !== 'string' || profile.user_id.toLowerCase() !== subject.toLowerCase()) {
+        throw new Failure(401, 'sign_in_required');
+      }
+    },
+  });
+}
+
+async function productionEntryCapability(request, env, url) {
+  if (!plannerDeployment(env) || env.HUB_ENTRY_API_ENABLED !== 'true' || env.HUB_SSO_ENABLED !== 'true') return json({ error: 'not_found' }, 404);
+  if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { allow: 'GET' });
+  if (url.search || request.body !== null || (request.headers.get('content-length') || '0') !== '0' || request.headers.has('transfer-encoding')) {
+    return json({ error: 'invalid_request' }, 400);
+  }
+  if (url.origin !== env.HUB_SSO_SOURCE_ORIGIN) return json({ error: 'forbidden' }, 403);
+  try {
+    // Config readiness only: real Hub and DO availability are checked at use.
+    configuredHubSso(env);
+    const match = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(request.headers.get('authorization') || '');
+    const { subjectId } = await readNativeEntry({ token: match?.[1], rpc: (token, name) => rpc(env, token, name) });
+    return json({ allowed: true, subjectId });
+  } catch (error) {
+    const status = error instanceof NativeEntryError ? error.status : 503;
+    return json({ error: status === 401 ? 'sign_in_required' : status === 403 ? 'forbidden' : 'source_unavailable' }, status);
+  }
 }
 
 async function accountFunction(env, token, payload, extraHeaders) {
@@ -902,6 +934,7 @@ export default {
     }
     if (url.pathname === '/calendar/google/callback') return googleCalendarCallback(request, env, url);
     if (url.pathname.startsWith(calendarPath)) return calendarFeed(request, env, url);
+    if (url.pathname === '/api/hub/entry/capability') return productionEntryCapability(request, env, url);
     const ssoPath = url.pathname.startsWith('/auth/sso/');
     const launchPath = url.pathname.startsWith('/hub/task/launch/');
     const ssoLogin = env.HUB_SSO_ENABLED === 'true' && url.pathname.startsWith('/api/login') &&
@@ -914,15 +947,7 @@ export default {
     if (ssoPath && env.HUB_SSO_ENABLED !== 'true') return json({ error: 'not_found' }, 404);
     if (needsSso && env.HUB_SSO_ENABLED === 'true') {
       try {
-        sso = createHubSso({ env, store: env.PLANNER_SYNC,
-          ...(env.APP_ENV === 'UAT' ? { fetchImpl: fetch } : {}),
-          verify: async (token, subject) => {
-            const profile = await rpc(env, token, 'profile');
-            if (typeof profile?.user_id !== 'string' || profile.user_id.toLowerCase() !== subject.toLowerCase()) {
-              throw new Failure(401, 'sign_in_required');
-            }
-          },
-        });
+        sso = configuredHubSso(env);
         if (ssoLogin) {
           if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) {
             return json({ error: 'forbidden' }, 403, { 'cache-control': 'no-store' });
