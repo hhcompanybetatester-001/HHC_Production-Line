@@ -17,6 +17,13 @@ test('hosted-shaped component uses one atomic action and preserves actor scope',
     where oid='public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)'::regprocedure`)).rows[0];
   assert.equal(commandAfter.oid,commandBefore.oid);assert.equal(commandAfter.proowner,commandBefore.proowner);
   assert.equal(commandAfter.proacl,commandBefore.proacl);
+  const fenceAuthority=(await f.db.query(`select c.relrowsecurity,
+    has_table_privilege('anon',c.oid,'SELECT') anon_read,
+    has_table_privilege('authenticated',c.oid,'SELECT') user_read,
+    has_table_privilege('authenticated',c.oid,'INSERT') user_write,
+    has_table_privilege('service_role',c.oid,'UPDATE') service_write
+    from pg_class c where c.oid='uat_private.parallel_launch_resolution'::regclass`)).rows[0];
+  assert.deepEqual(fenceAuthority,{relrowsecurity:true,anon_read:false,user_read:false,user_write:false,service_write:false});
   const base=configuration();base.delivery_on='2026-11-25';
   const stage=(kind,actor,dep,review)=>({...structuredClone(base.stages[0]),id:randomUUID(),stage_type:kind,
     title:kind,assignee_id:actor,depends_on:dep,completion_mode:review?'review':'submit',
@@ -32,7 +39,7 @@ test('hosted-shaped component uses one atomic action and preserves actor scope',
   // gate from the actual candidate definition. This is not an authority proof
   // or an instruction to perform the change on the hosted database.
   const blocks=[
-    [`  -- No API or runtime setting can activate this review-only gate.\n  if action='launch_parallel' or (action in ('create','save_draft') and payload#>>'{config,workflow_kind}'='planner_parallel_v1') then\n    perform uat_private.wf_forbidden();\n  end if;\n`,
+    [`  -- No API or runtime setting can activate this review-only gate.\n  if action in ('launch_parallel','resolve_parallel') or (action in ('create','save_draft') and payload#>>'{config,workflow_kind}'='planner_parallel_v1') then\n    perform uat_private.wf_forbidden();\n  end if;\n`,
      `  if action in ('create','save_draft') and payload#>>'{config,workflow_kind}'='planner_parallel_v1' then\n    perform uat_private.wf_forbidden();\n  end if;\n`],
     [`  if p.config->>'workflow_kind'='planner_parallel_v1' or p.plan->>'workflow_kind'='planner_parallel_v1' then\n    perform uat_private.wf_forbidden();\n  end if;\n`,
      `  if action='start' and (p.config->>'workflow_kind'='planner_parallel_v1' or p.plan->>'workflow_kind'='planner_parallel_v1') then\n    perform uat_private.wf_forbidden();\n  end if;\n`]
@@ -40,6 +47,56 @@ test('hosted-shaped component uses one atomic action and preserves actor scope',
   let activated=commandAfter.definition;
   for(const [block,replacement] of blocks){assert.equal(activated.split(block).length,2);activated=activated.replace(block,replacement);}
   await f.db.exec(activated);
+  // Resolving an uncommitted attempt must not disclose whether an unrelated,
+  // inaccessible project already occupies the caller-supplied UUID.
+  const otherProject=randomUUID(),missingProject=randomUUID();
+  await f.command(users.admin,otherProject,0,'create',{config:configuration()});
+  const otherBefore=(await f.db.query('select to_jsonb(p) v from uat_private.workflow_project p where id=$1',[otherProject])).rows[0].v;
+  const canReadOther=(await f.db.query('select uat_private.wf_access(p,m) v from uat_private.workflow_project p,public.uat_members m where p.id=$1 and m.user_id=$2',[otherProject,users.planner])).rows[0].v;
+  assert.equal(canReadOther,false);
+  const existingKey=randomUUID(),missingKey=randomUUID(),resolutionPayload={expected_actor_id:users.planner};
+  const existingResult=await f.command(users.planner,otherProject,0,'resolve_parallel',resolutionPayload,existingKey);
+  const missingResult=await f.command(users.planner,missingProject,0,'resolve_parallel',resolutionPayload,missingKey);
+  assert.equal(existingResult.outcome,'sealed');assert.equal(missingResult.outcome,'sealed');
+  assert.deepEqual({...existingResult,project_id:'redacted',request_id:'redacted'},
+    {...missingResult,project_id:'redacted',request_id:'redacted'});
+  assert.deepEqual(await f.command(users.planner,otherProject,0,'resolve_parallel',resolutionPayload,existingKey),existingResult);
+  await assert.rejects(f.command(users.planner,otherProject,0,'launch_parallel',{config,expected_actor_id:users.planner},existingKey));
+  assert.deepEqual((await f.db.query('select to_jsonb(p) v from uat_private.workflow_project p where id=$1',[otherProject])).rows[0].v,otherBefore);
+  // An abandoned launch is fenced by the authenticated actor, request and
+  // project together. Retrying the fence is safe; a delayed original launch
+  // may no longer create anything, while unrelated native actions still work.
+  const abandonedId=randomUUID(),abandonedKey=randomUUID(),resolve={expected_actor_id:users.planner};
+  assert.deepEqual(await f.command(users.planner,abandonedId,0,'resolve_parallel',resolve,abandonedKey),
+    {outcome:'sealed',request_id:abandonedKey,project_id:abandonedId});
+  await assert.rejects(f.command(users.planner,randomUUID(),0,'resolve_parallel',resolve,abandonedKey));
+  assert.deepEqual(await f.command(users.planner,abandonedId,0,'resolve_parallel',resolve,abandonedKey),
+    {outcome:'sealed',request_id:abandonedKey,project_id:abandonedId});
+  await assert.rejects(f.command(users.planner,abandonedId,0,'launch_parallel',input,abandonedKey));
+  assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_project where id=$1',[abandonedId])).rows[0].n,0);
+  const unrelatedId=randomUUID();
+  assert.equal((await f.command(users.planner,unrelatedId,0,'create',{config:configuration()},abandonedKey)).id,unrelatedId);
+  assert.deepEqual(await f.command(users.planner,abandonedId,0,'resolve_parallel',resolve,abandonedKey),
+    {outcome:'sealed',request_id:abandonedKey,project_id:abandonedId});
+  // The current page may reuse its still-unused project UUID with a fresh key.
+  const freshKey=randomUUID();
+  assert.equal((await f.command(users.planner,abandonedId,0,'launch_parallel',input,freshKey)).status,'active');
+  assert.deepEqual(await f.command(users.planner,abandonedId,0,'resolve_parallel',resolve,abandonedKey),
+    {outcome:'sealed',request_id:abandonedKey,project_id:abandonedId});
+  await assert.rejects(f.command(users.planner,abandonedId,0,'launch_parallel',input,abandonedKey));
+  await assert.rejects(f.command(users.outsider,randomUUID(),0,'resolve_parallel',resolve,randomUUID()));
+  await assert.rejects(f.command(users.planner,randomUUID(),0,'resolve_parallel',{...resolve,unexpected:true},randomUUID()));
+  const forgedId=randomUUID(),forgedKey=randomUUID();
+  await f.db.query(`insert into uat_private.workflow_receipt(actor_id,request_id,fingerprint,settings_result)
+    values($1,$2,'unrelated',jsonb_build_object('operation','launch_parallel','project_id',$3::uuid))`,[users.planner,forgedKey,forgedId]);
+  await assert.rejects(f.command(users.planner,forgedId,0,'resolve_parallel',resolve,forgedKey));
+  assert.equal((await f.db.query('select count(*)::int n from uat_private.parallel_launch_resolution where actor_id=$1 and request_id=$2',[users.planner,forgedKey])).rows[0].n,0);
+  await assert.rejects(f.db.transaction(async tx=>{
+    await tx.exec('set transaction isolation level repeatable read');
+    await tx.exec('set local role authenticated');
+    await tx.query("select set_config('request.jwt.claim.sub',$1,true)",[users.planner]);
+    return tx.query('select public.uat_workflow_command($1,0,$2,$3,$4)',[randomUUID(),'resolve_parallel',resolve,randomUUID()]);
+  }),error=>error?.message?.includes('parallel_recovery_isolation_required'));
   const directId=randomUUID();await assert.rejects(f.command(users.planner,directId,0,'create',{config}));
   assert.equal((await f.db.query('select count(*)::int n from uat_private.workflow_project where id=$1',[directId])).rows[0].n,0);
   const strandedId=randomUUID();let stranded=await f.command(users.planner,strandedId,0,'create',{config:configuration()});
@@ -161,6 +218,9 @@ test('hosted-shaped component uses one atomic action and preserves actor scope',
 
   let p=await f.command(users.planner,id,0,'launch_parallel',input,key);
   assert.equal(p.status,'active');assert.equal(p.version,2);
+  assert.deepEqual(await f.command(users.planner,id,0,'resolve_parallel',resolve,key),
+    {outcome:'committed',request_id:key,project_id:id});
+  await assert.rejects(f.command(users.planner,randomUUID(),0,'resolve_parallel',resolve,key));
   const beforeNull=(await f.db.query("select runtime->'stages'->0->'available_at' value from uat_private.workflow_project where id=$1",[id])).rows[0].value;
   await f.db.query("update uat_private.workflow_project set runtime=jsonb_set(runtime,'{stages,0,available_at}','null'::jsonb) where id=$1",[id]);
   await assert.rejects(f.command(users.author,id,p.version,'submit',{stage_id:plot.id,body:'null time',artifact_ids:[]}),error=>error.code==='PT409');
@@ -173,6 +233,7 @@ test('hosted-shaped component uses one atomic action and preserves actor scope',
   // retry; it is not a claim about hosted central grants or signed sessions.
   await f.db.query("update public.uat_members set system_role='user' where user_id=$1",[users.planner]);
   await assert.rejects(f.command(users.planner,id,0,'launch_parallel',input,key));
+  await assert.rejects(f.command(users.planner,id,0,'resolve_parallel',resolve,key));
   await f.db.query("update public.uat_members set system_role='co_admin' where user_id=$1",[users.planner]);
   assert.equal(await eventCount(),count);
   const detailDefinition=(await f.db.query("select pg_get_functiondef('public.uat_workflow_detail(uuid)'::regprocedure) v")).rows[0].v;

@@ -22,7 +22,7 @@ begin
 
   needle:=$old$  retry:=uat_private.wf_retry(m.user_id,request_id,jsonb_build_array(target_project,expected_version,action,payload));$old$;
   replacement:=$new$  -- No API or runtime setting can activate this review-only gate.
-  if action='launch_parallel' or (action in ('create','save_draft') and payload#>>'{config,workflow_kind}'='planner_parallel_v1') then
+  if action in ('launch_parallel','resolve_parallel') or (action in ('create','save_draft') and payload#>>'{config,workflow_kind}'='planner_parallel_v1') then
     perform uat_private.wf_forbidden();
   end if;
   retry:=uat_private.wf_retry(m.user_id,request_id,jsonb_build_array(target_project,expected_version,action,payload));$new$;

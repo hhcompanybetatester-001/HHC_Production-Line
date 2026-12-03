@@ -4,8 +4,8 @@ import { readFile,writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 const root=new URL('../../',import.meta.url);
 const inputs=[
-  ['phase041-parallel-closed-gate.sql','9a0b2b5811b778c0a194a2428cc257d61dd8b8947d10f5ab8e45e1dcab30b120'],
-  ['hosted-parallel-engine-candidate-v2.sql','52746f48c5d84c55db92502b6017bebfcfa1c10586c4e37d1f27cdd5770ac084'],
+  ['phase041-parallel-closed-gate.sql','30f4d7e9af6dff5743c8d96a1deb2bba7832136364d2bdfaf46e8e9604fd74d6'],
+  ['hosted-parallel-engine-candidate-v2.sql','0397fc767454cfbc3a0c3d6f3d481f9660cece23fbc2dffac0b782abe1cafbe0'],
 ];
 const parts=[];
 for(const [name,expected] of inputs){

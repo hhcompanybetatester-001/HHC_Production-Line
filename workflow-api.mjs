@@ -482,7 +482,7 @@ function renderReport(project, origin) {
 async function projectApi(request, db, url, segments, env) {
   const [rawId, route, ...rest] = segments;
   const id = asUuid(rawId);
-  if (!id || rest.length || (route && !['commands', 'report', 'stage-draft', 'final-parallel-launch','final-parallel-check'].includes(route))) fail(404, 'not_found');
+  if (!id || rest.length || (route && !['commands', 'report', 'stage-draft', 'final-parallel-launch','final-parallel-check','final-parallel-resolve'].includes(route))) fail(404, 'not_found');
   if (route === 'final-parallel-launch') {
     if (request.method !== 'POST') fail(404,'not_found');
     const context=await db.rpc('context');
@@ -509,6 +509,17 @@ async function projectApi(request, db, url, segments, env) {
     const detail=await db.rpc('detail',{target_project:id});
     if(detail?.id!==id || typeof detail.status!=='string') fail(502,'workflow_invalid_response');
     return json({id:detail.id,status:detail.status});
+  }
+  if (route === 'final-parallel-resolve') {
+    if(request.method!=='POST') fail(404,'not_found');
+    const context=await db.rpc('context');
+    if(!finalParallelLaunchEnabled(env,context)) fail(404,'not_found');
+    const input=await inputJson(request), expected_actor_id=asUuid(input.expected_actor_id), request_id=asUuid(input.request_id);
+    if(!expected_actor_id || !request_id || Object.keys(input).sort().join(',')!=='expected_actor_id,request_id') fail(400,'workflow_invalid');
+    if(context?.can_create!==true || asUuid(context?.profile?.user_id)!==expected_actor_id) fail(403,'workflow_forbidden');
+    const result=await db.rpc('command',{target_project:id,expected_version:0,action:'resolve_parallel',payload:{expected_actor_id},request_id});
+    if(!['sealed','committed'].includes(result?.outcome) || result.request_id!==request_id || result.project_id!==id) fail(502,'workflow_invalid_response');
+    return json({outcome:result.outcome,request_id,project_id:id});
   }
   if (route === 'stage-draft' && ['GET','POST'].includes(request.method)) {
     const stage = asUuid(url.searchParams.get('stage'));

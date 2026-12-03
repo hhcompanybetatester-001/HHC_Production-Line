@@ -126,6 +126,14 @@ the required maintenance and complete writer drain are prerequisites, not
 results claimed by this document. Preserve business history and immutable HR
 receipts.
 
+If installation stops after phase 47 or 48, follow the phase-specific
+intermediate-state and drain procedure in `rollback/RECOVERY.md`: reconcile the
+exact receipt and function state, stop writers and hold for review. Phase 47
+alone does not establish that the closed engine gate is installed. Do not
+apply phase 49 merely to enable recovery; the phase-49 kill
+switch is not valid for those earlier states. No automated full restoration for
+either intermediate state is provided.
+
 The separately packaged `rollback/20261203110200_parallel_deactivation.sql`
 is a **kill switch**, not a full database restoration. It closes the parallel
 action after the approved stop and independently verified drain; it does not
@@ -143,3 +151,8 @@ receipt recorded version `bdc8dd0e-b10c-4977-b0f1-9a089c06b157` and deployment
 not proof that it is still the active or complete rollback target. Do not reset
 Durable Objects or secrets. Reconcile source and HR receipts and obtain the
 owners' approval before reopening traffic.
+
+Worker #4 compatibility with retained parallel history and persisted Durable
+Object state is not established by the prior source or component tests. Require
+the exact Worker/assets and a separately owned fixture with legacy and parallel
+history and existing DO state, or record those checks as unknown and hold.

@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 const moduleUrl = new URL('../public/planner-parallel-launch.js', import.meta.url);
 const moduleUnderTest = import(moduleUrl).catch(() => ({}));
 const memory = () => { const m=new Map(); return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,String(v)),removeItem:k=>m.delete(k)}; };
-function locks(){let queue=Promise.resolve();return {request:(_name,fn)=>{const next=queue.then(fn);queue=next.catch(()=>{});return next;}};}
+function locks(){let queue=Promise.resolve();return {request:(_name,_options,fn)=>{const next=queue.then(fn);queue=next.catch(()=>{});return next;}};}
 const actor='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-000000000002';
 const config={workflow_kind:'planner_parallel_v1',title:'Synthetic only'};
 const params=()=>({actor,projectId:randomUUID(),configuration:structuredClone(config),makeId:randomUUID,storage:memory(),session:memory(),locks:locks()});
@@ -85,13 +85,23 @@ test('recovery inspection distinguishes same-tab retry and reopened review witho
   assert.equal((await m.inspectParallelAttempt({...p,session:memory()})).state,'unresolved');
 });
 
-test('only an authorized exact project read permits clearing an unresolved marker',async()=>{
+test('only an exact authoritative committed or sealed outcome clears the marker',async()=>{
   const m=await moduleUnderTest;assert.equal(typeof m.resolveParallelAttempt,'function');const p=params();
   await m.startParallelAttempt({...p,request:async()=>({ok:true})});
-  await assert.rejects(m.resolveParallelAttempt({...p,readProject:async()=>({id:randomUUID(),status:'active'})}));
-  await assert.rejects(m.resolveParallelAttempt({...p,readProject:async()=>{throw Error('denied');}}));
-  assert.equal((await m.resolveParallelAttempt({...p,readProject:async id=>({id,status:'active'})})).state,'resolved');
+  const marker=await m.inspectParallelAttempt(p), reopened={...p,session:memory(),expectedProjectId:marker.projectId,expectedRequestId:marker.requestId};
+  await assert.rejects(m.resolveParallelAttempt({...reopened,resolveRequest:async()=>{throw Error('pending or denied');}}));
+  await assert.rejects(m.resolveParallelAttempt({...reopened,resolveRequest:async x=>({outcome:'sealed',project_id:x.projectId,request_id:randomUUID()})}));
+  assert.notEqual(p.storage.getItem('wf-final-parallel:'+actor),null);
+  assert.equal((await m.resolveParallelAttempt({...reopened,resolveRequest:async x=>({outcome:'committed',project_id:x.projectId,request_id:x.requestId})})).state,'resolved');
   assert.equal(p.storage.getItem('wf-final-parallel:'+actor),null);
+  const q=params();await assert.rejects(m.startParallelAttempt({...q,request:async()=>{throw Error('lost');}}));
+  const qm=await m.inspectParallelAttempt(q);
+  const result=await m.resolveParallelAttempt({...q,session:memory(),expectedProjectId:qm.projectId,expectedRequestId:qm.requestId,resolveRequest:async x=>({outcome:'sealed',project_id:x.projectId,request_id:x.requestId})});
+  assert.equal(result.state,'sealed');assert.equal(q.storage.getItem('wf-final-parallel:'+actor),null);
+  const retained=params();await assert.rejects(m.startParallelAttempt({...retained,request:async()=>{throw Error('lost');}}));
+  const rm=await m.inspectParallelAttempt(retained);
+  const stopped=await m.resolveParallelAttempt({...retained,expectedProjectId:rm.projectId,expectedRequestId:rm.requestId,resolveRequest:async x=>({outcome:'sealed',project_id:x.projectId,request_id:x.requestId})});
+  assert.deepEqual(stopped.configuration,retained.configuration);
 });
 
 test('storage/locks failure is closed and actor attempts remain separate',async()=>{
@@ -101,4 +111,72 @@ test('storage/locks failure is closed and actor attempts remain separate',async(
   assert.equal(sent,0);
   await m.startParallelAttempt({...p,request:async()=>({ok:true})});
   assert.equal((await m.startParallelAttempt({...p,actor:other,projectId:randomUUID(),session:memory(),request:async()=>({ok:true})})).state,'sent');
+});
+
+test('a hung browser request releases the lock while preserving the pending marker for a fenced check',async()=>{
+  const m=await moduleUnderTest,p=params();let aborted=false;
+  await assert.rejects(m.startParallelAttempt({...p,timeoutMs:15,request:async (_attempt,signal)=>{
+    signal.addEventListener('abort',()=>{aborted=true;});return new Promise(()=>{});
+  }}),{code:'parallel_recovery_timeout'});
+  assert.equal(aborted,true);assert.notEqual(p.storage.getItem('wf-final-parallel:'+actor),null);
+  const marker=await m.inspectParallelAttempt(p);
+  const next=await m.resolveParallelAttempt({...p,session:memory(),expectedProjectId:marker.projectId,expectedRequestId:marker.requestId,timeoutMs:1000,
+    resolveRequest:async x=>({outcome:'sealed',project_id:x.projectId,request_id:x.requestId})});
+  assert.equal(next.state,'sealed');assert.equal(p.storage.getItem('wf-final-parallel:'+actor),null);
+});
+
+test('a stale tab cannot stop a newer request for the same project',async()=>{
+  const m=await moduleUnderTest,p=params();
+  await assert.rejects(m.startParallelAttempt({...p,request:async()=>{throw Error('lost');}}));
+  const old=await m.inspectParallelAttempt(p);
+  await m.resolveParallelAttempt({...p,expectedProjectId:old.projectId,expectedRequestId:old.requestId,
+    resolveRequest:async x=>({outcome:'sealed',project_id:x.projectId,request_id:x.requestId})});
+  await assert.rejects(m.startParallelAttempt({...p,request:async()=>{throw Error('lost again');}}));
+  const current=await m.inspectParallelAttempt(p);assert.notEqual(current.requestId,old.requestId);let calls=0;
+  const result=await m.resolveParallelAttempt({...p,expectedProjectId:old.projectId,expectedRequestId:old.requestId,resolveRequest:async()=>{calls++;}});
+  assert.equal(result.state,'superseded');assert.equal(calls,0);assert.deepEqual(await m.inspectParallelAttempt(p),current);
+});
+
+test('a valid stale tab payload is ignored for the newer shared marker',async()=>{
+  const m=await moduleUnderTest,p=params(),oldSession=p.session;
+  await assert.rejects(m.startParallelAttempt({...p,request:async()=>{throw Error('lost');}}));
+  const old=await m.inspectParallelAttempt(p),newSession=memory();
+  await m.resolveParallelAttempt({...p,session:memory(),expectedProjectId:old.projectId,expectedRequestId:old.requestId,
+    resolveRequest:async x=>({outcome:'sealed',project_id:x.projectId,request_id:x.requestId})});
+  await assert.rejects(m.startParallelAttempt({...p,session:newSession,request:async()=>{throw Error('lost again');}}));
+  const current=await m.inspectParallelAttempt({...p,session:oldSession});assert.equal(current.state,'unresolved');
+  assert.notEqual(current.requestId,old.requestId);
+});
+
+test('a frozen lock owner cannot leave another tab waiting indefinitely or clear its marker',async()=>{
+  const m=await moduleUnderTest,p=params();await assert.rejects(m.startParallelAttempt({...p,request:async()=>{throw Error('lost');}}));
+  const marker=await m.inspectParallelAttempt(p);let apiCalls=0,aborted=false;
+  const blocked={request:(_name,options,_fn)=>{options.signal.addEventListener('abort',()=>{aborted=true;});return new Promise(()=>{});}};
+  await assert.rejects(m.resolveParallelAttempt({...p,locks:blocked,lockTimeoutMs:15,expectedProjectId:marker.projectId,expectedRequestId:marker.requestId,resolveRequest:async()=>{apiCalls++;}}),{code:'parallel_recovery_lock_timeout'});
+  assert.equal(aborted,true);assert.equal(apiCalls,0);assert.notEqual(p.storage.getItem('wf-final-parallel:'+actor),null);
+});
+
+test('failed marker cleanup preserves both the marker and available draft',async()=>{
+  const m=await moduleUnderTest,p=params();await assert.rejects(m.startParallelAttempt({...p,request:async()=>{throw Error('lost');}}));
+  const marker=await m.inspectParallelAttempt(p),badStorage={getItem:p.storage.getItem,removeItem(){throw Error('storage unavailable');}};
+  await assert.rejects(m.resolveParallelAttempt({...p,storage:badStorage,expectedProjectId:marker.projectId,expectedRequestId:marker.requestId,
+    resolveRequest:async x=>({outcome:'sealed',project_id:x.projectId,request_id:x.requestId})}));
+  assert.notEqual(p.storage.getItem('wf-final-parallel:'+actor),null);
+  assert.notEqual(p.session.getItem('wf-final-parallel-payload:'+actor),null);
+});
+
+test('a session cleanup failure cannot hide an authoritative committed result',async()=>{
+  const m=await moduleUnderTest,p=params();await assert.rejects(m.startParallelAttempt({...p,request:async()=>{throw Error('lost');}}));
+  const marker=await m.inspectParallelAttempt(p),badSession={getItem:p.session.getItem,removeItem(){throw Error('storage unavailable');}};
+  const result=await m.resolveParallelAttempt({...p,session:badSession,expectedProjectId:marker.projectId,expectedRequestId:marker.requestId,
+    resolveRequest:async x=>({outcome:'committed',project_id:x.projectId,request_id:x.requestId})});
+  assert.equal(result.state,'resolved');assert.equal(p.storage.getItem('wf-final-parallel:'+actor),null);
+});
+
+test('validation rollback preserves the draft if marker cleanup fails',async()=>{
+  const m=await moduleUnderTest,p=params(),original=p.storage;
+  const failing={getItem:original.getItem,setItem:original.setItem,removeItem(){throw Error('storage unavailable');}};
+  await assert.rejects(m.startParallelAttempt({...p,storage:failing,request:async x=>({outcome:'rejected',reason:'validation',request_id:x.request_id,project_id:x.projectId})}));
+  assert.notEqual(original.getItem('wf-final-parallel:'+actor),null);
+  assert.notEqual(p.session.getItem('wf-final-parallel-payload:'+actor),null);
 });

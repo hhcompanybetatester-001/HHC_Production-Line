@@ -72,6 +72,40 @@ The inventory must include the actual dependency graph, not just this minimum
 list. Protect private backup material using the operator's existing controls;
 share only paths, checksums and non-sensitive status.
 
+## If installation stopped between phases
+
+Keep maintenance in effect, stop new writes and retries on all inventoried
+paths, and independently verify the drain below. Resolve ambiguous responses
+using the exact phase receipt, migration ledger and live function, trigger,
+owner and ACL readback. A missing acknowledgement does not establish commit.
+Preserve existing receipts and business history. If the actual target differs
+from the candidate phase ordering below, hold for the central release owner.
+
+* **After phase 47 only:** the evidence capture change and receipt are
+  installed; this does not establish the engine, its closed gate or activation.
+  Verify capture, trigger, HR receiver and legacy source/receipt reconciliation
+  against the baseline. Keep the intermediate state under maintenance and stop
+  all writers for owner review. Do not apply phase 49 or run its deactivation
+  SQL to make recovery possible.
+* **After phase 48, before phase 49:** the engine is installed with the parallel
+  command gate closed, but existing workflow functions have also changed.
+  Recheck exact closed command and context definitions, receipt, ACLs, triggers,
+  legacy behavior and HR reconciliation. The closed gate alone is not proof
+  of legacy compatibility. Do not apply phase 49 merely to run deactivation:
+  its preflight expects activated command and context definitions.
+* **After phase 49:** the launch capability is open until the verified drain
+  and owner-controlled deactivation below. Deactivation is a kill switch;
+  its source bytes have no compensating ledger receipt. A separately reviewed
+  append-only compensating receipt is required. A failed or ambiguous switch
+  does not prove that requests stopped.
+
+After phase 47 or 48, retaining the intermediate state under maintenance and
+pursuing a reviewed forward repair is the default. Baseline restoration
+requires the separate criteria below; no prebuilt full restoration or proven
+rollback of either intermediate state is provided. Never rewrite a receipt,
+disable a trigger to force progress, or overwrite the database from an
+unverified backup.
+
 ## Stop, drain, then close
 
 1. Enter the existing approved maintenance mode and stop **all** new writes
@@ -95,12 +129,14 @@ share only paths, checksums and non-sensitive status.
    function already executing its older definition. If a session can still
    begin or an old transaction's outcome is unknown, hold. Do not terminate
    sessions or restore snapshots as an implicit part of this runbook.
-4. Only in the authorized serial slot, after fresh hash/owner/ACL checks,
-   apply the reviewed deactivation candidate with the normal compensating
-   release receipt. Re-read its exact post-state, ensure the launch path and
-   context capability are closed, and check the existing authority and HR
-   triggers remain unchanged. Keep the system in maintenance until the
-   release owner and HR owner have reconciled actual committed work.
+4. Only if phase 49 is confirmed active, in the authorized serial slot and
+   after fresh hash/owner/ACL checks, apply the reviewed deactivation candidate
+   with a separately reviewed compensating release receipt. Re-read its exact
+   post-state, ensure the launch path and context capability are closed, and
+   check the existing authority and HR triggers remain unchanged. Keep the
+   system in maintenance until the release owner and HR owner reconcile actual
+   committed work. After phase 47 or 48 use the intermediate-state procedure
+   above; this deactivation preflight is not valid.
 
 ## Decide whether baseline code can be restored
 
@@ -166,3 +202,18 @@ claims fixture is not proof of signed authentication or production behavior.
 
 Record the precise test outputs and independent reviewer sign-off. These tests
 are required proposals, not results claimed by this document.
+
+## Worker version and retained state
+
+Historical version `bdc8dd0e-b10c-4977-b0f1-9a089c06b157` (Worker #4) is an
+observed previous deployment, not a verified compatible fallback. Its old
+source has no parallel launch endpoint. Whether it can safely display and
+reopen legacy and already-committed parallel history, or preserve existing
+Durable Object state and sessions across a version switch, is unproved by the
+current component tests. Unchanged DO source is not a state-preservation test.
+Use an owner-approved isolated fixture with exact Worker #4 bytes/assets,
+retained synthetic legacy and parallel records and existing DO state before
+claiming compatibility. Record exact version, artifact hashes, role/session
+scope, before/after state, denials and limits. If fixture or bytes are missing,
+mark coverage unknown and hold the release decision. Never reset the DO
+namespace or infer that Worker rollback restores database or receipt state.

@@ -115,6 +115,9 @@ test('parallel launch and recovery errors use safe translated status messages',(
     [{status:400,message:'backend secret'}, {pending:true}, 'service_unavailable'],
     [{status:502,message:'backend secret'}, {pending:true}, 'service_unavailable'],
     [{status:502,message:'backend secret'}, {}, 'workflow_unavailable'],
+    [{code:'parallel_recovery_timeout'}, {pending:true}, 'service_unavailable'],
+    [{code:'parallel_recovery_timeout'}, {recovering:true}, 'recovery_unconfirmed'],
+    [{code:'parallel_recovery_lock_timeout'}, {recovering:true}, 'recovery_lock_timeout'],
     [{message:'backend secret'}, {recovering:true}, 'recovery_unconfirmed'],
     [{code:'parallel_recovery_unavailable'}, {}, 'recovery_storage']
   ]) {

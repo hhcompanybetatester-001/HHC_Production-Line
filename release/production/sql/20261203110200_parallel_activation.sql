@@ -12,8 +12,30 @@ declare target oid; definition text; original_owner oid; original_acl aclitem[];
 begin
   -- The exact closed engine, authority, evidence and source scopes are checked
   -- together. A target mismatch aborts rather than changing the expected hash.
+  if not exists(select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname='uat_private' and c.relname='parallel_launch_resolution' and c.relkind='r'
+      and c.relowner='postgres'::regrole and c.relrowsecurity
+      and not exists(select 1 from pg_policy p where p.polrelid=c.oid)
+      and not exists(select 1 from pg_trigger t where t.tgrelid=c.oid and not t.tgisinternal)
+      and (select jsonb_agg(jsonb_build_array(a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.atthasdef) order by a.attnum)
+        from pg_attribute a where a.attrelid=c.oid and a.attnum>0 and not a.attisdropped)
+        = jsonb_build_array(jsonb_build_array('actor_id','uuid',true,false),jsonb_build_array('request_id','uuid',true,false),
+          jsonb_build_array('project_id','uuid',true,false),jsonb_build_array('outcome','text',true,false))
+      and (select count(*) from pg_constraint k where k.conrelid=c.oid and k.contype in ('p','c'))=2
+      and not exists(select 1 from pg_constraint k where k.conrelid=c.oid and k.contype not in ('p','c','n'))
+      and exists(select 1 from pg_constraint k where k.conrelid=c.oid and k.contype='p'
+        and pg_get_constraintdef(k.oid)='PRIMARY KEY (actor_id, request_id)')
+      and exists(select 1 from pg_constraint k where k.conrelid=c.oid and k.contype='c'
+        and pg_get_constraintdef(k.oid)='CHECK ((outcome = ANY (ARRAY[''sealed''::text, ''committed''::text])))')
+      and not exists(select 1 from aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
+        where a.grantee<>c.relowner)
+      and not exists(select 1 from (values ('anon'),('authenticated'),('service_role')) r(role_name)
+        cross join (values ('SELECT'),('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'),('REFERENCES'),('TRIGGER')) p(priv)
+        where has_table_privilege(r.role_name,c.oid,p.priv))) then
+    raise exception 'parallel_resolution_authority_mismatch';
+  end if;
   for item in select * from (values
-    ('public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)','2c249968e10a8dffb6f983c986f451cc'),
+    ('public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)','650ad90537697b57179607fc4c1217a3'),
     ('public.uat_workflow_context()','e7a15c3e9fa5519158c196c30970e8a5'),
     ('uat_private.wf_can_plan(public.uat_members)','12ee89f76c7cc2b29b9a61bacff63046'),
     ('uat_private.wf_eligible(text,boolean)','c24265bdb1cfcbed3b72dd86b1aaa25d'),
@@ -84,7 +106,7 @@ begin
   target:='public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)'::regprocedure;
   select pg_get_functiondef(target),proowner,proacl into strict definition,original_owner,original_acl from pg_proc where oid=target;
   needle:=$old$  -- No API or runtime setting can activate this review-only gate.
-  if action='launch_parallel' or (action in ('create','save_draft') and payload#>>'{config,workflow_kind}'='planner_parallel_v1') then
+  if action in ('launch_parallel','resolve_parallel') or (action in ('create','save_draft') and payload#>>'{config,workflow_kind}'='planner_parallel_v1') then
     perform uat_private.wf_forbidden();
   end if;
 $old$;

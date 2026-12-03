@@ -428,6 +428,8 @@ export function parallelLaunchErrorKey(error,{pending=false,recovering=false}={}
   if(error?.status===401 || error?.code==='sign_in_required') return 'session_expired';
   if(error?.status===403 || error?.code==='workflow_forbidden') return 'action_denied';
   if(error?.status===409) return 'conflict';
+  if(error?.code==='parallel_recovery_lock_timeout') return 'recovery_lock_timeout';
+  if(error?.code==='parallel_recovery_timeout') return recovering?'recovery_unconfirmed':'service_unavailable';
   if(typeof error?.code==='string' && error.code.startsWith('parallel_recovery_')) return recovering?'recovery_unconfirmed':'recovery_storage';
   if(error?.code==='parallel_invalid_people') return 'invalid_people';
   if(recovering) return 'recovery_unconfirmed';
@@ -936,6 +938,7 @@ function initialize() {
   function parallelLaunchMarkup() {
     if(!canLaunchParallel()) return '<p role="alert">'+launchLabel('unavailable')+'</p>';
     if(parallelRecovery.state==='unavailable') return '<p role="alert">'+launchLabel('recovery_storage')+'</p>';
+    if(parallelRecovery.state==='lock_timeout') return '<p role="alert">'+launchLabel('recovery_lock_timeout')+'</p><button type="button" data-wf="boot">'+launchLabel('reload_page')+'</button>';
     if(parallelRecovery.state!=='none') {
       const retry=parallelRecovery.state==='retryable'
         ? '<button type="submit" class="primary">'+launchLabel('retry')+'</button>' : '';
@@ -989,8 +992,8 @@ function initialize() {
       }
       launchFeedback('starting');
       const result=await parallelApi.startParallelAttempt({...recoveryDependencies(),projectId:newId,configuration,makeId:uuid,
-        request:attempt=>request(projectPath(attempt.projectId)+'/final-parallel-launch','POST',{
-          request_id:attempt.request_id,expected_actor_id:attempt.expected_actor_id,configuration:attempt.configuration})});
+        request:(attempt,signal)=>request(projectPath(attempt.projectId)+'/final-parallel-launch','POST',{
+          request_id:attempt.request_id,expected_actor_id:attempt.expected_actor_id,configuration:attempt.configuration},{signal})});
       if(result.state==='rejected') {
         parallelRecovery={state:'none'};parallelRestore=result.configuration;render();
         launchFeedback('invalid_request',true);return;
@@ -1001,6 +1004,7 @@ function initialize() {
       }
       parallelRecovery=result;render();
     } catch(error) {
+      if(error?.code==='parallel_recovery_lock_timeout') {parallelRecovery={state:'lock_timeout'};render();showLaunchError(error);return;}
       let pending=true;
       try {const state=await parallelApi.inspectParallelAttempt(recoveryDependencies());pending=state.state!=='none';if(pending){parallelRecovery=state;render();}} catch {}
       showLaunchError(error,{pending});
@@ -1011,8 +1015,11 @@ function initialize() {
     if(busy||!canLaunchParallel()) return;
     setBusy(true);launchFeedback('recovery_checking');
     try {
-      const result=await parallelApi.resolveParallelAttempt({...recoveryDependencies(),readProject:id=>request(projectPath(id)+'/final-parallel-check','POST',{
-        expected_actor_id:context.profile.user_id})});
+      const result=await parallelApi.resolveParallelAttempt({...recoveryDependencies(),expectedProjectId:parallelRecovery.projectId,expectedRequestId:parallelRecovery.requestId,
+        resolveRequest:(attempt,signal)=>request(projectPath(attempt.projectId)+'/final-parallel-resolve','POST',{
+          expected_actor_id:context.profile.user_id,request_id:attempt.requestId},{signal})});
+      if(result.state==='superseded'||result.state==='none') {parallelRecovery=await parallelApi.inspectParallelAttempt(recoveryDependencies());render();launchFeedback('recovery_changed',true);return;}
+      if(result.state==='sealed') {parallelRecovery={state:'none'};parallelRestore=result.configuration;render();launchFeedback('recovery_sealed');return;}
       if(result.state!=='resolved') throw new Error('not confirmed');
       dirty=false;setBusy(false);window.location.replace(projectLink(result.projectId));
     } catch(error) {showLaunchError(error,{recovering:true});} finally {setBusy(false);}
@@ -1418,7 +1425,7 @@ function initialize() {
         if(parallelLaunch) {
           if(canLaunchParallel()) {
             try {parallelApi=await import('./planner-parallel-launch.js');parallelRecovery=await parallelApi.inspectParallelAttempt(recoveryDependencies());}
-            catch {parallelRecovery={state:'unavailable'};}
+            catch(error) {parallelRecovery={state:error?.code==='parallel_recovery_lock_timeout'?'lock_timeout':'unavailable'};}
           }
         } else if (settings) defaults = structuredClone(context.defaults);
         else if (newDraft && context.can_create) {

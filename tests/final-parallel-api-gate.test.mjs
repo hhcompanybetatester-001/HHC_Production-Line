@@ -86,6 +86,22 @@ test('recovery reads the exact project only for the current asserted actor',asyn
   assert.equal((await call(path,'POST',{expected_actor_id:actor},{APP_ENV:'PROD',WORKFLOWS_ENABLED:'true',FINAL_PARALLEL_LAUNCH_ENABLED:'true'})).status,404);
 });
 
+test('recovery fences only the caller-bound exact pending operation',async t=>{
+  let current=actor,matched=true;const calls=[];
+  t.mock.method(globalThis,'fetch',async(input,options)=>{
+    const name=new URL(input).pathname.split('/').at(-1);calls.push({name,body:JSON.parse(options.body)});
+    if(name==='uat_workflow_context')return Response.json({can_create:true,profile:{user_id:current}});
+    if(name==='uat_workflow_command')return Response.json({outcome:'sealed',project_id:project,request_id:matched?key:other});
+    throw Error('unexpected RPC');
+  });
+  const path='/api/workflows/'+project+'/final-parallel-resolve',body={expected_actor_id:actor,request_id:key},env={FINAL_PARALLEL_LAUNCH_ENABLED:'true'};
+  const response=await call(path,'POST',body,env);assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{outcome:'sealed',project_id:project,request_id:key});
+  assert.deepEqual(calls.at(-1),{name:'uat_workflow_command',body:{target_project:project,expected_version:0,action:'resolve_parallel',payload:{expected_actor_id:actor},request_id:key}});
+  matched=false;assert.equal((await call(path,'POST',body,env)).status,502);
+  current=other;calls.length=0;assert.equal((await call(path,'POST',body,env)).status,403);assert.deepEqual(calls.map(c=>c.name),['uat_workflow_context']);
+});
+
 test('production uses DB-owned capability with existing settings and no new flag',async t=>{
   let enabled=false;const calls=[];
   t.mock.method(globalThis,'fetch',async(input,options)=>{

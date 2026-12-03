@@ -18,6 +18,19 @@ is emitted only after the exception subtransaction has rolled back the receipt,
 draft, event and start work. Other ambiguous errors must retain the client
 retry marker.
 
+The same native command exposes `resolve_parallel` with the original actor,
+project and request UUID. A private, application-inaccessible resolution row
+and transaction-scoped actor/request lock fence late launches; a server-authored
+committed outcome requires current native access. Only an exact `sealed` or
+`committed` outcome permits the browser to clear its marker. A timeout, revoked
+access, mismatched request or unknown state is not evidence of a rollback.
+The action requires READ COMMITTED and rechecks authority after waiting.
+Each sealed request persists a private row so a late launch cannot reopen it.
+There is currently no database rate limit or retention policy for these rows:
+an authorized Planner can create many sealed rows without creating projects.
+Review this operational and abuse risk before activation; do not delete a
+fence while a delayed request could still arrive.
+
 ## Candidate order and hashes
 
 Current target metadata showed phase 46 as the latest receipt. The central
@@ -31,19 +44,19 @@ the same transaction, in the repository's established release model.
    The target's original capture body, trigger, owner and ACL must match the
    guarded readback. No old evidence is rewritten.
 2. Closed engine `hosted-parallel-engine-atomic-v2.sql`, SHA-256
-   `7b98024ec32253c43bba4edf91f3bbc006fd5eb3b4f5dfe8f8b5a853802bdaad`.
+   `5b38c77ce51ca45f8d94941be418678ddfb86fa17d87822c75b5004d20b14977`.
    It combines the tested gate and engine in one transaction, retains native
    ACLs and does not activate the parallel action. It is reproducible from the
    pinned inputs with `node tests/helpers/package-hosted-parallel-v2.mjs`.
 3. Serial activation `hosted-parallel-activation-v2.sql`, SHA-256
-   `35e0c345820cf3622eb4e40aeacc7633cf8e34648cf22e36d750a1ad0455b3b4`.
+   `fafbbcf5e2b1833e49800b9966df7496334c631b3174b14b38e0f31e4bc21c2a`.
    It preflights exact post-engine source functions, ACLs, authority and HR
    triggers, then advertises `final_parallel_launch` only for the existing
    native `can_plan` caller. It opens the action on database commit; therefore
    it belongs in the approved serialized release slot with the matching Worker.
 
 `hosted-parallel-deactivation-v2.sql`, SHA-256
-`7b08aed72f7171c6e4a460ca4160d3c42f54078d2a433500720637b068ebc05d`,
+`38351ae31eebf3f80b8cd513dd6e1e0dc6eb5b51ebe346106bb4befd93078cee`,
 closes the action and removes its context capability while retaining all
 projects, events and receipts. Stop new work and independently verify that
 old transactions have drained before executing; a table lock alone does not
@@ -63,8 +76,9 @@ simulated by changing a synthetic record's `available_at`, and its synthetic
 artifact checks compare metadata rather than uploading or playing a file.
 
 The HR owner must pair the exact v2 source against its real receipt functions
-on native PostgreSQL, including two simultaneous same-key calls, validation
-rollback, same-actor retry, wrong actor, source/receipt counts and raw reason.
+on native PostgreSQL, including two simultaneous same-key calls, launch versus
+resolve in both lock orders, rollback, revoked access while waiting, same-actor
+retry, wrong actor, source/receipt counts and raw reason.
 Use only their approved disposable accounts and dataset. The 041 handoff
 receipt does not itself expose submission/revision linkage or return reason;
 do not infer either from a later event. The full source/HR history contract is

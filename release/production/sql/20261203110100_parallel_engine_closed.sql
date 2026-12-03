@@ -23,7 +23,7 @@ begin
 
   needle:=$old$  retry:=uat_private.wf_retry(m.user_id,request_id,jsonb_build_array(target_project,expected_version,action,payload));$old$;
   replacement:=$new$  -- No API or runtime setting can activate this review-only gate.
-  if action='launch_parallel' or (action in ('create','save_draft') and payload#>>'{config,workflow_kind}'='planner_parallel_v1') then
+  if action in ('launch_parallel','resolve_parallel') or (action in ('create','save_draft') and payload#>>'{config,workflow_kind}'='planner_parallel_v1') then
     perform uat_private.wf_forbidden();
   end if;
   retry:=uat_private.wf_retry(m.user_id,request_id,jsonb_build_array(target_project,expected_version,action,payload));$new$;
@@ -59,7 +59,8 @@ set local lock_timeout='5s';
 lock table uat_private.workflow_project in share row exclusive mode;
 create temporary table parallel_engine_function_acl(oid oid,owner oid,acl aclitem[]) on commit drop;
 do $guard$ begin
-  if not exists(select from pg_proc where oid=to_regprocedure('public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)') and md5(prosrc)='0ebfeb316ea109a5711351261fa6fe67') then raise exception 'parallel_exact_closed_gate_required'; end if;
+  if not exists(select from pg_proc where oid=to_regprocedure('public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)') and md5(prosrc)='2930f7b46a549204f12471af56b44947') then raise exception 'parallel_exact_closed_gate_required'; end if;
+  if to_regclass('uat_private.parallel_launch_resolution') is not null then raise exception 'parallel_resolution_exists'; end if;
   if to_regprocedure('uat_private.wf_final_parallel_errors(jsonb)') is not null then raise exception 'parallel_validator_exists'; end if;
   if not exists(select from pg_proc where oid=to_regprocedure('uat_private.wf_draft_errors(jsonb)') and md5(prosrc)='c0fd4f2195220bcdb0a988f7fd9e524b') then raise exception 'hosted_wf_draft_errors_source_mismatch'; end if;
   insert into pg_temp.parallel_engine_function_acl select oid,proowner,proacl from pg_proc where oid=to_regprocedure('uat_private.wf_draft_errors(jsonb)');
@@ -90,6 +91,28 @@ do $guard$ begin
   if not exists(select from pg_proc where oid=to_regprocedure('public.uat_workflow_list_pre_video_tasks_v2(uuid,integer)') and md5(prosrc)='af92679c3cbc396fd88111446af31bca') then raise exception 'hosted_time_source_mismatch'; end if;
   insert into pg_temp.parallel_engine_function_acl select oid,proowner,proacl from pg_proc where oid=to_regprocedure('public.uat_workflow_list_pre_video_tasks_v2(uuid,integer)');
 end $guard$;
+-- Internal fence: no application role can read or mutate cancellation records.
+create table uat_private.parallel_launch_resolution (
+  actor_id uuid not null, request_id uuid not null, project_id uuid not null,
+  outcome text not null check(outcome in ('sealed','committed')),
+  primary key(actor_id,request_id)
+);
+alter table uat_private.parallel_launch_resolution enable row level security;
+revoke all on uat_private.parallel_launch_resolution from public,anon,authenticated,service_role;
+-- Reject unexpected default grants in this transaction, while the table and
+-- function changes can still be rolled back together.
+do $resolution_authority$
+begin
+  if not exists(select 1 from pg_class c where c.oid='uat_private.parallel_launch_resolution'::regclass
+    and c.relowner='postgres'::regrole and c.relrowsecurity
+    and not exists(select 1 from pg_policy p where p.polrelid=c.oid)
+    and not exists(select 1 from aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a where a.grantee<>c.relowner)
+    and not exists(select 1 from (values ('anon'),('authenticated'),('service_role')) r(role_name)
+      cross join (values ('SELECT'),('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'),('REFERENCES'),('TRIGGER')) p(priv)
+      where has_table_privilege(r.role_name,c.oid,p.priv))) then
+    raise exception 'parallel_resolution_authority_mismatch';
+  end if;
+end $resolution_authority$;
 create function uat_private.wf_final_parallel_errors(c jsonb) returns jsonb
 language plpgsql immutable set search_path='' as $$
 declare keys text[]; stage jsonb; lane text; plot_id jsonb; filming_id jsonb;
@@ -677,10 +700,45 @@ declare target oid:='public.uat_workflow_command(uuid,bigint,text,jsonb,uuid)'::
 begin
   select pg_get_functiondef(target),proowner,proacl into strict definition,old_owner,old_acl from pg_proc where oid=target;
   needle:=$old$  retry:=uat_private.wf_retry(m.user_id,request_id,jsonb_build_array(target_project,expected_version,action,payload));$old$;
-  replacement:=$new$  if action='launch_parallel' then
-    if not uat_private.wf_can_plan(m) then perform uat_private.wf_forbidden(); end if;
+  replacement:=$new$  if action in ('launch_parallel','resolve_parallel') then
+    if uat_private.wf_can_plan(m) is not true then perform uat_private.wf_forbidden(); end if;
     if uat_private.wf_uuid(payload->>'expected_actor_id') is distinct from m.user_id then
       perform uat_private.wf_forbidden();
+    end if;
+    if current_setting('transaction_isolation') is distinct from 'read committed' then
+      raise exception 'parallel_recovery_isolation_required';
+    end if;
+    if request_id is null or expected_version<>0 then perform uat_private.wf_invalid('payload','Select the supported Planner launch stages'); end if;
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('parallel-launch:'||m.user_id::text||':'||request_id::text,0));
+    -- A competing transaction may have held this lock while access changed.
+    -- Resolve the caller again after the wait rather than using its old row.
+    m:=uat_private.require_planner_tab('w');
+    if uat_private.wf_can_plan(m) is not true or uat_private.wf_uuid(payload->>'expected_actor_id') is distinct from m.user_id then
+      perform uat_private.wf_forbidden();
+    end if;
+    if action='resolve_parallel' then
+      if payload-array['expected_actor_id']<>'{}'::jsonb then perform uat_private.wf_invalid('payload','Invalid recovery request'); end if;
+      select jsonb_build_object('project_id',c.project_id,'outcome',c.outcome) into info
+        from uat_private.parallel_launch_resolution c where c.actor_id=m.user_id and c.request_id=$5;
+      if found then
+        if uat_private.wf_uuid(info->>'project_id') is distinct from target_project then perform uat_private.wf_conflict(); end if;
+        if info->>'outcome'='sealed' then
+          return jsonb_build_object('outcome','sealed','request_id',request_id,'project_id',target_project);
+        end if;
+        select r.settings_result into info from uat_private.workflow_receipt r where r.actor_id=m.user_id and r.request_id=$5;
+        if not found or info is distinct from jsonb_build_object('operation','launch_parallel','project_id',target_project) then perform uat_private.wf_conflict(); end if;
+        select * into p from uat_private.workflow_project where id=target_project;
+        if not found or uat_private.wf_access(p,m) is not true or p.status is null or p.status not in ('active','closed') then perform uat_private.wf_forbidden(); end if;
+        return jsonb_build_object('outcome','committed','request_id',request_id,'project_id',target_project);
+      end if;
+      if exists(select 1 from uat_private.workflow_receipt r where r.actor_id=m.user_id and r.request_id=$5) then perform uat_private.wf_conflict(); end if;
+      insert into uat_private.parallel_launch_resolution(actor_id,request_id,project_id,outcome)
+        values(m.user_id,request_id,target_project,'sealed');
+      return jsonb_build_object('outcome','sealed','request_id',request_id,'project_id',target_project);
+    end if;
+    if exists(select 1 from uat_private.parallel_launch_resolution c where c.actor_id=m.user_id and c.request_id=$5
+      and (c.project_id is distinct from target_project or c.outcome='sealed')) then
+      perform uat_private.wf_conflict();
     end if;
     if request_id is null or expected_version<>0 or payload-array['config','expected_actor_id']<>'{}'::jsonb or
        jsonb_typeof(payload->'config') is distinct from 'object' or
@@ -707,6 +765,11 @@ begin
         end if;
         update uat_private.workflow_project set config=p.config,plan=p.plan,baseline=p.baseline,runtime=p.runtime,status=p.status,
           version=p.version+1,schedule_version=p.schedule_version,started_at=p.started_at,delivered_at=p.delivered_at,closed_at=p.closed_at where id=p.id;
+        update uat_private.workflow_receipt r set settings_result=jsonb_build_object('operation','launch_parallel','project_id',target_project)
+          where r.actor_id=m.user_id and r.request_id=$5 and r.settings_result is null;
+        if not found then perform uat_private.wf_conflict(); end if;
+        insert into uat_private.parallel_launch_resolution(actor_id,request_id,project_id,outcome)
+          values(m.user_id,request_id,target_project,'committed');
         return uat_private.wf_command_detail(target_project,input_bytes);
       end if;
     exception when invalid_parameter_value then
