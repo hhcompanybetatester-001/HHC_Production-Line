@@ -28,7 +28,9 @@ The session adapter is injected with its own restricted DB connection and a
 mandatory quarantine callback. An uncertain commit is not a success: close
 the owned gateway and keeper, reconcile the exact session while closed, then
 reopen only after independent readback. Runner issuer `08ec88b` can swallow
-notification errors, so an independent owner/watchdog must also enforce closure.
+notification errors, so the composition owner must enforce ingress closure
+and reconciliation when an outcome is uncertain. The bounded signed probe
+does not claim to cover arbitrary process hangs or already-admitted requests.
 Secrets are accepted only through owner-controlled process memory, inherited
 environment or current-user DPAPI, never through argv, logs, chat, or Git.
 
