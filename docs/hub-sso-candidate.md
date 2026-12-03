@@ -23,8 +23,11 @@ end remain independent integration gates. A broker/store failure denies access.
 Existing SSO sessions cannot open the long-lived `/api/sync` socket because its
 messages cannot yet be checked against revoked Hub sessions; the existing
 HTTP polling fallback remains available. Native non-SSO behavior is unchanged.
-The source refuses a native login while an SSO cookie is present: the user
-must first end the source SSO session to avoid mixing identities.
+The source refuses a native login while a usable SSO session is present. If
+the session is no longer usable, it first retires the source handle, expires
+the cookie and asks for a fresh login; it does not forward the first attempt's
+credentials. Malformed or duplicate cookies, authority outages, and failed
+retirement remain fail-closed without automatic cookie clearing.
 
 Local component tests use synthetic broker/issuer responses. A native SQL
 fixture can separately exercise source workflow authorization with synthetic

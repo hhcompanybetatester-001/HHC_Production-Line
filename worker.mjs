@@ -904,13 +904,11 @@ export default {
     if (url.pathname.startsWith(calendarPath)) return calendarFeed(request, env, url);
     const ssoPath = url.pathname.startsWith('/auth/sso/');
     const launchPath = url.pathname.startsWith('/hub/task/launch/');
-    if (env.HUB_SSO_ENABLED === 'true' && url.pathname.startsWith('/api/login') &&
-        (request.headers.get('cookie') || '').split(';').some(part => part.trim().split('=', 1)[0] === '__Host-pl_sso')) {
-      return json({ error: 'sign_in_required' }, 409, { 'cache-control': 'no-store' });
-    }
+    const ssoLogin = env.HUB_SSO_ENABLED === 'true' && url.pathname.startsWith('/api/login') &&
+      (request.headers.get('cookie') || '').split(';').some(part => part.trim().split('=', 1)[0] === '__Host-pl_sso');
     const sourceService = isAccessProvisioningApi(url.pathname) || isHubSourceApi(url.pathname) ||
       ['/api/internal/review-media/commit', '/api/internal/task-sheet'].includes(url.pathname);
-    const needsSso = ssoPath || launchPath || adminDocument ||
+    const needsSso = ssoPath || ssoLogin || launchPath || adminDocument ||
       (url.pathname.startsWith('/api/') && url.pathname !== '/api/health' && !url.pathname.startsWith('/api/login') && !sourceService);
     let sso;
     if (ssoPath && env.HUB_SSO_ENABLED !== 'true') return json({ error: 'not_found' }, 404);
@@ -925,6 +923,21 @@ export default {
             }
           },
         });
+        if (ssoLogin) {
+          if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) {
+            return json({ error: 'forbidden' }, 403, { 'cache-control': 'no-store' });
+          }
+          try {
+            await sso.current(request);
+            return json({ error: 'sign_in_required' }, 409, { 'cache-control': 'no-store' });
+          } catch (error) {
+            if (!(error instanceof HubSsoError) || error.status !== 401) throw error;
+          }
+          // Retire only the unusable source handle; the first login's body is
+          // deliberately not forwarded to the native identity provider.
+          const retired = await sso.end(request);
+          return new Response(JSON.stringify({ error: 'sign_in_required' }), { status: 401, headers: retired.headers });
+        }
         if (ssoPath) {
           if (url.pathname === '/auth/sso/start') return await sso.begin(request);
           if (url.pathname === '/auth/sso/callback') return await sso.callback(request);

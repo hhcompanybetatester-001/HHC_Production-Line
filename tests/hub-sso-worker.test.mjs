@@ -8,16 +8,16 @@ const source='https://production.example.test',hub='https://hub.example.test';
 const actor='00000000-0000-4000-8000-000000000101',other='00000000-0000-4000-8000-000000000102';
 const token='synthetic.user.jwt',ref='r'.repeat(43),secret='s'.repeat(48);
 const expires=()=>new Date(Date.now()+60_000).toISOString();
-function store(){const objects=new Map();return {getByName(name){if(!objects.has(name)){let transaction,session;objects.set(name,{
+function store(){const objects=new Map();let deleteFail=false;return {failDelete(){deleteFail=true;},getByName(name){if(!objects.has(name)){let transaction,session;objects.set(name,{
   async putTransaction(v){transaction=structuredClone(v);},async takeTransaction(state){if(!transaction||transaction.state!==state)return null;const t=transaction;transaction=null;return t;},
-  async putSession(v){session=structuredClone(v);},async getSession(){return session&&structuredClone(session);},async deleteSession(){session=null;}
+  async putSession(v){session=structuredClone(v);},async getSession(){return session&&structuredClone(session);},async deleteSession(){if(deleteFail)throw Error('synthetic store failure');session=null;}
 });}return objects.get(name);}};}
 function cookie(response,name){const value=response.headers.getSetCookie().find(x=>x.startsWith(name+'='));assert(value,'missing cookie '+name);return value.split(';')[0];}
 function harness(t){
   let active=true,subject=actor,permission=true,outage=false;const calls=[];
   const env={APP_ENV:'UAT',APP_MODULES:'planner',WORKFLOWS_ENABLED:'true',HUB_SSO_ENABLED:'true',
     HUB_SSO_SOURCE_ORIGIN:source,HUB_SSO_HUB_ORIGIN:hub,HUB_SSO_CLIENT_ID:'production',HUB_SSO_CLIENT_SECRET:secret,
-    SUPABASE_URL:'https://db.example.test',SUPABASE_PUBLISHABLE_KEY:'synthetic',PLANNER_SYNC:store(),
+    SUPABASE_URL:'https://db.example.test',SUPABASE_PUBLISHABLE_KEY:'synthetic',PLANNER_SYNC:store(),LOGIN_RATE_LIMIT:{limit:async()=>({success:true})},
     ASSETS:{fetch:async()=>new Response('asset')}};
   t.mock.method(globalThis,'fetch',async(input,options={})=>{
     const url=new URL(input);calls.push(url.pathname);
@@ -27,6 +27,7 @@ function harness(t){
       if(url.pathname==='/sso/introspect')return active?Response.json({active:true,subject_id:subject,access_token:token,expires_at:expires()}):Response.json({error:'invalid'}, {status:401});
     }
     if(url.origin==='https://db.example.test'){
+      if(url.pathname==='/auth/v1/token')return Response.json({access_token:token,expires_in:60});
       assert.equal(options.headers.authorization,'Bearer '+token);
       if(url.pathname.endsWith('/uat_profile'))return permission?Response.json({user_id:actor,planner_role:'team',planner_tabs:['w']}):Response.json({message:'forbidden'}, {status:403});
       if(url.pathname.endsWith('/uat_workflow_context'))return Response.json({profile:{user_id:actor},can_create:true});
@@ -91,4 +92,33 @@ test('SSO does not open a socket that could outlive revocation',async t=>{
   assert.equal(response.status,503);
   h.revoke();
   assert.equal((await h.call('/api/sync',{headers:{cookie:s.session,origin:source,upgrade:'websocket'}})).status,401);
+});
+
+test('an unusable SSO session is retired before a fresh native login attempt',async t=>{
+  const h=harness(t),s=await enter(h);h.revoke();
+  const login=origin=>h.call('/api/login',{method:'POST',headers:{origin,cookie:s.session+'; __Host-hamhang_session=old.native.token','content-type':'application/json'},body:JSON.stringify({identifier:'person@example.test',password:'synthetic-password'})});
+  assert.equal((await login('https://untrusted.example.test')).status,403);
+  const retired=await login(source);assert.equal(retired.status,401);
+  assert.match(cookie(retired,'__Host-pl_sso'),/^__Host-pl_sso=$/);
+  assert.match(cookie(retired,'__Host-hamhang_session'),/^__Host-hamhang_session=$/);
+  assert.match(retired.headers.get('set-cookie'),/Max-Age=0/);
+  assert.equal(h.calls.filter(path=>path==='/auth/v1/token').length,0);
+  assert.equal((await h.call('/api/login',{method:'POST',headers:{origin:source,'content-type':'application/json'},body:JSON.stringify({identifier:'person@example.test',password:'synthetic-password'})})).status,200);
+  assert.equal(h.calls.filter(path=>path==='/auth/v1/token').length,1);
+});
+
+test('malformed or duplicate SSO login cookies fail closed without forwarding credentials',async t=>{
+  const h=harness(t);
+  for (const cookies of ['__Host-pl_sso=bad','__Host-pl_sso=bad; __Host-pl_sso=other']) {
+    const response=await h.call('/api/login',{method:'POST',headers:{origin:source,cookie:cookies,'content-type':'application/json'},body:JSON.stringify({identifier:'person@example.test',password:'synthetic-password'})});
+    assert.equal(response.status,401);assert.equal(response.headers.has('set-cookie'),false);
+  }
+  assert.equal(h.calls.filter(path=>path==='/auth/v1/token').length,0);
+});
+
+test('native login does not clear SSO on authority outage, denial or failed local retirement',async t=>{
+  const h=harness(t),s=await enter(h),login=()=>h.call('/api/login',{method:'POST',headers:{origin:source,cookie:s.session,'content-type':'application/json'},body:'{}'});
+  h.deny();const denied=await login();assert.equal(denied.status,403);assert.equal(denied.headers.has('set-cookie'),false);
+  const h2=harness(t),s2=await enter(h2);h2.outage();const unavailable=await h2.call('/api/login',{method:'POST',headers:{origin:source,cookie:s2.session,'content-type':'application/json'},body:'{}'});assert.equal(unavailable.status,503);assert.equal(unavailable.headers.has('set-cookie'),false);
+  const h3=harness(t),s3=await enter(h3);h3.revoke();h3.env.PLANNER_SYNC.failDelete();const failure=await h3.call('/api/login',{method:'POST',headers:{origin:source,cookie:s3.session,'content-type':'application/json'},body:'{}'});assert.equal(failure.status,503);assert.equal(failure.headers.has('set-cookie'),false);
 });
