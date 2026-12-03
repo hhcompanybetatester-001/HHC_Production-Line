@@ -54,14 +54,19 @@ export async function seedSubjects({Client,password,target,assertOwned,withQuies
       const before=await client.query(`SELECT (SELECT count(*) FROM auth.users) AS users,
         (SELECT count(*) FROM auth.sessions) AS sessions,
         (SELECT count(*) FROM pl_fixture.session_authority WHERE revoked_at IS NULL) AS authorities,
-        (SELECT count(*) FROM pl_fixture.settings WHERE keeper_pid IS NOT NULL OR keeper_backend_start IS NOT NULL) AS keepers,
+        (SELECT count(*) FROM pl_fixture.settings s WHERE (s.keeper_pid IS NULL) <> (s.keeper_backend_start IS NULL)) AS partial_keeper_pairs,
+        (SELECT count(*) FROM pl_fixture.settings s JOIN pg_catalog.pg_stat_activity a
+          ON a.pid=s.keeper_pid AND a.backend_start=s.keeper_backend_start) AS matching_keeper_backends,
+        (SELECT count(*) FROM pg_catalog.pg_stat_activity a WHERE
+          a.usename='pl_fixture_issuer' AND a.application_name='pl-fixture-issuer-keeper'
+          AND a.backend_type='client backend') AS active_issuer_keepers,
         (SELECT count(*) FROM pl_fixture.settings WHERE singleton IS TRUE) AS settings,
         (SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgrelid='auth.users'::regclass AND NOT tgisinternal) AS triggers,
         (SELECT count(*) FROM auth.users WHERE id=ANY($1::uuid[])) AS overlap,
         (SELECT md5(coalesce(string_agg(row_to_json(u)::text,chr(10) ORDER BY u.id),'')) FROM auth.users u) AS before_fingerprint,
         ${otherFingerprint} AS other_fingerprint`,[subjects]);
       const b=before.rows?.[0];
-      if(before.rows?.length!==1 || ['sessions','authorities','keepers','triggers','overlap'].some(k=>Number(b[k])!==0) || Number(b.settings)!==1) fail();
+      if(before.rows?.length!==1 || ['sessions','authorities','partial_keeper_pairs','matching_keeper_backends','active_issuer_keepers','triggers','overlap'].some(k=>Number(b[k])!==0) || Number(b.settings)!==1) fail();
       const added=await client.query('INSERT INTO auth.users(id) SELECT unnest($1::uuid[])',[subjects]);
       if(added.rowCount!==9) fail();
       const after=await client.query(`SELECT (SELECT count(*) FROM auth.users WHERE id=ANY($1::uuid[]) AND email IS NULL AND encrypted_password IS NULL AND deleted_at IS NULL) AS expected_users,

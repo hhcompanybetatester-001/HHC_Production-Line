@@ -13,8 +13,8 @@ function fixture(overrides={}) {
     async query(sql, values) {
       queries.push([sql,values]);
       if (sql.includes('inet_server_addr')) return {rows:[{database:target.database,role:'postgres',host:target.host,port:target.port,data_directory:target.dataDirectory,superuser:true}]};
-      if (sql.includes('pg_try_advisory_xact_lock')) return {rows:[{acquired:true}]};
-      if (sql.includes('AS users')) return {rows:[{users:2,sessions:0,authorities:0,keepers:0,settings:1,triggers:0,overlap:0,before_fingerprint:'same',other_fingerprint:'other',...overrides.state}]};
+      if (sql.includes('pg_try_advisory_xact_lock')) return {rows:[{acquired:values[1]!==overrides.busyLock}]};
+      if (sql.includes('AS users')) return {rows:[{users:2,sessions:0,authorities:0,keepers:0,partial_keeper_pairs:0,matching_keeper_backends:0,active_issuer_keepers:0,settings:1,triggers:0,overlap:0,before_fingerprint:'same',other_fingerprint:'other',...overrides.state}]};
       if (sql.startsWith('INSERT INTO auth.users')) return {rowCount:values[0].length};
       if (sql.includes('AS expected_users')) return {rows:[{expected_users:9,total_users:11,previous_fingerprint:overrides.changed?'changed':'same',other_fingerprint:overrides.otherChanged?'changed':'other'}]};
       if (sql==='COMMIT' && overrides.commitFailure) throw Error('uncertain commit');
@@ -41,8 +41,27 @@ for (const [name,options] of [
   ['unattested owner',{assertOwned:async()=>false}],
   ['open gateway',{assertGatewayClosed:async()=>false}],
 ]) test(`rejects ${name}`,async()=>{const f=fixture({options});await assert.rejects(seedSubjects(f.opts),/seed_failed/);assert.equal(f.queries.some(([q])=>q.startsWith('INSERT INTO auth.users')),false);});
-for(const key of ['sessions','authorities','keepers','triggers','overlap']) test(`rejects existing ${key}`,async()=>{
+for(const key of ['sessions','authorities','partial_keeper_pairs','matching_keeper_backends','active_issuer_keepers','triggers','overlap']) test(`rejects existing ${key}`,async()=>{
   const f=fixture({state:{[key]:1}}); await assert.rejects(seedSubjects(f.opts),/seed_failed/);
+  assert.equal(f.queries.some(([q])=>q.startsWith('INSERT INTO auth.users')),false);
+});
+test('permits a stale pair, including an unrelated PID reuse with a different backend start',async()=>{
+  const f=fixture({state:{keepers:1}});
+  assert.equal((await seedSubjects(f.opts)).seededCount,9);
+  const q=f.queries.find(([sql])=>sql.includes('AS users'))[0];
+  assert.match(q,/a\.pid\s*=\s*s\.keeper_pid/);
+  assert.match(q,/a\.backend_start\s*=\s*s\.keeper_backend_start/);
+  const stateIndex=f.queries.findIndex(([sql])=>sql.includes('AS users'));
+  assert.deepEqual(f.queries.slice(0,stateIndex).filter(([sql])=>sql.includes('pg_try_advisory_xact_lock')).map(([,values])=>values[1]),[2,0]);
+  assert.equal(f.queries.some(([sql])=>/UPDATE\s+pl_fixture\.settings|DELETE\s+FROM\s+pl_fixture\.settings/i.test(sql)),false);
+});
+for(const key of [0,2]) test(`rejects a busy advisory lock ${key}`,async()=>{
+  const f=fixture({busyLock:key}); await assert.rejects(seedSubjects(f.opts),/seed_failed/);
+  assert.equal(f.queries.some(([q])=>q.startsWith('INSERT INTO auth.users')),false);
+});
+test('rejects a reused PID with a different start if it is an active issuer keeper',async()=>{
+  const f=fixture({state:{keepers:1,matching_keeper_backends:0,active_issuer_keepers:1}});
+  await assert.rejects(seedSubjects(f.opts),/seed_failed/);
   assert.equal(f.queries.some(([q])=>q.startsWith('INSERT INTO auth.users')),false);
 });
 test('uncertain commit quarantines rather than reporting success',async()=>{
