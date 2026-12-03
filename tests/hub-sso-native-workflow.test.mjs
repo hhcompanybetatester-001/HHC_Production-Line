@@ -66,17 +66,21 @@ test('SSO reaches native workflow and native tab scope still denies an unentitle
     if (url.origin === 'https://db.example.test') {
       assert.equal(new Headers(options.headers).get('authorization'), 'Bearer ' + fakeToken);
       const name = url.pathname.split('/').pop();
-      assert.ok(['uat_profile', 'uat_workflow_context', 'uat_workflow_detail'].includes(name));
+      assert.ok(['uat_profile', 'uat_workflow_context', 'uat_workflow_detail', 'uat_workflow_command'].includes(name));
       nativeCalls.push({ name, actor });
       try {
         const payload = options.body ? JSON.parse(options.body) : {};
-        const result = await fixture.as(actor, tx => name === 'uat_workflow_detail'
-          ? tx.query('select public.uat_workflow_detail($1) as value', [payload.target_project])
-          : tx.query(`select public.${name}() as value`));
+        const result = await fixture.as(actor, tx => {
+          if (name === 'uat_workflow_detail') return tx.query('select public.uat_workflow_detail($1) as value', [payload.target_project]);
+          if (name === 'uat_workflow_command') return tx.query('select public.uat_workflow_command($1,$2,$3,$4,$5) as value',
+            [payload.target_project, payload.expected_version, payload.action, payload.payload, payload.request_id]);
+          return tx.query(`select public.${name}() as value`);
+        });
         return Response.json(result.rows[0].value);
       } catch (error) {
         if (error.code === '42501' || error.code === 'PT403') return Response.json({ code: error.code, message: 'forbidden' }, { status: 403 });
         if (error.code === 'PT404') return Response.json({ code: error.code, message: 'not_found' }, { status: 404 });
+        if (error.code === 'PT409') return Response.json({ code: error.code, message: 'workflow_conflict' }, { status: 409 });
         throw error;
       }
     }
@@ -103,6 +107,33 @@ test('SSO reaches native workflow and native tab scope still denies an unentitle
   response = await call('/api/workflows/' + project.id, { headers: { cookie: authorizedCookie } });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).id, project.id);
+  const requestId = randomUUID();
+  const command = { version: project.version, action: 'submit', request_id: requestId,
+    payload: { stage_id: project.runtime.stages[0].id, body: 'Synthetic component submission', artifact_ids: [] } };
+  const submit = cookieValue => call('/api/workflows/' + project.id + '/commands', {
+    method: 'POST', headers: { origin: source, cookie: cookieValue, 'content-type': 'application/json' }, body: JSON.stringify(command),
+  });
+  const counts = async () => (await fixture.db.query(`select
+    (select count(*)::int from uat_private.workflow_event where project_id=$1) as events,
+    (select count(*)::int from uat_private.workflow_receipt where request_id=$2) as receipts`, [project.id, requestId])).rows[0];
+  const before = await counts();
+  actor = outsider;
+  const outsiderCookie = await enter();
+  assert.ok([403, 404].includes((await submit(outsiderCookie)).status));
+  assert.deepEqual(await counts(), before);
+  actor = users.author;
+  response = await submit(authorizedCookie);
+  assert.equal(response.status, 200);
+  const submitted = await response.json();
+  assert.equal(submitted.id, project.id);
+  assert.equal(submitted.version, project.version + 1);
+  const afterSubmit = await counts();
+  assert.equal(afterSubmit.receipts, before.receipts + 1);
+  assert.equal(afterSubmit.events, before.events + 1);
+  response = await submit(authorizedCookie);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).version, submitted.version);
+  assert.deepEqual(await counts(), afterSubmit);
   brokerActive = false;
   assert.equal((await call('/api/workflows/context', { headers: { cookie: authorizedCookie } })).status, 401);
 
@@ -113,7 +144,6 @@ test('SSO reaches native workflow and native tab scope still denies an unentitle
   assert.equal(response.status, 403);
   assert.ok(nativeCalls.some(value => value.name === 'uat_workflow_context' && value.actor === users.noWork));
   actor = outsider;
-  const outsiderCookie = await enter();
   response = await call('/api/workflows/' + project.id, { headers: { cookie: outsiderCookie } });
   assert.ok([403, 404].includes(response.status), `unassigned native outsider denied; got ${response.status}`);
   assert.ok(nativeCalls.some(value => value.name === 'uat_workflow_detail' && value.actor === outsider));
