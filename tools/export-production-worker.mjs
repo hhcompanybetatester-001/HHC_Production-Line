@@ -10,7 +10,7 @@ if (!/^[0-9a-f]{40}$/.test(manifest.sourceBaseline ?? '')) throw new Error('mani
 await assertSourceBaseline(root, manifest.sourceBaseline);
 
 const paths = [
-  'wrangler.production.jsonc', 'worker-entry.mjs', 'worker.mjs', 'hub-sso.mjs', 'production-entry-native.mjs', 'calendar-feed.mjs',
+  'wrangler.production.jsonc', 'worker-entry.mjs', 'worker.mjs', 'hub-sso.mjs', 'synthetic-local-context.mjs', 'production-entry-native.mjs', 'calendar-feed.mjs',
   'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
   'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs', 'access-provisioning-api.mjs',
   'admin-document.mjs',

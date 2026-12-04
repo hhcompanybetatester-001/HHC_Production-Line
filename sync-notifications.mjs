@@ -1,3 +1,5 @@
+import { syntheticLocalMarker } from './synthetic-local-context.mjs';
+
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const mutationRoutes = new Set([
   'PUT /api/planner', 'POST /api/planner/restore',
@@ -31,6 +33,8 @@ export function needsSyncNotice(request, url) {
 }
 
 export async function bestEffortSync(env, ctx, action) {
+  // This local SSO fixture uses polling and does not own detached DO work.
+  if (env?.PL_SYNTHETIC_LOCAL !== undefined || syntheticLocalMarker(env)) return;
   const pending = Promise.resolve().then(() => {
     const hub = syncHub(env);
     return hub ? action(hub) : undefined;

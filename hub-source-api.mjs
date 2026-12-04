@@ -492,7 +492,7 @@ export async function hubSourceApi(request, env, deps) {
       const launch = await deps.issueLaunch({ actorId: profile.user_id.toLowerCase(), entry: 'personal-tasks', href: '/' });
       if (!launch || !/^[A-Za-z0-9_-]{32,128}$/.test(launch.code ?? '') ||
           !Number.isSafeInteger(launch.expiresAt) || launch.expiresAt <= Date.now() || launch.expiresAt > Date.now() + 60_000) fail(503, 'launch_unavailable');
-      return json({ url: new URL('/hub/task/launch/' + launch.code, url.origin).href });
+      return json({ url: new URL('/hub/task/launch/' + launch.code, deps.launchOrigin ?? url.origin).href });
     }
     const workflowEnabled = Array.isArray(profile.planner_tabs) && profile.planner_tabs.includes('w');
     const stageTitleMode = request.headers.get('X-Hamhang-Task-Titles') === 'stage-v1';
@@ -507,7 +507,7 @@ export async function hubSourceApi(request, env, deps) {
         !Number.isSafeInteger(launch.expiresAt) || launch.expiresAt <= Date.now() || launch.expiresAt > Date.now() + 60_000) {
       fail(503, 'launch_unavailable');
     }
-    return json({ url: new URL('/hub/task/launch/' + launch.code, url.origin).href });
+    return json({ url: new URL('/hub/task/launch/' + launch.code, deps.launchOrigin ?? url.origin).href });
   } catch (error) {
     const failure = safeError(error);
     return json({ error: failure.message }, failure.status);

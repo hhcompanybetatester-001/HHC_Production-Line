@@ -12,6 +12,7 @@ export const releaseSourcePathspecs = Object.freeze([
   'worker-entry.mjs',
   'worker.mjs',
   'hub-sso.mjs',
+  'synthetic-local-context.mjs',
   'production-entry-native.mjs',
   'calendar-feed.mjs',
   'sync-notifications.mjs',

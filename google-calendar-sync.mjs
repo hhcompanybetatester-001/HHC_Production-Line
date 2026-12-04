@@ -1,4 +1,5 @@
 import { verifiedSyncIdentity } from './sync-notifications.mjs';
+import { syntheticLocalMarker } from './synthetic-local-context.mjs';
 
 const scope = 'https://www.googleapis.com/auth/calendar.app.created';
 const callbackPath = '/calendar/google/callback';
@@ -14,6 +15,7 @@ class CalendarError extends Error {
 }
 
 export function calendarSyncEnabled(env) {
+  if (env?.PL_SYNTHETIC_LOCAL !== undefined || syntheticLocalMarker(env)) return false;
   return env.APP_ENV === 'UAT' && env.APP_MODULES === 'planner' &&
     Boolean(env.GOOGLE_CALENDAR_ORIGIN && env.GOOGLE_CALENDAR_CLIENT_ID && env.GOOGLE_CALENDAR_CLIENT_SECRET &&
       /^[a-f0-9]{64}$/.test(env.GOOGLE_CALENDAR_SYNC_KEY || '') &&

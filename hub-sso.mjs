@@ -30,24 +30,26 @@ async function boundedText(message,limit,status) {
   }} finally { reader.releaseLock(); }
   return new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
 }
-export function createHubSso({env,store,verify,fetchImpl,now=()=>Date.now(),storeTimeoutMs=5000}) {
+export function createHubSso({env,store,verify,fetchImpl,local=null,now=()=>Date.now(),storeTimeoutMs=5000}) {
   const prod=env?.APP_ENV==='PROD' && env.HUB_SSO_SOURCE_ORIGIN==='https://hhc-production-line.hhc-admin.workers.dev' && env.HUB_SSO_HUB_ORIGIN==='https://hhc-hamhang-hub.hhc-admin.workers.dev';
   const test=env?.APP_ENV==='UAT' && env.HUB_SSO_SOURCE_ORIGIN==='https://production.example.test' && env.HUB_SSO_HUB_ORIGIN==='https://hub.example.test';
-  if(env?.HUB_SSO_ENABLED!=='true' || !(prod||test) || (test && typeof fetchImpl!=='function') || env.HUB_SSO_CLIENT_ID!=='production' || !/^[A-Za-z0-9_-]{43,128}$/.test(env.HUB_SSO_CLIENT_SECRET||'') || !store?.getByName || typeof verify!=='function' || !Number.isInteger(storeTimeoutMs) || storeTimeoutMs<10 || storeTimeoutMs>5000) fail(503);
+  const synthetic=env?.APP_ENV==='UAT' && local?.tuple?.production===env.HUB_SSO_SOURCE_ORIGIN && local?.tuple?.hub===env.HUB_SSO_HUB_ORIGIN && typeof local?.check==='function';
+  if(env?.HUB_SSO_ENABLED!=='true' || !(prod||test||synthetic) || ((test||synthetic) && typeof fetchImpl!=='function') || env.HUB_SSO_CLIENT_ID!=='production' || !/^[A-Za-z0-9_-]{43,128}$/.test(env.HUB_SSO_CLIENT_SECRET||'') || !store?.getByName || typeof verify!=='function' || !Number.isInteger(storeTimeoutMs) || storeTimeoutMs<10 || storeTimeoutMs>5000) fail(503);
   const fetchBroker=fetchImpl||fetch;
-  const source=env.HUB_SSO_SOURCE_ORIGIN, hub=env.HUB_SSO_HUB_ORIGIN, callbackUri=source+'/auth/sso/callback';
+  const source=env.HUB_SSO_SOURCE_ORIGIN, hub=env.HUB_SSO_HUB_ORIGIN, brokerOrigin=synthetic?local.tuple.hubBackend:hub, callbackUri=source+'/auth/sso/callback';
+  const ready=async()=>{if(synthetic)try{await local.check()}catch{fail(503)}};
   const obj=handle=>store.getByName('sso:'+handle);
   // A timeout is an unknown outcome, never an invitation to retry a mutation.
   async function storage(operation) {
     let timer;
-    try {return await Promise.race([Promise.resolve().then(operation),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new HubSsoError(503)),storeTimeoutMs);})]);}
+    try {await ready();const result=await Promise.race([Promise.resolve().then(operation),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new HubSsoError(503)),storeTimeoutMs);})]);await ready();return result;}
     catch {fail(503);} finally {clearTimeout(timer);}
   }
   const atSource=request=>{ try {return new URL(request.url).origin===source;} catch {return false;} };
-  async function check(token,subject) { try { await verify(token,subject); } catch(error) { fail([401,403,503].includes(error?.status)?error.status:503); } }
+  async function check(token,subject) { try { await ready();await verify(token,subject);await ready(); } catch(error) { fail([401,403,503].includes(error?.status)?error.status:503); } }
   async function broker(path,body) {
     let response;
-    try { response=await fetchBroker(hub+path,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(10000),headers:new Headers({'content-type':'application/json',authorization:'Basic '+btoa('production:'+env.HUB_SSO_CLIENT_SECRET)}),body:JSON.stringify(body)}); } catch {fail(503);}
+    try { await ready();response=await fetchBroker(brokerOrigin+path,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(10000),headers:new Headers({'content-type':'application/json',authorization:'Basic '+btoa('production:'+env.HUB_SSO_CLIENT_SECRET)}),body:JSON.stringify(body)});await ready(); } catch {fail(503);}
     if(response.status===401||response.status===403) fail(response.status);
     if(!response.ok) fail(503);
     try {const value=JSON.parse(await boundedText(response,16384,503)); if(!value || typeof value!=='object' || Array.isArray(value)) fail(503); return value;} catch {fail(503);}

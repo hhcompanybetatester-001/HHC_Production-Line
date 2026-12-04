@@ -8,6 +8,7 @@ import { isAccessProvisioningApi, accessProvisioningApi, accessProvisioningDatab
 import adminDocumentHtml from './admin-document.mjs';
 import { createHubSso, HubSsoError } from './hub-sso.mjs';
 import { readNativeEntry, NativeEntryError } from './production-entry-native.mjs';
+import { syntheticLocalContext, syntheticLocalMarker } from './synthetic-local-context.mjs';
 
 // The verified bearer stays in this request's server-side context only.
 const hubSsoSessions = new WeakMap();
@@ -216,12 +217,13 @@ function supabase(env, path, { token, method = 'POST', payload, contentType = 'a
   configured(env);
   const headers = { apikey: env.SUPABASE_PUBLISHABLE_KEY, 'content-type': contentType, ...extraHeaders };
   if (token) headers.authorization = 'Bearer ' + token;
-  return fetch(new URL(path, env.SUPABASE_URL), {
+  const local = syntheticLocalContext(env);
+  return withSyntheticLease(local, () => fetch(new URL(path, env.SUPABASE_URL), {
     method,
     headers,
     body: payload === undefined || payload instanceof Blob ? payload : JSON.stringify(payload),
     redirect: 'manual'
-  });
+  }));
 }
 
 async function rpc(env, token, name, payload = {}) {
@@ -246,8 +248,16 @@ async function rpc(env, token, name, payload = {}) {
   throw new Failure(502, 'database_unavailable');
 }
 
-function configuredHubSso(env) {
-  return createHubSso({ env, store: env.PLANNER_SYNC,
+async function withSyntheticLease(local, operation) {
+  if (!local) return operation();
+  await local.check();
+  const value = await operation();
+  await local.check();
+  return value;
+}
+
+function configuredHubSso(env, local) {
+  return createHubSso({ env, local, store: env.PLANNER_SYNC,
     ...(env.APP_ENV === 'UAT' ? { fetchImpl: fetch } : {}),
     verify: async (token, subject) => {
       const profile = await rpc(env, token, 'profile');
@@ -258,18 +268,18 @@ function configuredHubSso(env) {
   });
 }
 
-async function productionEntryCapability(request, env, url) {
+async function productionEntryCapability(request, env, url, local) {
   if (!plannerDeployment(env) || env.HUB_ENTRY_API_ENABLED !== 'true' || env.HUB_SSO_ENABLED !== 'true') return json({ error: 'not_found' }, 404);
   if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { allow: 'GET' });
   if (url.search || request.body !== null || (request.headers.get('content-length') || '0') !== '0' || request.headers.has('transfer-encoding')) {
     return json({ error: 'invalid_request' }, 400);
   }
-  if (url.origin !== env.HUB_SSO_SOURCE_ORIGIN) return json({ error: 'forbidden' }, 403);
+  if (url.origin !== env.HUB_SSO_SOURCE_ORIGIN && url.origin !== local?.tuple.productionBackend) return json({ error: 'forbidden' }, 403);
   try {
     // Config readiness only: real Hub and DO availability are checked at use.
-    configuredHubSso(env);
+    configuredHubSso(env, local);
     const match = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(request.headers.get('authorization') || '');
-    const { subjectId } = await readNativeEntry({ token: match?.[1], rpc: (token, name) => rpc(env, token, name) });
+    const { subjectId } = await readNativeEntry({ token: match?.[1], rpc: (token, name) => withSyntheticLease(local, () => rpc(env, token, name)) });
     return json({ allowed: true, subjectId });
   } catch (error) {
     const status = error instanceof NativeEntryError ? error.status : 503;
@@ -556,7 +566,8 @@ async function retryHubSso(request, url, sso, continuation = '/') {
   return response;
 }
 
-function hubUiOrigin(env) {
+function hubUiOrigin(env, local) {
+  if (local && env.HUB_UI_ORIGIN === local.tuple.hub) return local.tuple.hub;
   try {
     const value = new URL(env.HUB_UI_ORIGIN);
     const establishedLoopback = ['localhost', '127.0.0.1'].includes(value.hostname);
@@ -567,8 +578,8 @@ function hubUiOrigin(env) {
   return '';
 }
 
-function hubIdentityMismatchPage(env) {
-  const hub = hubUiOrigin(env);
+function hubIdentityMismatchPage(env, local) {
+  const hub = hubUiOrigin(env, local);
   return new Response('<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
     + '<title>เปิดงานไม่ได้</title><main><h1>เปิดงานไม่ได้</h1>'
     + '<p>บัญชี Production Line ไม่ตรงกับผู้รับงาน ลิงก์นี้จะไม่สลับบัญชีให้อัตโนมัติ</p>'
@@ -585,7 +596,7 @@ function hubIdentityMismatchPage(env) {
   });
 }
 
-async function redeemHubLaunch(request, env, url, sso) {
+async function redeemHubLaunch(request, env, url, sso, local) {
   if (!hubSourceDeployment(env)) return json({ error: 'not_found' }, 404);
   if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { allow: 'GET' });
   const match = /^\/hub\/task\/launch\/([A-Za-z0-9_-]{43})$/.exec(url.pathname);
@@ -594,7 +605,7 @@ async function redeemHubLaunch(request, env, url, sso) {
   const hub = syncHub(env);
   if (!hub) return json({ error: 'launch_unavailable' }, 503);
   let launch;
-  try { launch = await hub.peekHubLaunch({ code }); }
+  try { launch = await withSyntheticLease(local, () => hub.peekHubLaunch({ code })); }
   catch { return json({ error: 'launch_unavailable' }, 503); }
   if (!launch) return json({ error: 'not_found' }, 404);
   const token = sso ? hubSsoSessions.get(request) : session(request, { optional: true });
@@ -609,7 +620,7 @@ async function redeemHubLaunch(request, env, url, sso) {
   }
   if (!token) return login();
   let profile;
-  try { profile = await rpc(env, token, 'profile'); }
+  try { profile = await withSyntheticLease(local, () => rpc(env, token, 'profile')); }
   catch (error) {
     if (error instanceof Failure && error.status === 401) {
       return hubLaunchRedirect(url, '/?hubLaunch=' + encodeURIComponent(code), {
@@ -620,11 +631,11 @@ async function redeemHubLaunch(request, env, url, sso) {
     return json({ error: 'source_unavailable' }, 503);
   }
   if (!profile?.user_id || profile.user_id.toLowerCase() !== launch.actorId) {
-    return hubIdentityMismatchPage(env);
+    return hubIdentityMismatchPage(env, local);
   }
   let target;
   try {
-    target = launch.entry === 'personal-tasks' && launch.taskId === undefined ? { href: '/' } : await resolveHubLaunchTarget((token, name, payload) => rpc(env, token, name, payload), token, launch.taskId, {
+    target = launch.entry === 'personal-tasks' && launch.taskId === undefined ? { href: '/' } : await resolveHubLaunchTarget((token, name, payload) => withSyntheticLease(local, () => rpc(env, token, name, payload)), token, launch.taskId, {
       workflowEnabled: Array.isArray(profile.planner_tabs) && profile.planner_tabs.includes('w'),
       actorId: profile.user_id,
     });
@@ -635,10 +646,10 @@ async function redeemHubLaunch(request, env, url, sso) {
   }
   if (target.href !== launch.href) return json({ error: 'launch_stale' }, 409);
   let consumed;
-  try { consumed = await hub.consumeHubLaunch({ code, actorId: profile.user_id, taskId: launch.taskId, entry: launch.entry }); }
+  try { consumed = await withSyntheticLease(local, () => hub.consumeHubLaunch({ code, actorId: profile.user_id, taskId: launch.taskId, entry: launch.entry })); }
   catch { return json({ error: 'launch_unavailable' }, 503); }
   if (!consumed?.ok) {
-    if (consumed?.reason === 'identity_mismatch') return hubIdentityMismatchPage(env);
+    if (consumed?.reason === 'identity_mismatch') return hubIdentityMismatchPage(env, local);
     if (consumed?.reason === 'task_mismatch') return json({ error: 'launch_stale' }, 409);
     return json({ error: 'not_found' }, 404);
   }
@@ -646,7 +657,7 @@ async function redeemHubLaunch(request, env, url, sso) {
   return hubLaunchRedirect(url, consumed.href);
 }
 
-async function api(request, env, url, ctx) {
+async function api(request, env, url, ctx, local) {
   const { pathname } = url;
   const { method } = request;
   const accessManaged = env.ACCESS_PROVISIONING_MANAGED === 'true';
@@ -668,11 +679,12 @@ async function api(request, env, url, ctx) {
   }
   if (isHubSourceApi(pathname)) {
     return hubSourceApi(request, env, {
-      rpc: (token, name, payload) => rpc(env, token, name, payload),
+      ...(local ? { launchOrigin: local.tuple.production } : {}),
+      rpc: (token, name, payload) => withSyntheticLease(local, () => rpc(env, token, name, payload)),
       issueLaunch(record) {
         const hub = syncHub(env);
         if (!hub) throw new Failure(503, 'launch_unavailable');
-        return hub.issueHubLaunch(record);
+        return withSyntheticLease(local, () => hub.issueHubLaunch(record));
       },
     });
   }
@@ -935,14 +947,14 @@ async function api(request, env, url, ctx) {
   throw new Failure(404, 'not_found');
 }
 
-export default {
+const baseWorker = {
   async scheduled(_controller, env) {
     await Promise.allSettled([
       syncGoogleCalendars(env, undefined, 3),
       runReviewCleanup(env),
     ]);
   },
-  async fetch(request, env, ctx) {
+  async fetch(request, env, ctx, local) {
     const url = new URL(request.url);
     const workflow = isWorkflowApi(url.pathname);
     const review = isReviewApi(url.pathname);
@@ -956,7 +968,7 @@ export default {
     }
     if (url.pathname === '/calendar/google/callback') return googleCalendarCallback(request, env, url);
     if (url.pathname.startsWith(calendarPath)) return calendarFeed(request, env, url);
-    if (url.pathname === '/api/hub/entry/capability') return productionEntryCapability(request, env, url);
+    if (url.pathname === '/api/hub/entry/capability') return productionEntryCapability(request, env, url, local);
     const ssoPath = url.pathname.startsWith('/auth/sso/');
     const launchPath = url.pathname.startsWith('/hub/task/launch/');
     // Final Planner uses the Hub identity; native credential login remains UAT-only.
@@ -978,7 +990,7 @@ export default {
     if (ssoPath && env.HUB_SSO_ENABLED !== 'true') return json({ error: 'not_found' }, 404);
     if (needsSso && env.HUB_SSO_ENABLED === 'true') {
       try {
-        sso = configuredHubSso(env);
+        sso = configuredHubSso(env, local);
         if (ssoLogin) {
           if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) {
             return json({ error: 'forbidden' }, 403, { 'cache-control': 'no-store' });
@@ -1030,7 +1042,7 @@ export default {
       }
     }
     if (launchPath) {
-      const response = await redeemHubLaunch(request, env, url, sso);
+      const response = await redeemHubLaunch(request, env, url, sso, local);
       if (clearReauth) response.headers.append('set-cookie', reauthCookie(0));
       return response;
     }
@@ -1043,7 +1055,7 @@ export default {
       const notice = env.PLANNER_SYNC && needsSyncNotice(request, url) ? {} : null;
       if (notice) syncInputs.set(request, notice);
       try {
-        const response = await api(request, env, url, ctx);
+        const response = await api(request, env, url, ctx, local);
         if (response.ok && ((request.method === 'PUT' && url.pathname === '/api/planner') ||
           (request.method === 'POST' && url.pathname === '/api/planner/restore') ||
           (request.method === 'PUT' && ['/api/admin/users', '/api/admin/users/bulk'].includes(url.pathname)))) {
@@ -1090,7 +1102,7 @@ export default {
     const reviewSources = reviewDocument ? ' blob:' + mediaSource : '';
     headers.set('content-security-policy', "default-src 'self'; connect-src 'self' " + socketOrigin + mediaSource +
       "; media-src 'self'" + reviewSources +
-      "; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:"
+      "; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'" + (local ? '' : ' https://fonts.googleapis.com') + "; font-src 'self' data:" + (local ? '' : ' https://fonts.gstatic.com') + "; img-src 'self' data:"
       + reviewSources +
       "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const response = new Response(asset.body, { status: asset.status, headers });
@@ -1127,6 +1139,30 @@ export default {
       } })
       .on('[data-calendar-name]', { element: element => element.setInnerContent(calendarName('PROD')) })
       .transform(response);
+  }
+};
+
+export default {
+  async scheduled(event, env, ctx) {
+    if (env?.PL_SYNTHETIC_LOCAL !== undefined || syntheticLocalMarker(env)) return;
+    return baseWorker.scheduled(event, env, ctx);
+  },
+  async fetch(request, env, ctx) {
+    let local;
+    try {
+      local=syntheticLocalContext(env);
+      if(!local) {
+        if(syntheticLocalMarker(env) || (env?.APP_ENV==='UAT' && new URL(request.url).hostname==='production.localhost')) throw Error('fixture_unavailable');
+        return baseWorker.fetch(request, env, ctx);
+      }
+      const url=new URL(request.url);
+      if(url.origin!==local.tuple.production && url.origin!==local.tuple.productionBackend) throw Error('fixture_unavailable');
+      if(url.origin===local.tuple.productionBackend && !isHubSourceApi(url.pathname) && url.pathname!=='/api/hub/entry/capability') throw Error('fixture_unavailable');
+      await local.check();
+      const response=await baseWorker.fetch(request, env, ctx, local);
+      await local.check();
+      return response;
+    } catch {return json({error:'fixture_unavailable'},503,{'cache-control':'no-store'});}
   }
 };
 
