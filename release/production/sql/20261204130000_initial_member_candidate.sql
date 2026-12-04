@@ -119,6 +119,8 @@ begin
        or existing_member.system_role is distinct from 'user' or existing_member.planner_role is distinct from 'none'
        or existing_member.cash_role is distinct from 'none' or cardinality(existing_member.planner_tabs) is distinct from 0
        or existing_member.can_assign_tasks is distinct from false
+       or existing_member.planner_person_id is null
+       or existing_member.planner_person_id collate "C" !~ '^[A-Za-z0-9_-]{1,100}$'
        or exists(select 1 from uat_private.workflow_planner_entitlement e where e.user_id=target) then
       raise exception 'onboarding_conflict' using errcode = '23505';
     end if;
@@ -142,6 +144,7 @@ begin
        or existing_member.planner_role is distinct from 'none' or existing_member.cash_role is distinct from 'none'
        or cardinality(existing_member.planner_tabs) is distinct from 0 or existing_member.can_assign_tasks is distinct from false
        or existing_member.planner_person_id is null
+       or existing_member.planner_person_id collate "C" !~ '^[A-Za-z0-9_-]{1,100}$'
        or cardinality(uat_private.access_entitlements(existing_member))<>0 then
       raise exception 'onboarding_conflict' using errcode = '23505';
     end if;

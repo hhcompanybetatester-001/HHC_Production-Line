@@ -100,6 +100,23 @@ test('initial PL membership requires verified approval, is dormant, and replay p
   });
   assert.deepEqual(await invokeExisting(),await invokeExisting());
   assert.equal((await f.db.query('select external_subject from uat_private.access_provisioning_identity where user_id=$1',[existingSubject])).rows[0].external_subject,existingExternal);
+  // A dormant pre-existing mapping is not usable for managed planner access
+  // when its native person ID is invalid. Denial must not repair either row or
+  // create a receipt.
+  const badSubject=randomUUID(),badRequest=randomUUID(),badExternal='synthetic-invalid-person';
+  await f.db.query('insert into auth.users(id) values($1)',[badSubject]);
+  await f.db.query("insert into public.uat_members(user_id,full_name,department,active,system_role,planner_role,planner_tabs,planner_person_id,can_assign_tasks) values($1,'Invalid synthetic','Synthetic',false,'user','none',array[]::text[],'bad person',false)",[badSubject]);
+  await f.db.query('insert into uat_private.access_provisioning_identity(external_subject,user_id) values($1,$2)',[badExternal,badSubject]);
+  const badFacts={...facts,requestId:badRequest,subjectId:badSubject,employeeId:'EMP-SYNTHETIC-BAD',receiptId:randomUUID(),tenantId:randomUUID(),hrEmployeeId:randomUUID()};
+  await f.db.query('insert into uat_private.test_onboarding_authority values ($1,$2,$3::jsonb,true)',[badRequest,actor,JSON.stringify(badFacts)]);
+  const beforeBad=(await f.db.query('select to_jsonb(m) as member,to_jsonb(i) as mapping from public.uat_members m join uat_private.access_provisioning_identity i using(user_id) where m.user_id=$1',[badSubject])).rows[0];
+  const beforeCount=(await f.db.query('select count(*)::int n from uat_private.pl_initial_member_receipt')).rows[0].n;
+  await assert.rejects(()=>f.db.transaction(async tx=>{
+    await tx.query("select set_config('request.jwt.claim.sub',$1,true)",[actor]);
+    return tx.query('select uat_private.pl_initial_member($1)',[badRequest]);
+  }),/onboarding_conflict/);
+  assert.deepEqual((await f.db.query('select to_jsonb(m) as member,to_jsonb(i) as mapping from public.uat_members m join uat_private.access_provisioning_identity i using(user_id) where m.user_id=$1',[badSubject])).rows[0],beforeBad);
+  assert.equal((await f.db.query('select count(*)::int n from uat_private.pl_initial_member_receipt')).rows[0].n,beforeCount);
   await assert.rejects(()=>f.db.query('delete from uat_private.pl_initial_member_receipt where request_id=$1',[request]),/immutable_provisioning_record/);
   const acl=(await f.db.query("select has_function_privilege('authenticated','uat_private.pl_initial_member(uuid)','EXECUTE') as user_call,has_table_privilege('authenticated','uat_private.pl_initial_member_receipt','SELECT') as user_read")).rows[0];
   assert.deepEqual(acl,{user_call:false,user_read:false});
