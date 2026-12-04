@@ -8,6 +8,9 @@
   "upload_source_maps": true,
   "workers_dev": true,
   "preview_urls": false,
+  "secrets": {
+    "required": ["SUPABASE_PUBLISHABLE_KEY", "HUB_SSO_CLIENT_SECRET"]
+  },
   "triggers": { "crons": ["* * * * *"] },
   "durable_objects": {
     "bindings": [{ "name": "PLANNER_SYNC", "class_name": "PlannerSyncHub" }]
@@ -35,7 +38,12 @@
     "BRIEF_DRIVE_FOLDER_URL": "https://drive.google.com/drive/folders/1hn6PfTfDfma8rE-5MYKCnSnRafjEgi06",
     "WORKFLOWS_ENABLED": "true",
     "REVIEW_ENABLED": "false",
-    "HUB_SOURCE_API_ENABLED": "false",
+    "HUB_SOURCE_API_ENABLED": "true",
+    "HUB_ENTRY_API_ENABLED": "true",
+    "HUB_SSO_ENABLED": "true",
+    "HUB_SSO_SOURCE_ORIGIN": "https://hhc-production-line.hhc-admin.workers.dev",
+    "HUB_SSO_HUB_ORIGIN": "https://hhc-hamhang-hub.hhc-admin.workers.dev",
+    "HUB_SSO_CLIENT_ID": "production",
     "ACCESS_PROVISIONING_MANAGED": "true",
     "ACCOUNT_ACTIVATION_ENABLED": "false"
   }
