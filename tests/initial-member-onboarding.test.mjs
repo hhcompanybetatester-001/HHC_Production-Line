@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {createWorkflowFixture,users} from './helpers/project-workflow-fixture.mjs';
+
+// Synthetic component only. The real central target verifier is not supplied by
+// this test; its test double is explicitly confined to the in-memory database.
+const migration=new URL('../release/production/sql/20261204130000_initial_member_candidate.sql',import.meta.url);
+
+test('initial PL membership requires verified approval, is dormant, and replay preserves identity',async t=>{
+  const f=await createWorkflowFixture();t.after(()=>f.db.close());
+  await f.db.exec(await readFile(migration,'utf8'));
+  const request=randomUUID(),subject=randomUUID(),receipt=randomUUID();
+  const actor=users.admin,employee='EMP-SYNTHETIC-1';
+  await f.db.query('insert into auth.users(id) values($1)',[subject]);
+  await f.db.exec('update uat_private.access_provisioning_config set managed=true');
+  const invoke=()=>f.db.transaction(async tx=>{
+    await tx.query("select set_config('request.jwt.claim.sub',$1,true)",[actor]);
+    return (await tx.query('select uat_private.pl_initial_member($1) as value',[request])).rows[0].value;
+  });
+  await assert.rejects(invoke,/authority_contract_pending/);
+  assert.equal((await f.db.query('select count(*)::int n from public.uat_members where user_id=$1',[subject])).rows[0].n,0);
+
+  // TEST ONLY: model the agreed target-verifier seam; not a central authority
+  // implementation and not evidence of signed sessions or lock ordering.
+  await f.db.exec(`create schema if not exists hhc_admin;
+    create table uat_private.test_onboarding_authority(request_id uuid primary key, actor_id uuid not null, facts jsonb not null, approved boolean not null);
+    create function hhc_admin.pl_initial_member_context(p_request uuid) returns jsonb language sql volatile set search_path='' as $$
+      select facts from uat_private.test_onboarding_authority where request_id=p_request and actor_id=auth.uid() and approved $$;`);
+  const facts={request_id:request,actor_id:actor,subject_id:subject,employee_id:employee,
+    source_receipt_id:receipt,approval_version:1,
+    full_name:'Synthetic person',department:'Synthetic team',planner_person_id:null};
+  await f.db.query('insert into uat_private.test_onboarding_authority values ($1,$2,$3::jsonb,true)',[request,actor,JSON.stringify(facts)]);
+  const first=await invoke(),replay=await invoke();
+  assert.deepEqual(replay,first);
+  const member=(await f.db.query('select active,deleted_at,system_role,planner_role,planner_tabs,planner_person_id,can_assign_tasks from public.uat_members where user_id=$1',[subject])).rows[0];
+  // The existing uat_member_planner_identity trigger generates this separate
+  // native person identifier; it is not the opaque connector ID.
+  assert.deepEqual(member,{active:false,deleted_at:null,system_role:'user',planner_role:'none',planner_tabs:[],planner_person_id:'acct-'+subject,can_assign_tasks:false});
+  const effective=(await f.db.query('select uat_private.access_entitlements(m) as roles from public.uat_members m where user_id=$1',[subject])).rows[0].roles;
+  assert.deepEqual(effective,[]);
+  const identity=await f.db.query('select external_subject,user_id,source_version::int from uat_private.access_provisioning_identity where user_id=$1',[subject]);
+  assert.equal(identity.rows.length,1);
+  assert.equal(identity.rows[0].user_id,subject);
+  assert.equal(identity.rows[0].source_version,1);
+  assert.match(identity.rows[0].external_subject,/^[0-9a-f]{64}$/);
+  assert.notEqual(identity.rows[0].external_subject,subject);
+  assert.notEqual(identity.rows[0].external_subject,employee);
+  assert.equal((await f.db.query('select count(*)::int n from uat_private.pl_initial_member_receipt')).rows[0].n,1);
+  await f.db.query("update uat_private.test_onboarding_authority set facts=jsonb_set(facts,'{employee_id}',to_jsonb('EMP-SYNTHETIC-OTHER'::text)) where request_id=$1",[request]);
+  await assert.rejects(invoke,/onboarding_conflict/);
+  await f.db.query('update uat_private.test_onboarding_authority set approved=false where request_id=$1',[request]);
+  await assert.rejects(invoke,/onboarding_forbidden/);
+  assert.equal((await f.db.query('select count(*)::int n from uat_private.pl_initial_member_receipt')).rows[0].n,1);
+  // A second approval must never silently rebind the same source identity to a
+  // different employee, even when a central test double says it is approved.
+  const otherRequest=randomUUID(),otherFacts={...facts,request_id:otherRequest,employee_id:'EMP-SYNTHETIC-OTHER',source_receipt_id:randomUUID()};
+  await f.db.query('insert into uat_private.test_onboarding_authority values ($1,$2,$3::jsonb,true)',[otherRequest,actor,JSON.stringify(otherFacts)]);
+  const invokeOther=()=>f.db.transaction(async tx=>{
+    await tx.query("select set_config('request.jwt.claim.sub',$1,true)",[actor]);
+    return tx.query('select uat_private.pl_initial_member($1)',[otherRequest]);
+  });
+  await assert.rejects(invokeOther,/onboarding_conflict/);
+  assert.equal((await f.db.query('select count(*)::int n from uat_private.pl_initial_member_receipt')).rows[0].n,1);
+  // An existing member with an entitlement but no exact mapping must not be
+  // repaired, cleared or rebound by initial onboarding.
+  const preexisting=users.author,unmappedRequest=randomUUID();
+  await f.db.query("insert into uat_private.workflow_planner_entitlement(user_id,enabled,source) values($1,true,'test')",[preexisting]);
+  const unmapped={...facts,request_id:unmappedRequest,subject_id:preexisting,employee_id:'EMP-SYNTHETIC-EXISTING',source_receipt_id:randomUUID()};
+  await f.db.query('insert into uat_private.test_onboarding_authority values ($1,$2,$3::jsonb,true)',[unmappedRequest,actor,JSON.stringify(unmapped)]);
+  await assert.rejects(()=>f.db.transaction(async tx=>{
+    await tx.query("select set_config('request.jwt.claim.sub',$1,true)",[actor]);
+    return tx.query('select uat_private.pl_initial_member($1)',[unmappedRequest]);
+  }),/onboarding_conflict/);
+  assert.equal((await f.db.query('select enabled from uat_private.workflow_planner_entitlement where user_id=$1',[preexisting])).rows[0].enabled,true);
+  // A verified existing exact pair retains its connector ID and rights; the
+  // command only records the approved linkage and is idempotent.
+  const existingSubject=randomUUID(),existingRequest=randomUUID(),existingExternal='synthetic-existing-opaque';
+  await f.db.query('insert into auth.users(id) values($1)',[existingSubject]);
+  await f.db.query("insert into public.uat_members(user_id,full_name,department,active,system_role,planner_role,planner_tabs,can_assign_tasks) values($1,'Existing synthetic','Synthetic',false,'user','none',array[]::text[],false)",[existingSubject]);
+  await f.db.query('insert into uat_private.access_provisioning_identity(external_subject,user_id) values($1,$2)',[existingExternal,existingSubject]);
+  const existingFacts={...facts,request_id:existingRequest,subject_id:existingSubject,employee_id:'EMP-SYNTHETIC-PAIR',source_receipt_id:randomUUID()};
+  await f.db.query('insert into uat_private.test_onboarding_authority values ($1,$2,$3::jsonb,true)',[existingRequest,actor,JSON.stringify(existingFacts)]);
+  const invokeExisting=()=>f.db.transaction(async tx=>{
+    await tx.query("select set_config('request.jwt.claim.sub',$1,true)",[actor]);
+    return (await tx.query('select uat_private.pl_initial_member($1) as value',[existingRequest])).rows[0].value;
+  });
+  assert.deepEqual(await invokeExisting(),await invokeExisting());
+  assert.equal((await f.db.query('select external_subject from uat_private.access_provisioning_identity where user_id=$1',[existingSubject])).rows[0].external_subject,existingExternal);
+  await assert.rejects(()=>f.db.query('delete from uat_private.pl_initial_member_receipt where request_id=$1',[request]),/immutable_provisioning_record/);
+  const acl=(await f.db.query("select has_function_privilege('authenticated','uat_private.pl_initial_member(uuid)','EXECUTE') as user_call,has_table_privilege('authenticated','uat_private.pl_initial_member_receipt','SELECT') as user_read")).rows[0];
+  assert.deepEqual(acl,{user_call:false,user_read:false});
+});
