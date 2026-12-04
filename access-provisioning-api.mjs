@@ -14,6 +14,7 @@ const catalog = {
     { key: 'access', label: 'เข้าใช้ Production Line', risk: 'sensitive' },
     { key: 'co_admin', label: 'ผู้ดูแลร่วม Production Line', risk: 'privileged' },
     { key: 'planner_access', label: 'เข้าใช้ Planner', risk: 'sensitive' },
+    { key: 'workflow_planner', label: 'สร้าง Workflow ผ่านคำขอ Creator', risk: 'sensitive' },
     { key: 'planner_admin', label: 'ผู้ดูแล Planner', risk: 'privileged' },
     { key: 'assign_tasks', label: 'มอบหมายงานทั่วไป', risk: 'sensitive' },
     { key: 'planner_tab_l', label: 'Planner · รายการ', risk: 'standard' },
@@ -28,6 +29,9 @@ const catalog = {
   ],
 };
 const roles = new Set(catalog.entitlements.map(({ key }) => key));
+// Creator writes require the separate signed approval path; the existing
+// token-only five-argument connector may observe but never mutate this role.
+const commandRoles = new Set([...roles].filter(role => role !== 'workflow_planner'));
 
 class ProvisioningFailure extends Error {
   constructor(status, code) {
@@ -90,7 +94,7 @@ async function parseCommand(request, readBody) {
   if (!input || typeof input !== 'object' || Object.keys(input).length !== commandFields.length ||
       !commandFields.every(field => Object.hasOwn(input, field)) ||
       !['assign_role', 'revoke_role'].includes(input.type) || !validSubject(input.externalSubject) ||
-      !roles.has(input.role) || !validVersion(input.expectedVersion)) {
+      !commandRoles.has(input.role) || !validVersion(input.expectedVersion)) {
     throw new ProvisioningFailure(422, 'invalid_command');
   }
   // JSON.parse collapses duplicate keys. Count the keys in the original command, including escaped names.

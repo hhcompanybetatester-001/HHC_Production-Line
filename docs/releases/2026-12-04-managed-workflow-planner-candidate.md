@@ -98,6 +98,15 @@ revoke it, or retry a prior command for this role. This is a source finding, not
 a claim about the current hosted Worker. Other role operations and workflow
 access must not be assumed unaffected without a matching test.
 
+The paired Worker source in this candidate lists `workflow_planner` in the
+catalog and accepts it in identity readback. Its existing token-only command
+validator rejects both assignment and revocation of that key; all prior keys
+retain their existing route. Catalog visibility alone does not route an Admin
+request to the signed Creator executor. The Admin consumer must explicitly
+route this role through the reviewed Creator approval and execution path before
+release; an older consumer may present a generic request button whose connector
+dispatch cannot perform this operation. No role grant follows from this catalog.
+
 The reviewed SQL overlay must precede the Worker that advertises the role.
 While the old Worker still serves the connector, keep every new-role command
 path closed, including direct SQL/RPC paths, and prevent identity mapping changes
