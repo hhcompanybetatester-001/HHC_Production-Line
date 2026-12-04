@@ -15,6 +15,32 @@ $passwordFile = Join-Path $taskDir 'postgres-password.tmp'
 $sealedFile = Join-Path $taskDir 'postgres-credentials.dpapi'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 
+function Invoke-FixtureProcess([string]$Program, [string[]]$Arguments, [string]$LogPath) {
+  $info = [Diagnostics.ProcessStartInfo]::new()
+  $info.FileName = $Program
+  $info.UseShellExecute = $false
+  $info.CreateNoWindow = $true
+  $info.RedirectStandardOutput = $true
+  $info.RedirectStandardError = $true
+  foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+  $process = [Diagnostics.Process]::Start($info)
+  if (!$process) { throw 'fixture_process_start_failed' }
+  try {
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
+    if (!$process.WaitForExit(60000)) { throw 'fixture_process_timeout' }
+    $output = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
+    if ($LogPath) {
+      $stream = [IO.File]::Open($LogPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+      try {
+        $writer = [IO.StreamWriter]::new($stream, [Text.UTF8Encoding]::new($false))
+        try { $writer.Write($output) } finally { $writer.Dispose() }
+      } finally { $stream.Dispose() }
+    }
+    return $process.ExitCode
+  } finally { $process.Dispose() }
+}
+
 if ($ResumeDirectory) {
   $acl = Get-Acl -LiteralPath $taskDir
   $owner = ([Security.Principal.NTAccount]$acl.Owner).Translate([Security.Principal.SecurityIdentifier])
@@ -22,8 +48,9 @@ if ($ResumeDirectory) {
     $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -ne $sid.Value
   })
   if ($owner.Value -ne $sid.Value -or $other.Count -ne 0 -or !(Test-Path -LiteralPath (Join-Path $dataDir 'global\pg_control'))) { throw 'fixture_resume_invalid' }
-  & (Join-Path $pgBin 'pg_ctl.exe') -D $dataDir status *> $null
-  if ($LASTEXITCODE -ne 3) { throw 'fixture_already_running' }
+  $statusExit = Invoke-FixtureProcess (Join-Path $pgBin 'pg_ctl.exe') @('-D', $dataDir, 'status') $null
+  if ($statusExit -eq 0) { throw 'fixture_already_running' }
+  if ($statusExit -ne 3) { throw 'fixture_status_unavailable' }
   $payload = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($sealedFile), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
   try { $dbName = ([Text.Encoding]::UTF8.GetString($payload) | ConvertFrom-Json).database }
   finally { [Array]::Clear($payload, 0, $payload.Length) }
@@ -65,8 +92,8 @@ do {
 if (!$ResumeDirectory) {
   try {
     [IO.File]::WriteAllText($passwordFile, $password, [Text.UTF8Encoding]::new($false))
-    & (Join-Path $pgBin 'initdb.exe') -D $dataDir -U postgres -A scram-sha-256 --pwfile=$passwordFile --encoding=UTF8 --locale=C *> (Join-Path $evidenceDir 'initdb.log')
-    if ($LASTEXITCODE -ne 0) { throw 'fixture_initdb_failed' }
+    $initExit = Invoke-FixtureProcess (Join-Path $pgBin 'initdb.exe') @('-D', $dataDir, '-U', 'postgres', '-A', 'scram-sha-256', "--pwfile=$passwordFile", '--encoding=UTF8', '--locale=C') (Join-Path $evidenceDir 'initdb.log')
+    if ($initExit -ne 0) { throw 'fixture_initdb_failed' }
   } finally {
     $password = $null
     if (Test-Path -LiteralPath $passwordFile) { Remove-Item -LiteralPath $passwordFile }
@@ -95,6 +122,6 @@ while ($true) {
 }
 $remaining = [IO.File]::ReadAllLines((Join-Path $dataDir 'postmaster.pid'))
 if ([int]$remaining[0] -ne $pidValue -or $remaining[3] -ne [string]$port) { throw 'fixture_stop_identity_mismatch' }
-& (Join-Path $pgBin 'pg_ctl.exe') -D $dataDir -m fast -w stop *> (Join-Path $evidenceDir 'pg-stop.log')
-if ($LASTEXITCODE -ne 0) { throw 'fixture_stop_failed' }
+$stopExit = Invoke-FixtureProcess (Join-Path $pgBin 'pg_ctl.exe') @('-D', $dataDir, '-m', 'fast', '-w', 'stop') (Join-Path $evidenceDir 'pg-stop.log')
+if ($stopExit -ne 0) { throw 'fixture_stop_failed' }
 Write-Output '{"stopped":true}'
