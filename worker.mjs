@@ -539,6 +539,23 @@ function hubLaunchRedirect(url, location, extras = {}) {
   } });
 }
 
+const reauthName = '__Host-pl_reauth';
+const reauthCookie = age => `${reauthName}=${age ? '1' : ''}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
+function reauthAttempted(request) {
+  const parts = (request.headers.get('cookie') || '').split(';').map(value => value.trim())
+    .filter(value => value.split('=', 1)[0].trim() === reauthName);
+  if (!parts.length) return false;
+  if (parts.length !== 1 || parts[0] !== reauthName + '=1') throw new HubSsoError(401);
+  return true;
+}
+async function retryHubSso(request, url, sso, continuation = '/') {
+  if (reauthAttempted(request)) throw new HubSsoError(401);
+  const start = new Request(new URL('/auth/sso/start', url), { method: 'GET', headers: request.headers });
+  const response = await sso.begin(start, continuation);
+  response.headers.append('set-cookie', reauthCookie(300));
+  return response;
+}
+
 function hubUiOrigin(env) {
   try {
     const value = new URL(env.HUB_UI_ORIGIN);
@@ -580,11 +597,11 @@ async function redeemHubLaunch(request, env, url, sso) {
   try { launch = await hub.peekHubLaunch({ code }); }
   catch { return json({ error: 'launch_unavailable' }, 503); }
   if (!launch) return json({ error: 'not_found' }, 404);
-  const token = session(request, { optional: true });
+  const token = sso ? hubSsoSessions.get(request) : session(request, { optional: true });
   const login = () => hubLaunchRedirect(url, '/?hubLaunch=' + encodeURIComponent(code));
   if (!token && sso) {
     const start = new Request(new URL('/auth/sso/start', url), { method: 'GET', headers: request.headers });
-    try { return await sso.begin(start, url.pathname); }
+    try { return sso.hasSession(request) ? await retryHubSso(request, url, sso, url.pathname) : await sso.begin(start, url.pathname); }
     catch (error) {
       const status = error instanceof HubSsoError ? error.status : 503;
       return json({ error: status === 401 ? 'sign_in_required' : status === 403 ? 'forbidden' : 'sso_unavailable' }, status, { 'cache-control': 'no-store' });
@@ -760,9 +777,11 @@ async function api(request, env, url, ctx) {
   }
   if (pathname === '/api/me' && method === 'GET') {
     const profile = visibleProfile(await rpc(env, token, 'profile'), env);
-    return json(['admin', 'co_admin'].includes(profile?.system_role)
+    const result = ['admin', 'co_admin'].includes(profile?.system_role)
       ? { ...profile, can_reset_password: passwordActivationConfigured(env), access_managed: accessManaged }
-      : { ...profile, access_managed: accessManaged });
+      : { ...profile, access_managed: accessManaged };
+    delete result.session_source;
+    return json(hubSsoSessions.has(request) ? { ...result, session_source: 'hub' } : result);
   }
   if (pathname === '/api/tasks' && method === 'GET') {
     const view = url.searchParams.get('active') === '1' ? 'tasks_active' : 'tasks';
@@ -932,18 +951,30 @@ export default {
         (!reviewDeployment(env) && (review || isReviewAsset(url.pathname)))) {
       return workflowErrorResponse(404, 'not_found');
     }
+    if (env.APP_ENV === 'PROD' && env.APP_MODULES !== 'planner') {
+      return json({ error: 'not_configured', ...(url.pathname === '/api/me' ? { session_mode: 'hub' } : {}) }, 503);
+    }
     if (url.pathname === '/calendar/google/callback') return googleCalendarCallback(request, env, url);
     if (url.pathname.startsWith(calendarPath)) return calendarFeed(request, env, url);
     if (url.pathname === '/api/hub/entry/capability') return productionEntryCapability(request, env, url);
     const ssoPath = url.pathname.startsWith('/auth/sso/');
     const launchPath = url.pathname.startsWith('/hub/task/launch/');
+    // Final Planner uses the Hub identity; native credential login remains UAT-only.
+    const hubOnly = plannerDeployment(env) && (env.APP_ENV === 'PROD' || env.HUB_SSO_ENABLED === 'true');
+    const rootDocument = request.method === 'GET' && url.pathname === '/';
+    const loginPath = url.pathname === '/api/login' || url.pathname.startsWith('/api/login/');
+    const profileMode = hubOnly && url.pathname === '/api/me' ? { session_mode: 'hub' } : {};
     const ssoLogin = env.HUB_SSO_ENABLED === 'true' && url.pathname.startsWith('/api/login') &&
       (request.headers.get('cookie') || '').split(';').some(part => part.trim().split('=', 1)[0] === '__Host-pl_sso');
     const sourceService = isAccessProvisioningApi(url.pathname) || isHubSourceApi(url.pathname) ||
       ['/api/internal/review-media/commit', '/api/internal/task-sheet'].includes(url.pathname);
-    const needsSso = ssoPath || ssoLogin || launchPath || adminDocument ||
+    const needsSso = ssoPath || ssoLogin || launchPath || adminDocument || (hubOnly && rootDocument) ||
       (url.pathname.startsWith('/api/') && url.pathname !== '/api/health' && !url.pathname.startsWith('/api/login') && !sourceService);
-    let sso;
+    let sso, clearReauth = false;
+    if (hubOnly && env.HUB_SSO_ENABLED !== 'true' && (needsSso || loginPath)) {
+      return json({ error: 'sso_unavailable', ...profileMode }, 503, { 'cache-control': 'no-store' });
+    }
+    if (hubOnly && loginPath) return json({ error: 'not_found' }, 404, { 'cache-control': 'no-store' });
     if (ssoPath && env.HUB_SSO_ENABLED !== 'true') return json({ error: 'not_found' }, 404);
     if (needsSso && env.HUB_SSO_ENABLED === 'true') {
       try {
@@ -967,22 +998,42 @@ export default {
           if (url.pathname === '/auth/sso/start') return await sso.begin(request);
           if (url.pathname === '/auth/sso/callback') return await sso.callback(request);
           if (url.pathname === '/auth/sso/continue') return await sso.continue(request);
+          if (url.pathname === '/auth/sso/return') return sso.returnToHub(request);
           return json({ error: 'not_found' }, 404);
+        }
+        const beginHub = () => sso.begin(new Request(new URL('/auth/sso/start', url), { method: 'GET', headers: request.headers }));
+        if (hubOnly && rootDocument && !sso.hasSession(request)) return await beginHub();
+        if (hubOnly && adminDocument && !sso.hasSession(request)) return hubLaunchRedirect(url, '/');
+        if (hubOnly && needsSso && url.pathname.startsWith('/api/') && !sso.hasSession(request)) {
+          return json({ error: 'sign_in_required', ...profileMode }, 401, { 'cache-control': 'no-store' });
         }
         if (sso.hasSession(request)) {
           if (url.pathname === '/api/logout') return await sso.end(request);
-          const current = await sso.current(request);
+          let current;
+          try { current = await sso.current(request); }
+          catch (error) {
+            if (hubOnly && rootDocument && error instanceof HubSsoError && error.status === 401) return await retryHubSso(request, url, sso);
+            if (hubOnly && adminDocument && error instanceof HubSsoError && error.status === 401) return hubLaunchRedirect(url, '/');
+            if (!(hubOnly && launchPath && error instanceof HubSsoError && error.status === 401)) throw error;
+          }
           // A long-lived socket cannot recheck the Hub family on each message.
           // Keep the existing HTTP polling path until revoke propagation exists.
           if (url.pathname === '/api/sync') return json({ error: 'sso_sync_unavailable' }, 503, { 'cache-control': 'no-store' });
-          hubSsoSessions.set(request, current.token);
+          if (current) {
+            hubSsoSessions.set(request, current.token);
+            if (hubOnly && (rootDocument || launchPath)) clearReauth = reauthAttempted(request);
+          }
         }
       } catch (error) {
         const status = error instanceof HubSsoError ? error.status : 503;
-        return json({ error: status === 401 ? 'sign_in_required' : status === 403 ? 'forbidden' : 'sso_unavailable' }, status, { 'cache-control': 'no-store' });
+        return json({ error: status === 401 ? 'sign_in_required' : status === 403 ? 'forbidden' : 'sso_unavailable', ...profileMode }, status, { 'cache-control': 'no-store' });
       }
     }
-    if (launchPath) return redeemHubLaunch(request, env, url, sso);
+    if (launchPath) {
+      const response = await redeemHubLaunch(request, env, url, sso);
+      if (clearReauth) response.headers.append('set-cookie', reauthCookie(0));
+      return response;
+    }
     if ((env.APP_MODULES === 'planner' || env.APP_ENV === 'PROD') &&
         (/^\/cash(?:\/|\.|$)/.test(url.pathname) || /^\/api\/cash(?:\/|$)/.test(url.pathname))) {
       return json({ error: 'not_found' }, 404);
@@ -1004,9 +1055,9 @@ export default {
         return response;
       } catch (error) {
         if (workflow && error instanceof Failure) return workflowErrorResponse(error.status, error.message);
-        if (error instanceof Failure) return json({ error: error.message }, error.status, error.headers);
+        if (error instanceof Failure) return json({ error: error.message, ...profileMode }, error.status, error.headers);
         console.error('Hamhang API failure', error);
-        return json({ error: 'service_unavailable' }, 502);
+        return json({ error: 'service_unavailable', ...profileMode }, 502);
       } finally {
         if (notice) syncInputs.delete(request);
       }
@@ -1026,6 +1077,7 @@ export default {
     }
     const asset = adminDocument ? privateAdminDocument(request) : await env.ASSETS.fetch(request);
     const headers = new Headers(asset.headers);
+    if (clearReauth) headers.append('set-cookie', reauthCookie(0));
     if (adminDocument) headers.set('cache-control', 'no-store');
     headers.set('x-content-type-options', 'nosniff');
     headers.set('referrer-policy', 'no-referrer');
@@ -1042,16 +1094,19 @@ export default {
       + reviewSources +
       "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const response = new Response(asset.body, { status: asset.status, headers });
-    if (env.APP_ENV !== 'PROD' || !response.body || !headers.get('content-type')?.startsWith('text/html')) {
+    if ((env.APP_ENV !== 'PROD' && !hubOnly) || !response.body || !headers.get('content-type')?.startsWith('text/html')) {
       return response;
     }
-    return new HTMLRewriter()
-      .on('html', { element: element => {
-        element.setAttribute('data-app-env', 'PROD');
-        element.setAttribute('data-workflows-enabled', String(workflowDeployment(env)));
-        element.setAttribute('data-review-enabled', String(reviewDeployment(env)));
-      } })
-      .on('[data-workflow-only]', { element: element => {
+    const rewrite = new HTMLRewriter().on('html', { element: element => {
+        if (env.APP_ENV === 'PROD') {
+          element.setAttribute('data-app-env', 'PROD');
+          element.setAttribute('data-workflows-enabled', String(workflowDeployment(env)));
+          element.setAttribute('data-review-enabled', String(reviewDeployment(env)));
+        }
+        if (hubOnly) element.setAttribute('data-session-mode', 'hub');
+      } });
+    if (env.APP_ENV !== 'PROD') return rewrite.transform(response);
+    return rewrite.on('[data-workflow-only]', { element: element => {
         if (workflowDeployment(env)) element.removeAttribute('data-workflow-only');
         else element.remove();
       } })

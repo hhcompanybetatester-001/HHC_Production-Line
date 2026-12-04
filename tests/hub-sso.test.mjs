@@ -38,7 +38,7 @@ test('local logout clears both sessions and never claims central revocation',asy
  await assert.rejects(f.api.end(new Request(origin+'/auth/sso/end',{method:'POST',headers:{origin:hub,cookie:c}})),e=>e.status===403);
  for(const cookie of ['__Host-pl_sso=', `${c}; ${c}`]) await assert.rejects(f.api.end(new Request(origin+'/auth/sso/end',{method:'POST',headers:{origin,cookie}})),e=>e.status===401);
  const out=await f.api.end(new Request(origin+'/auth/sso/end',{method:'POST',headers:{origin,cookie:c}}));
- assert.deepEqual(await out.json(),{ok:true}); assert.ok(out.headers.getSetCookie().filter(x=>x.includes('Max-Age=0')).length>=2);
+ assert.deepEqual(await out.json(),{ok:true,returnTo:'/auth/sso/return'}); assert.ok(out.headers.getSetCookie().filter(x=>x.includes('Max-Age=0')).length>=2);
  await assert.rejects(f.api.current(new Request(origin+'/',{headers:{cookie:c}})),e=>e.status===401);
 });
 test('invalid requests, authorization outages and unsafe continuation fail closed',async()=>{

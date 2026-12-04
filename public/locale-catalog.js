@@ -39,7 +39,7 @@ export const catalog = {
   inlineVideoUpload:['อัปโหลดวิดีโอ','Uploading video'],
   authHeadingUat:['เข้าสู่ระบบทดสอบ','Sign in to UAT'], authHeading:['เข้าสู่ระบบ','Sign in'],
   authIdentifier:['Username หรืออีเมล','Username or email'], authPassword:['รหัสผ่านหรือ PIN 6 หลัก','Password or 6-digit PIN'], authPasswordProd:['รหัสผ่าน','Password'],
-  authSignIn:['เข้าสู่ระบบ','Sign in'], authUseActivation:['ใช้รหัสเริ่มต้น','Use activation code'], authActivationCode:['รหัสเริ่มต้น','Activation code'],
+  authSignIn:['เข้าสู่ระบบ','Sign in'], authReturnHub:['กลับ Hub (ไม่ออกจากระบบ Hub)','Return to Hub (does not sign out of Hub)'], authUseActivation:['ใช้รหัสเริ่มต้น','Use activation code'], authActivationCode:['รหัสเริ่มต้น','Activation code'],
   authVerifyActivation:['ตรวจสอบรหัสเริ่มต้น','Verify activation code'], authBack:['กลับไปหน้าเข้าสู่ระบบ','Back to sign in'],
   authRequired:['กรุณากรอกข้อมูลในช่องนี้','Please fill out this field.'], authInvalidFormat:['กรุณาตรวจรูปแบบข้อมูลในช่องนี้','Check the format of this field.'],
   authSetPassword:['ตั้งรหัสผ่านใหม่','Set a new password'], authSetPin:['ตั้ง PIN 6 หลัก','Set a 6-digit PIN'],

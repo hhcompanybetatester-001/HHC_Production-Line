@@ -71,7 +71,7 @@ test('logout revokes the current server session before clearing its cookie', asy
   assert.equal(upstream.mock.callCount(), 2);
 });
 
-test('Production logout clears only its app cookie and legacy credential routes stay closed', async t => {
+test('Production without Hub SSO fails closed and legacy credential routes stay closed', async t => {
   const upstream = t.mock.method(globalThis, 'fetch', async () => {
     throw new Error('Production legacy credential route reached Supabase');
   });
@@ -84,8 +84,8 @@ test('Production logout clears only its app cookie and legacy credential routes 
     const logout = await worker.fetch(new Request(origin + '/api/logout', {
       method: 'POST', headers: { origin, cookie },
     }), env);
-    assert.equal(logout.status, 200, `logout ${environment ?? 'missing APP_ENV'}`);
-    assert.match(logout.headers.get('set-cookie'), /__Host-hamhang_session=;.*Max-Age=0/);
+    assert.equal(logout.status, environment === 'PROD' ? 503 : 200, `logout ${environment ?? 'missing APP_ENV'}`);
+    if (environment !== 'PROD') assert.match(logout.headers.get('set-cookie'), /__Host-hamhang_session=;.*Max-Age=0/);
     for (const [method, path, body] of [
       ['POST', '/api/login/activation', {}],
       ['POST', '/api/login/setup', {}],
@@ -96,7 +96,7 @@ test('Production logout clears only its app cookie and legacy credential routes 
       const response = await worker.fetch(new Request(origin + path, {
         method, headers: { origin, cookie }, ...(body ? { body: JSON.stringify(body) } : {}),
       }), env);
-      assert.equal(response.status, 404, `${environment ?? 'missing APP_ENV'} ${path}`);
+      assert.equal(response.status, environment === 'PROD' ? 503 : 404, `${environment ?? 'missing APP_ENV'} ${path}`);
     }
   }
   assert.equal(upstream.mock.callCount(), 0);
@@ -134,7 +134,7 @@ test('a production sheet poll is authenticated by the production database', asyn
     return Response.json({ rows: [], events: [], last_event: 5 });
   });
   assert.equal((await poll()).status, 401);
-  assert.equal((await poll('Bearer ' + token, { ...env, APP_MODULES: '' })).status, 403);
+  assert.equal((await poll('Bearer ' + token, { ...env, APP_MODULES: '' })).status, 503);
   assert.equal(upstream.mock.callCount(), 0);
   const unconfigured = await poll('Bearer ' + token);
   assert.equal(unconfigured.status, 401);

@@ -23,10 +23,12 @@
   const workspace = document.getElementById('workspace');
   const navigation = document.getElementById('workspace-navigation');
   const signIn = document.getElementById('sign-in');
+  const hubSessionError = document.getElementById('hub-session-error');
   const logout = document.getElementById('logout');
   const hubLaunchCode = new URLSearchParams(location.search).get('hubLaunch');
   const hubLaunchReturn = /^[A-Za-z0-9_-]{43}$/.test(hubLaunchCode ?? '')
     ? '/hub/task/launch/' + encodeURIComponent(hubLaunchCode) : '';
+  const hubReauthKey = 'hamhang.pl.hubReauthAttempted';
   let setupCredentials = null;
   let setupSubmitting = false;
   let signingIn = false;
@@ -121,6 +123,7 @@
   }
 
   function showProfile(profile) {
+    try { sessionStorage.removeItem(hubReauthKey); } catch {}
     if (hubLaunchReturn) {
       location.replace(hubLaunchReturn);
       return;
@@ -313,8 +316,7 @@
   logout.addEventListener('click', async () => {
     logout.disabled = true;
     try {
-      await uatRequest('/logout', 'POST');
-      location.replace('/');
+      await uatLogout();
     } catch (error) {
       document.getElementById('session-message').textContent = error.message;
       logout.disabled = false;
@@ -329,6 +331,21 @@
   });
 
   uatRequest('/me').then(showProfile).catch((error) => {
+    const hubMode = error.session_mode === 'hub' || document.documentElement.dataset.sessionMode === 'hub';
+    if (hubMode || error.status == null) {
+      if (hubMode && error.status === 401) {
+        try {
+          if (sessionStorage.getItem(hubReauthKey) !== '1') {
+            sessionStorage.setItem(hubReauthKey, '1');
+            if (sessionStorage.getItem(hubReauthKey) === '1') { location.replace('/auth/sso/start'); return; }
+          }
+        } catch {}
+      }
+      signIn.hidden = true;
+      hubSessionError.hidden = false;
+      feedbackMessage(hubSessionError, error.status === 401 ? 'authUnavailable' : errorKey(error));
+      return;
+    }
     showLogin(error.status === 401 ? '' : errorKey(error));
   });
 

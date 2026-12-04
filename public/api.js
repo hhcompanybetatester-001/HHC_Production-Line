@@ -65,7 +65,22 @@ window.uatRequest = async function uatRequest(path, method = 'GET', data, option
     body: file || data === undefined ? data : JSON.stringify(data)
   });
   const value = await response.json();
-  if (response.ok) return value;
+  if (response.ok) {
+    if (path === '/me' && value?.session_source === 'hub') {
+      const label = () => {
+        const translated = window.HamhangLocale?.text('authReturnHub');
+        const text = translated && translated !== 'authReturnHub' ? translated
+          : document.documentElement.lang === 'en' ? 'Return to Hub (does not sign out of Hub)' : 'กลับ Hub (ไม่ออกจากระบบ Hub)';
+        for (const button of document.querySelectorAll('#logout, #plannerLogout, #admin-logout')) {
+          button.dataset.i18n = 'authReturnHub';
+          button.textContent = text;
+        }
+      };
+      label();
+      if (!window.HamhangLocale) window.addEventListener('hamhang:locale-ready', label, { once: true });
+    }
+    return value;
+  }
   if (response.status === 401 && value.error === 'sign_in_required') {
     window.dispatchEvent(new Event('uat:sign-in-required'));
   }
@@ -80,6 +95,7 @@ window.uatRequest = async function uatRequest(path, method = 'GET', data, option
   const error = new Error(message);
   error.code = value.error;
   error.status = response.status;
+  if (value.session_mode === 'hub') error.session_mode = 'hub';
   if (workflow && Array.isArray(value.details)) {
     error.details = value.details.slice(0, 100).filter(item => item &&
       typeof item.field === 'string' && item.field.length <= 100 &&
@@ -87,5 +103,10 @@ window.uatRequest = async function uatRequest(path, method = 'GET', data, option
     ).map(({ field, message }) => ({ field, message }));
   }
   throw error;
+};
+
+window.uatLogout = async function uatLogout() {
+  const result = await window.uatRequest('/logout', 'POST');
+  window.location.replace(result?.returnTo === '/auth/sso/return' ? '/auth/sso/return' : '/');
 };
 

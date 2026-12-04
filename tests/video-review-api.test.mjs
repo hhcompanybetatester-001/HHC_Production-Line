@@ -100,8 +100,8 @@ test('review routes require the existing session, origin and separate Production
   assert.equal(calls.length, 1);
   assert.equal((await request('/api/review/resolve?project=' + project + '&submission=' + submission, 'GET', undefined, {
     APP_ENV: 'PROD', WORKFLOWS_ENABLED: 'true', REVIEW_ENABLED: 'true'
-  })).status, 200);
-  assert.equal(calls.length, 2);
+  })).status, 503);
+  assert.equal(calls.length, 1);
 });
 
 test('snapshot, delta, hydration and mutations map bounded input to actor-scoped RPCs', async t => {

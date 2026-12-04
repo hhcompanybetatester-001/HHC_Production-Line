@@ -87,13 +87,20 @@ test('Google and Apple use independent URLs and only the Google feed omits event
 });
 
 test('production planner serves calendar subscriptions with production metadata', async (t) => {
-  const config = { ...env, APP_ENV: 'PROD', SUPABASE_URL: 'https://supabase-prod.example.test' };
-  const plannerOrigin = 'https://planner.example.test';
+  const plannerOrigin = 'https://hhc-production-line.hhc-admin.workers.dev';
+  const hubOrigin = 'https://hhc-hamhang-hub.hhc-admin.workers.dev';
+  const subject = '00000000-0000-4000-8000-000000000101', expiry = new Date(Date.now()+60000).toISOString();
+  const config = { ...env, APP_ENV: 'PROD', SUPABASE_URL: 'https://supabase-prod.example.test', HUB_SSO_ENABLED:'true',
+    HUB_SSO_SOURCE_ORIGIN:plannerOrigin,HUB_SSO_HUB_ORIGIN:hubOrigin,HUB_SSO_CLIENT_ID:'production',HUB_SSO_CLIENT_SECRET:'s'.repeat(48),
+    PLANNER_SYNC:{getByName(){return {async getSession(){return {ref:'r'.repeat(43),subjectId:subject,expiresAt:expiry,continuation:'/'};}};}} };
   const issue = '/api/calendar/subscription';
   const responseFor = (path, init) => worker.fetch(new Request(plannerOrigin + path, init), config);
   assert.equal((await responseFor(issue)).status, 401);
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const url=new URL(input);
+    if(url.origin===hubOrigin)return Response.json({active:true,subject_id:subject,access_token:'test.jwt.token',expires_at:expiry});
     assert.equal(url.origin, config.SUPABASE_URL);
+    if(url.pathname.endsWith('/uat_profile'))return Response.json({user_id:subject});
     if (url.pathname.endsWith('/uat_calendar_subscription_create')) {
       assert.equal(options.headers.authorization, 'Bearer test.jwt.token');
       return Response.json({ active: true });
@@ -105,7 +112,7 @@ test('production planner serves calendar subscriptions with production metadata'
     ] });
   });
   const created = await responseFor(issue, {
-    method: 'POST', headers: { origin: plannerOrigin, cookie: sessionCookie }, body: '{}'
+    method: 'POST', headers: { origin: plannerOrigin, cookie: '__Host-pl_sso='+'h'.repeat(43) }, body: '{}'
   });
   assert.equal(created.status, 201);
   const subscription = new URL((await created.json()).subscription_url);
@@ -115,7 +122,7 @@ test('production planner serves calendar subscriptions with production metadata'
   assert.equal(feed.headers.get('content-disposition'), 'inline; filename="hamhang-prod.ics"');
   const calendar = (await feed.text()).replace(/\r\n[ \t]/g, '');
   assert.match(calendar, /UID:[0-9a-f]{64}@hamhang-prod\.invalid/);
-  assert.match(calendar, /^URL:https:\/\/planner\.example\.test\/planner\.html\r$/m);
+  assert.match(calendar, /^URL:https:\/\/hhc-production-line\.hhc-admin\.workers\.dev\/planner\.html\r$/m);
 });
 
 test('a link is issued once, stores only its digest, and can be rotated or revoked', async (t) => {

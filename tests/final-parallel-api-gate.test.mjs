@@ -13,8 +13,8 @@ test('parallel asset is workflow scoped and launch remains closed unless explici
   const calls=[];t.mock.method(globalThis,'fetch',async input=>{calls.push(String(input));return Response.json({can_create:true});});
   assert.equal(isWorkflowAsset('/planner-parallel-launch.js'),true);
   for(const env of [{},{APP_ENV:'PROD',WORKFLOWS_ENABLED:'true'},{APP_ENV:'PROD',WORKFLOWS_ENABLED:'true',FINAL_PARALLEL_LAUNCH_ENABLED:'true'}]){
-    assert.equal((await call('/api/workflows/'+project+'/final-parallel-launch','POST',{configuration,request_id:key,expected_actor_id:actor},env)).status,404);
-    assert.equal((await call('/api/workflows/preview','POST',{config:configuration},env)).status,400);
+    assert.equal((await call('/api/workflows/'+project+'/final-parallel-launch','POST',{configuration,request_id:key,expected_actor_id:actor},env)).status,env.APP_ENV==='PROD'?503:404);
+    assert.equal((await call('/api/workflows/preview','POST',{config:configuration},env)).status,env.APP_ENV==='PROD'?503:400);
   }
   assert(calls.every(path=>path.endsWith('/uat_workflow_context')));
 });
@@ -84,7 +84,7 @@ test('recovery reads the exact project only for the current asserted actor',asyn
   current=other;calls.length=0;
   assert.equal((await call(path,'POST',{expected_actor_id:actor},env)).status,403);
   assert.deepEqual(calls,['uat_workflow_context']);
-  assert.equal((await call(path,'POST',{expected_actor_id:actor},{APP_ENV:'PROD',WORKFLOWS_ENABLED:'true',FINAL_PARALLEL_LAUNCH_ENABLED:'true'})).status,404);
+  assert.equal((await call(path,'POST',{expected_actor_id:actor},{APP_ENV:'PROD',WORKFLOWS_ENABLED:'true',FINAL_PARALLEL_LAUNCH_ENABLED:'true'})).status,503);
 });
 
 test('recovery fences only the caller-bound exact pending operation',async t=>{
@@ -105,16 +105,21 @@ test('recovery fences only the caller-bound exact pending operation',async t=>{
 
 test('production uses DB-owned capability with existing settings and no new flag',async t=>{
   let enabled=false;const calls=[];
+  const production='https://hhc-production-line.hhc-admin.workers.dev',hub='https://hhc-hamhang-hub.hhc-admin.workers.dev',expiry=new Date(Date.now()+60000).toISOString();
   t.mock.method(globalThis,'fetch',async(input,options)=>{
+    if(new URL(input).origin===hub)return Response.json({active:true,subject_id:actor,access_token:'synthetic.jwt.token',expires_at:expiry});
     const name=new URL(input).pathname.split('/').at(-1);calls.push(name);
+    if(name==='uat_profile')return Response.json({user_id:actor});
     if(name==='uat_workflow_context')return Response.json({can_create:true,final_parallel_launch:enabled,profile:{user_id:actor}});
     if(name==='uat_workflow_command')return Response.json({id:project,version:2});
     throw Error('unexpected RPC');
   });
   const path='/api/workflows/'+project+'/final-parallel-launch',body={configuration,request_id:key,expected_actor_id:actor};
-  const env={APP_ENV:'PROD',WORKFLOWS_ENABLED:'true'};
-  assert.equal((await call(path,'POST',body,env)).status,404);assert(!calls.includes('uat_workflow_command'));
+  const env={...base,APP_ENV:'PROD',WORKFLOWS_ENABLED:'true',HUB_SSO_ENABLED:'true',HUB_SSO_SOURCE_ORIGIN:production,HUB_SSO_HUB_ORIGIN:hub,
+    HUB_SSO_CLIENT_ID:'production',HUB_SSO_CLIENT_SECRET:'s'.repeat(48),PLANNER_SYNC:{getByName(){return {async getSession(){return {ref:'r'.repeat(43),subjectId:actor,expiresAt:expiry,continuation:'/'};}};}}};
+  const prodCall=(path,method='GET',data)=>worker.fetch(new Request(production+path,{method,headers:{origin:production,cookie:'__Host-pl_sso='+'h'.repeat(43),'content-type':'application/json'},body:data&&JSON.stringify(data)}),env);
+  assert.equal((await prodCall(path,'POST',body)).status,404);assert(!calls.includes('uat_workflow_command'));
   enabled=true;
-  const context=await (await call('/api/workflows/context','GET',undefined,env)).json();assert.equal(context.final_parallel_launch,true);
-  assert.equal((await call(path,'POST',body,env)).status,200);assert.equal(calls.at(-1),'uat_workflow_command');
+  const context=await (await prodCall('/api/workflows/context')).json();assert.equal(context.final_parallel_launch,true);
+  assert.equal((await prodCall(path,'POST',body)).status,200);assert.equal(calls.at(-1),'uat_workflow_command');
 });

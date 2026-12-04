@@ -110,9 +110,16 @@ export function createHubSso({env,store,verify,fetchImpl,now=()=>Date.now(),stor
     await storage(()=>obj(handle).deleteSession());
     const headers=new Headers({'content-type':'application/json','cache-control':'no-store'});
     headers.append('set-cookie',cookieHeader(sessionName,'','/','Strict',0));
+    headers.append('set-cookie',cookieHeader('__Host-pl_reauth','','/','Strict',0));
     headers.append('set-cookie',cookieHeader(transactionName,'','/auth/sso/callback','None',0));
     headers.append('set-cookie',cookieHeader('__Host-hamhang_session','','/','Lax',0));
-    return new Response('{"ok":true}',{headers});
+    return new Response('{"ok":true,"returnTo":"/auth/sso/return"}',{headers});
   }
-  return {begin,callback,current,continue:proceed,end,hasSession:request=>cookieParts(request,sessionName).length>0};
+  function returnToHub(request) {
+    const url=new URL(request.url);
+    if(request.method!=='GET'||!atSource(request)||url.pathname!=='/auth/sso/return') fail(405);
+    if(url.search) fail(400);
+    return new Response(null,{status:303,headers:{location:hub+'/', 'cache-control':'no-store','referrer-policy':'no-referrer'}});
+  }
+  return {begin,callback,current,continue:proceed,end,returnToHub,hasSession:request=>cookieParts(request,sessionName).length>0};
 }

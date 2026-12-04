@@ -567,8 +567,7 @@
   logout.addEventListener('click', async () => {
     logout.disabled = true;
     try {
-      await uatRequest('/logout', 'POST');
-      location.replace('/');
+      await uatLogout();
     } catch (error) {
       updateMessage(error.message, true);
       logout.disabled = false;

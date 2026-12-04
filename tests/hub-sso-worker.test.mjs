@@ -73,10 +73,10 @@ test('callback is one-use and source logout clears only source session',async t=
   assert.equal((await h.call('/api/workflows/context',{headers:{cookie:s.session}})).status,401);
 });
 
-test('native login cannot silently replace or mix an existing SSO identity',async t=>{
+test('native login is unavailable and cannot replace an existing SSO identity',async t=>{
   const h=harness(t),s=await enter(h);
   const response=await h.call('/api/login',{method:'POST',headers:{origin:source,cookie:s.session,'content-type':'application/json'},body:'{}'});
-  assert.equal(response.status,409);
+  assert.equal(response.status,404);
   assert.equal((await h.call('/api/workflows/context',{headers:{cookie:s.session}})).status,200);
 });
 
@@ -94,31 +94,28 @@ test('SSO does not open a socket that could outlive revocation',async t=>{
   assert.equal((await h.call('/api/sync',{headers:{cookie:s.session,origin:source,upgrade:'websocket'}})).status,401);
 });
 
-test('an unusable SSO session is retired before a fresh native login attempt',async t=>{
+test('an unusable SSO session never enables a native login',async t=>{
   const h=harness(t),s=await enter(h);h.revoke();
   const login=origin=>h.call('/api/login',{method:'POST',headers:{origin,cookie:s.session+'; __Host-hamhang_session=old.native.token','content-type':'application/json'},body:JSON.stringify({identifier:'person@example.test',password:'synthetic-password'})});
-  assert.equal((await login('https://untrusted.example.test')).status,403);
-  const retired=await login(source);assert.equal(retired.status,401);
-  assert.match(cookie(retired,'__Host-pl_sso'),/^__Host-pl_sso=$/);
-  assert.match(cookie(retired,'__Host-hamhang_session'),/^__Host-hamhang_session=$/);
-  assert.match(retired.headers.get('set-cookie'),/Max-Age=0/);
+  assert.equal((await login('https://untrusted.example.test')).status,404);
+  const retired=await login(source);assert.equal(retired.status,404);
+  assert.equal(retired.headers.has('set-cookie'),false);
   assert.equal(h.calls.filter(path=>path==='/auth/v1/token').length,0);
-  assert.equal((await h.call('/api/login',{method:'POST',headers:{origin:source,'content-type':'application/json'},body:JSON.stringify({identifier:'person@example.test',password:'synthetic-password'})})).status,200);
-  assert.equal(h.calls.filter(path=>path==='/auth/v1/token').length,1);
+  assert.equal((await h.call('/api/login',{method:'POST',headers:{origin:source,'content-type':'application/json'},body:JSON.stringify({identifier:'person@example.test',password:'synthetic-password'})})).status,404);
+  assert.equal(h.calls.filter(path=>path==='/auth/v1/token').length,0);
 });
 
 test('malformed or duplicate SSO login cookies fail closed without forwarding credentials',async t=>{
   const h=harness(t);
   for (const cookies of ['__Host-pl_sso=bad','__Host-pl_sso=bad; __Host-pl_sso=other']) {
     const response=await h.call('/api/login',{method:'POST',headers:{origin:source,cookie:cookies,'content-type':'application/json'},body:JSON.stringify({identifier:'person@example.test',password:'synthetic-password'})});
-    assert.equal(response.status,401);assert.equal(response.headers.has('set-cookie'),false);
+    assert.equal(response.status,404);assert.equal(response.headers.has('set-cookie'),false);
   }
   assert.equal(h.calls.filter(path=>path==='/auth/v1/token').length,0);
 });
 
-test('native login does not clear SSO on authority outage, denial or failed local retirement',async t=>{
+test('disabled native login does not clear SSO on authority outage or denial',async t=>{
   const h=harness(t),s=await enter(h),login=()=>h.call('/api/login',{method:'POST',headers:{origin:source,cookie:s.session,'content-type':'application/json'},body:'{}'});
-  h.deny();const denied=await login();assert.equal(denied.status,403);assert.equal(denied.headers.has('set-cookie'),false);
-  const h2=harness(t),s2=await enter(h2);h2.outage();const unavailable=await h2.call('/api/login',{method:'POST',headers:{origin:source,cookie:s2.session,'content-type':'application/json'},body:'{}'});assert.equal(unavailable.status,503);assert.equal(unavailable.headers.has('set-cookie'),false);
-  const h3=harness(t),s3=await enter(h3);h3.revoke();h3.env.PLANNER_SYNC.failDelete();const failure=await h3.call('/api/login',{method:'POST',headers:{origin:source,cookie:s3.session,'content-type':'application/json'},body:'{}'});assert.equal(failure.status,503);assert.equal(failure.headers.has('set-cookie'),false);
+  h.deny();const denied=await login();assert.equal(denied.status,404);assert.equal(denied.headers.has('set-cookie'),false);
+  const h2=harness(t),s2=await enter(h2);h2.outage();const unavailable=await h2.call('/api/login',{method:'POST',headers:{origin:source,cookie:s2.session,'content-type':'application/json'},body:'{}'});assert.equal(unavailable.status,404);assert.equal(unavailable.headers.has('set-cookie'),false);
 });

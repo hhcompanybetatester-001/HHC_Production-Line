@@ -45,6 +45,6 @@ test('Review retains poster and playback access while unrelated documents and sc
 test('an invalid configured origin and a Production homepage cannot enable LAN connections', async () => {
   const badConfig = await policy('/workflows.html', { REVIEW_MEDIA_AGENT_ORIGIN: media + '/unexpected' });
   assert.deepEqual(badConfig['connect-src'], ["'self'", 'wss://uat.example.test']);
-  const prod = await policy('/', { APP_ENV: 'PROD', ASSETS: { fetch: () => new Response(null) } });
+  const prod = await policy('/style.css', { APP_ENV: 'PROD', APP_MODULES: 'planner', ASSETS: { fetch: () => new Response(null) } });
   assert.deepEqual(prod['connect-src'], ["'self'", 'wss://uat.example.test']);
 });

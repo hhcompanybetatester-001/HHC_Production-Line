@@ -405,8 +405,7 @@ async function logoutPlanner() {
   header.inert = true;
   workspace.inert = true;
   try {
-    await uatRequest('/logout', 'POST');
-    location.replace('/');
+    await uatLogout();
   } catch (error) {
     showPlannerStatus('ออกจากระบบไม่สำเร็จ', error.message);
     header.inert = false;

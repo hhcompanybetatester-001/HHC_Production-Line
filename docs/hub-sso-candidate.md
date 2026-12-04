@@ -29,17 +29,20 @@ returns 404; invalid session, native denial, and unavailable source return 401,
 issuer and audience, the registered destination, central caller binding, and
 `production.view`; none is asserted by this source capability.
 
-Source logout invalidates only the PL session. Hub global logout, issuer family
-revocation, the actual identity-to-employee mapping and native signed end to
-end remain independent integration gates. A broker/store failure denies access.
+Source logout invalidates only the PL handle, then returns to the configured Hub;
+it does not sign out the Hub. Hub global logout, issuer family revocation, the
+actual identity-to-employee mapping and native signed end to end remain
+independent integration gates. A broker/store failure denies access.
 Existing SSO sessions cannot open the long-lived `/api/sync` socket because its
 messages cannot yet be checked against revoked Hub sessions; the existing
-HTTP polling fallback remains available. Native non-SSO behavior is unchanged.
-The source refuses a native login while a usable SSO session is present. If
-the session is no longer usable, it first retires the source handle, expires
-the cookie and asks for a fresh login; it does not forward the first attempt's
-credentials. Malformed or duplicate cookies, authority outages, and failed
-retirement remain fail-closed without automatic cookie clearing.
+HTTP polling fallback remains available. In Planner SSO mode, source pages and
+protected APIs do not fall back to a native PL session or password login. A
+missing/expired source session returns through the Hub. Per-tab and host-only
+short-lived retry guards limit automatic retries; neither is authorization.
+Malformed/duplicate retry guards, authority denials and outages fail closed.
+Production with unsupported modules or disabled SSO is unavailable rather than
+showing a separate login. Standalone UAT without SSO retains its native login;
+network failures show a status rather than a credential form in either mode.
 
 Local component tests use synthetic broker/issuer responses. A native SQL
 fixture can separately exercise source workflow authorization with synthetic

@@ -53,12 +53,12 @@ test('workflow routes authenticate, use actor RPCs and require an explicit Produ
  assert.equal((await request('/api/workflows/'+project+'/commands','POST',command,{}, {...baseHeaders,origin:'https://other.test'})).status,403);
  for(const path of ['/api/workflows','/api/workflows/context','/workflows.html','/workflows.js','/workflows.css','/workflow-inbox.js'])assert.equal((await request(path,'GET',undefined,{APP_ENV:'PROD'},{})).status,404,path);
  assert.equal(calls.length,count);
- assert.equal((await request('/api/workflows/context','GET',undefined,{APP_ENV:'PROD',WORKFLOWS_ENABLED:'true'})).status,200);
- assert.equal(calls.at(-1).name,'uat_workflow_context');
+ // A production deployment without Hub SSO cannot use the old UAT cookie.
+ assert.equal((await request('/api/workflows/context','GET',undefined,{APP_ENV:'PROD',WORKFLOWS_ENABLED:'true'})).status,503);
  const beforeReviewVideo=calls.length;
  assert.equal((await request('/api/workflows/preview','POST',{config:{stages:[{review_video:true}]}},{
   APP_ENV:'PROD',WORKFLOWS_ENABLED:'true',REVIEW_ENABLED:'false'
- })).status,400);
+ })).status,503);
  assert.equal(calls.length,beforeReviewVideo);
 });
 
