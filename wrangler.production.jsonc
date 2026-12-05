@@ -8,6 +8,7 @@
   "upload_source_maps": true,
   "workers_dev": true,
   "preview_urls": false,
+  "services": [{ "binding": "HUB_SSO_SERVICE", "service": "hhc-hamhang-hub" }],
   "secrets": {
     "required": ["SUPABASE_PUBLISHABLE_KEY", "HUB_SSO_CLIENT_SECRET"]
   },

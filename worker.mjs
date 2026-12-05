@@ -258,7 +258,9 @@ async function withSyntheticLease(local, operation) {
 
 function configuredHubSso(env, local) {
   return createHubSso({ env, local, store: env.PLANNER_SYNC,
-    ...(env.APP_ENV === 'UAT' ? { fetchImpl: fetch } : {}),
+    ...(env.HUB_SSO_SERVICE
+      ? { fetchImpl: (input, init) => env.HUB_SSO_SERVICE.fetch(input, init) }
+      : env.APP_ENV === 'UAT' ? { fetchImpl: fetch } : {}),
     verify: async (token, subject) => {
       const profile = await rpc(env, token, 'profile');
       if (typeof profile?.user_id !== 'string' || profile.user_id.toLowerCase() !== subject.toLowerCase()) {
