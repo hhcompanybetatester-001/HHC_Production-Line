@@ -132,3 +132,13 @@
   .task-description-block, .task-information, .task-resources { padding: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { .task-home-page * { scroll-behavior: auto !important; transition: none !important; } }
+
+@media screen {
+  .task-home-page .workspace-main { margin-block: 24px 48px; }
+  .task-home-page .task-board { gap: 24px; }
+  .task-home-page .task-detail { gap: 24px; }
+  .task-home-page .task-detail-main, .task-home-page .task-context, .task-home-page .task-personal-status { border-radius: 14px; }
+  .task-home-page .task-choice-description { display: block; overflow: visible; -webkit-line-clamp: unset; }
+  .task-home-page .task-reference { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+  .task-home-page button:focus-visible, .task-home-page a:focus-visible, .task-home-page input:focus-visible, .task-home-page select:focus-visible, .task-home-page textarea:focus-visible { outline: 3px solid var(--task-focus); outline-offset: 3px; }
+}

@@ -1,3 +1,5 @@
+import { googleToken, reviewDrive } from './review-drive.mjs';
+import { previewQueue } from './review-preview.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import { rename, rm, stat } from 'node:fs/promises';
@@ -97,8 +99,8 @@ export function validateMediaProbe(value) {
   };
 }
 
-async function ffprobe(path, executable = 'ffprobe') {
-  const child = spawn(executable, ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', path], {
+export async function ffprobe(path, executable = 'ffprobe') {
+  const child = spawn(executable, ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_format', '-show_streams', '-of', 'json', path], {
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   let output = '';
@@ -112,7 +114,7 @@ async function ffprobe(path, executable = 'ffprobe') {
   return JSON.parse(output);
 }
 
-async function makePoster(input, output, executable = 'ffmpeg') {
+export async function makePoster(input, output, executable = 'ffmpeg') {
   const child = spawn(executable, ['-y', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
     '-i', input, '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=min(640\\,iw):min(640\\,ih):force_original_aspect_ratio=decrease',
     '-c:v', 'mjpeg', '-threads', '1', '-f', 'image2', '-update', '1', output], {
@@ -148,7 +150,7 @@ async function streamUpload(body, path, maximum) {
   return { byteSize, sha256: hash.digest('hex') };
 }
 
-function parseRange(value, size) {
+export function parseRange(value, size) {
   if (!value) return null;
   if (value.includes(',')) return false;
   const match = /^bytes=(\d*)-(\d*)$/.exec(value);
@@ -182,7 +184,45 @@ export async function createMediaAgent(options) {
   const clock = options.now ?? (() => Math.floor(Date.now() / 1000));
   const fetcher = options.fetch ?? fetch;
   const inspect = options.probe ?? (path => ffprobe(path, options.ffprobePath));
+  const previews = previewQueue(store,async path=>validateMediaProbe(await ffprobe(path,options.ffprobePath)),
+    options.drive?.cloudPreview ? {...options,fastPreview:false} : options);
   const playbackSessions = new Map();
+  const drive = options.drive;
+  let mirror = Promise.resolve();
+  const copying = new Set();
+  function syncCopies(id) {
+    if (!drive || copying.has(id)) return;
+    copying.add(id);
+    mirror = mirror.then(async()=>{
+      const copy = async kind=>{
+        const item = await store.get(id);
+        if(item?.state !== 'committed') return;
+        const lite = kind==='preview';
+        if((lite && (!item.preview || item.drivePreview)) || (!lite && item.driveSource)) return;
+        const ref = await drive.save({artifact:id,kind,path:lite?store.previewPath(id):store.mediaPath(id),
+          size:lite?item.preview.size:item.byte_size,sha:lite?null:item.sha256});
+        await store.exclusive(id,async()=>{
+          const current=await store.get(id);
+          if(current.state!=='committed' || current.sha256!==item.sha256) throw new Error('media_changed');
+          if(!lite && drive.cloudPreview) {
+            const {source,preview}=ref;
+            if(source?.sha!==current.sha256 || source.size!==current.byte_size ||
+              (preview && (preview.size>=source.size || preview.size<=0)))throw Error('cloud_response_invalid');
+            await store.update(id,{driveSource:source,drivePreview:preview??null,previewSkipped:!preview,
+              preview:preview?{size:preview.size,width:ref.width,height:ref.height,version:crypto.randomUUID()}:null,
+              driveRetryAt:null,driveAttempts:0});
+          } else await store.update(id,{[lite?'drivePreview':'driveSource']:ref,driveRetryAt:null,driveAttempts:0});
+        });
+      };
+      await copy('source');
+      await copy('preview');
+    }).catch(async()=>{
+      const item = await store.get(id);
+      const attempts = (item?.driveAttempts||0)+1;
+      await store.update(id,{driveRetryAt:clock()+Math.min(3600,30*2**Math.min(attempts,7)),driveAttempts:attempts});
+      console.warn('Review Drive sync pending. Check service account and folder access.');
+    }).catch(()=>console.warn('Review Drive registry unavailable')).finally(()=>copying.delete(id));
+  }
   let generatingPoster = false;
   let server;
   let listeningReady = false;
@@ -210,7 +250,11 @@ export async function createMediaAgent(options) {
       await store.removeBytes(record.artifact_id);
       return store.update(record.artifact_id, { state: 'deleted' });
     }
-    return store.update(record.artifact_id, { state: 'committed', acknowledgement, committed_at: body.committed_at });
+    const committed = await store.update(record.artifact_id, { state: 'committed', acknowledgement, committed_at: body.committed_at });
+    previews.enqueue(record.artifact_id);
+    if (record.driveEnabled) syncCopies(record.artifact_id);
+    if (drive && record.driveEnabled) previews.idle().then(()=>syncCopies(record.artifact_id));
+    return committed;
   }
 
   async function commit(record) {
@@ -236,6 +280,7 @@ export async function createMediaAgent(options) {
       const temporaryPath = store.temporaryPath(artifactId);
       const receiving = {
         artifact_id: artifactId, state: 'receiving', project_id: claims.project_id, stage_id: claims.stage_id,
+        preview:null, previewSkipped:false, driveEnabled:Boolean(drive), driveSource:null, drivePreview:null, driveRetryAt:null, driveAttempts:0,
         scope: null, reserved_expires_at: claims.exp, created_at: clock(),
         byte_size: null, sha256: null, probe: null, commit_id: null, commit_envelope: null,
         acknowledgement: null, committed_at: null, deleted_at: null, failure: null,
@@ -317,11 +362,14 @@ export async function createMediaAgent(options) {
     });
   }
 
-  async function read(request, artifactId) {
+  async function read(request, artifactId, previewVersion = null) {
     const claims = await authenticate(request, artifactId);
     if (!['stream', 'download'].includes(claims.action)) fail(403, 'media_action_forbidden');
     const record = await authorizedMedia(artifactId, claims);
-    const etag = `"${record.sha256}"`;
+    const preview = claims.action === 'stream' && previewVersion && record.preview?.version === previewVersion;
+    const file = preview ? store.previewPath(artifactId) : store.mediaPath(artifactId);
+    if (preview) record.byte_size = record.preview.size;
+    const etag = preview ? `"preview-${previewVersion}"` : `"${record.sha256}"`;
     let range = request.headers.get('if-range') && request.headers.get('if-range') !== etag ? null : parseRange(request.headers.get('range'), record.byte_size);
     if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${record.byte_size}`, ...cors(options, request) } });
     const start = range?.start ?? 0;
@@ -337,7 +385,14 @@ export async function createMediaAgent(options) {
     if (range) headers['content-range'] = `bytes ${start}-${end}/${record.byte_size}`;
     const status = range ? 206 : 200;
     if (request.method === 'HEAD') return new Response(null, { status, headers });
-    return new Response(Readable.toWeb(createReadStream(store.mediaPath(artifactId), { start, end })), { status, headers });
+    const ref = preview ? record.drivePreview : record.driveSource;
+    const local = (await stat(file).catch(()=>null))?.size === record.byte_size;
+    if (drive && ref && (!local || options.driveReadThrough)) {
+      try { return new Response(await drive.read(ref,start,end), {status,headers}); }
+      catch { if (!local || options.driveReadThrough) fail(503,'drive_read_failed'); }
+    }
+    if (!local) fail(503,'media_unavailable');
+    return new Response(Readable.toWeb(createReadStream(file, { start, end })), { status, headers });
   }
 
   async function remove(request, artifactId) {
@@ -348,6 +403,9 @@ export async function createMediaAgent(options) {
       if (record.state !== 'committed' || record.sha256 !== claims.sha256 || record.project_id !== claims.project_id || record.stage_id !== claims.stage_id) {
         fail(403, 'media_delete_forbidden');
       }
+      // Do not acknowledge a deletion while an external copy still exists.
+      if (copying.has(artifactId) || record.driveSource || record.drivePreview || record.driveRetryAt)
+        fail(409,'drive_retention_review_required');
       await store.update(artifactId, { state: 'deleting' });
       await store.removeBytes(artifactId);
       await store.update(artifactId, { state: 'deleted', deleted_at: clock() });
@@ -378,9 +436,9 @@ export async function createMediaAgent(options) {
         }
         const headers = new Headers({ authorization: `Bearer ${session.ticket}`, origin: options.workerOrigin });
         for (const name of ['range', 'if-range']) if (request.headers.has(name)) headers.set(name, request.headers.get(name));
-        return read(new Request(options.advertisedOrigin + '/v1/media/' + session.artifact_id, {
+        return await read(new Request(options.advertisedOrigin + '/v1/media/' + session.artifact_id, {
           method: request.method, headers,
-        }), session.artifact_id);
+        }), session.artifact_id, session.previewVersion);
       }
       const exchange = /^\/v1\/media\/([^/]+)\/session$/.exec(url.pathname);
       if (exchange && request.method === 'POST' && uuid.test(exchange[1])) {
@@ -395,7 +453,16 @@ export async function createMediaAgent(options) {
         if (playbackSessions.size >= 2048) fail(503, 'media_sessions_busy');
         const opaque = randomBytes(32).toString('base64url');
         const expiresAt = Math.min(claims.exp, clock() + 5 * 60);
-        playbackSessions.set(opaque, { artifact_id: artifactId, ticket: authorization.slice(7), expires_at: expiresAt });
+        // Pin a single representation for every range in this session, including seeks.
+        let previewVersion = null;
+        if (options.fastPreview && claims.action === 'stream' && url.searchParams.get('quality') !== 'original') {
+          const item = await store.get(artifactId);
+          const metadata = item?.preview;
+          if (metadata && ((drive && item.drivePreview?.size === metadata.size) ||
+              (await stat(store.previewPath(artifactId)).catch(()=>null))?.size === metadata.size))
+            previewVersion = metadata.version;
+        }
+        playbackSessions.set(opaque, { previewVersion, artifact_id: artifactId, ticket: authorization.slice(7), expires_at: expiresAt });
         return json({ url: options.advertisedOrigin + '/v1/playback/' + opaque, expires_at: expiresAt }, 201, cors(options, request));
       }
       const poster = /^\/v1\/artifacts\/([^/]+)\/poster$/.exec(url.pathname);
@@ -418,6 +485,13 @@ export async function createMediaAgent(options) {
 
   async function retryPending({ recoverInterrupted = false } = {}) {
     const records = await store.list();
+    if (recoverInterrupted) for (const item of records) {
+      if (item.state === 'committed' && !item.preview && !item.previewSkipped) previews.enqueue(item.artifact_id);
+    }
+    if (drive) for (const item of records) {
+      if (item.state==='committed' && item.driveEnabled && (!item.driveSource || (item.preview && !item.drivePreview)) &&
+          (!item.driveRetryAt || item.driveRetryAt<=clock())) syncCopies(item.artifact_id);
+    }
     const results = [];
     for (const record of recoverInterrupted ? records.filter(item => ['receiving', 'inspecting', 'deleting', 'expired'].includes(item.state)) : []) {
       try {
@@ -440,6 +514,8 @@ export async function createMediaAgent(options) {
   }
 
   async function close() {
+    await previews.idle();
+    await mirror;
     if (!server) return;
     await new Promise(resolve => server.close(resolve));
     server = undefined;
@@ -476,7 +552,7 @@ export async function createMediaAgent(options) {
     });
   }
 
-  return { store, handle, retryPending, listen, close };
+  return { store, handle, retryPending, listen, close, previewsReady: previews.idle, driveReady: async()=>{ await previews.idle();await mirror; } };
 }
 
 export async function pipeAgentResponse(outgoing, response) {
@@ -490,11 +566,21 @@ async function main() {
     'REVIEW_MEDIA_TICKET_KEY', 'REVIEW_AGENT_MESSAGE_KEY', 'REVIEW_MEDIA_TLS_KEY', 'REVIEW_MEDIA_TLS_CERT'];
   for (const name of required) if (!process.env[name]) throw new Error(`missing_${name.toLowerCase()}`);
   const origin = new URL(process.env.REVIEW_MEDIA_AGENT_ORIGIN);
+  // Read from the private key store without passing the JSON to FFmpeg or FFprobe.
+  const keyPath = process.env.REVIEW_GOOGLE_DRIVE_SA_JSON_FILE;
+  const credentials = process.env.REVIEW_DRIVE_FOLDER_ID && keyPath
+    ? readFileSync(keyPath, 'utf8') : process.env.REVIEW_GOOGLE_DRIVE_SA_JSON;
+  delete process.env.REVIEW_GOOGLE_DRIVE_SA_JSON;
+  delete process.env.REVIEW_GOOGLE_DRIVE_SA_JSON_FILE;
   const agent = await createMediaAgent({
     bindHost: process.env.REVIEW_MEDIA_BIND_HOST ?? '0.0.0.0', port: Number(origin.port || 443),
     advertisedOrigin: origin.origin, dataDirectory: process.env.REVIEW_MEDIA_DATA_DIR,
     workerOrigin: new URL(process.env.REVIEW_WORKER_ORIGIN).origin,
     ticketSecret: process.env.REVIEW_MEDIA_TICKET_KEY, agentMessageSecret: process.env.REVIEW_AGENT_MESSAGE_KEY,
+    drive: process.env.REVIEW_DRIVE_FOLDER_ID ? reviewDrive(process.env.REVIEW_DRIVE_FOLDER_ID,
+      googleToken(credentials)) : undefined,
+    driveReadThrough: process.env.REVIEW_DRIVE_VERIFY_READ === 'true',
+    fastPreview: process.env.REVIEW_FAST_PREVIEW !== 'false',
     ffprobePath: process.env.FFPROBE_PATH ?? 'ffprobe',
     ffmpegPath: process.env.FFMPEG_PATH ?? 'ffmpeg',
   });

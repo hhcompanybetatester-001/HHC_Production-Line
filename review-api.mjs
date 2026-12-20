@@ -122,14 +122,15 @@ function database(env, actorToken) {
   const authorization = 'Bearer ' + (actorToken || env.SUPABASE_PUBLISHABLE_KEY);
   const call = async (path, options = {}, timeout = 20_000) => fetch(new URL(path, env.SUPABASE_URL), {
     ...options,
-    headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, authorization, ...options.headers },
+    headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, ...(actorToken || env.PL_CENTRAL_REVIEW !== true ? {authorization} : {}), ...options.headers },
     redirect: 'manual',
     signal: AbortSignal.timeout(timeout),
   });
   return {
     call,
     async rpc(name, payload = {}, { workflow = false, headers = {} } = {}) {
-      const response = await call('/rest/v1/rpc/' + (workflow ? 'uat_workflow_' : 'uat_review_') + name, {
+      const lab = env.APP_ENV === 'UAT' && env.PL_CENTRAL_REVIEW === true;
+      const response = await call('/rest/v1/rpc/' + (lab ? 'hhc_pl_lab_' : '') + (workflow ? 'uat_workflow_' : 'uat_review_') + name, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...headers },
         body: JSON.stringify(payload),

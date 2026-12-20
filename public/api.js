@@ -54,7 +54,7 @@ const uatErrors = {
   review_not_found: 'ไม่พบรีวิวหรือไฟล์นี้',
   review_conflict: 'ข้อมูลรีวิวเปลี่ยนแล้ว กรุณาโหลดข้อมูลล่าสุด',
   review_unavailable: 'ระบบรีวิวไม่พร้อมใช้งาน กรุณาลองใหม่',
-  media_not_configured: 'ยังไม่ได้เชื่อมต่อ LAN Media Agent'
+  media_not_configured: 'ยังไม่ได้เชื่อมต่อบริการวิดีโอ'
 };
 
 window.uatRequest = async function uatRequest(path, method = 'GET', data, options = {}) {

@@ -1,0 +1,11 @@
+**
+!review-media-agent-store.mjs
+!review-media-protocol.mjs
+!tools/
+tools/**
+!tools/review-media-agent.mjs
+!tools/review-preview.mjs
+!tools/review-drive.mjs
+!tools/review-cloud-job.mjs
+!tools/review-cloud-service.mjs
+!tools/review-cloud.Dockerfile

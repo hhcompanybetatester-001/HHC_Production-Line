@@ -5,6 +5,9 @@ import { access, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { join } from 'node:path';
+import { frozenPackage, useReleaseHistory } from './release-fixture.mjs';
+useReleaseHistory();
 
 const execute = promisify(execFile);
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -120,7 +123,8 @@ test('installed production prefix keeps the frozen phase 1-44 identities', async
 });
 
 test('read-only production verifier checks the committed package without rebuilding it', async () => {
-  const tool = fileURLToPath(new URL('../tools/verify-production-release.mjs', import.meta.url));
+  const root = await frozenPackage();
+  const tool = join(root, 'tools/verify-production-release.mjs');
   await access(tool);
   const before = await execute('git', ['status', '--porcelain=v1'], { cwd: root });
   const result = await execute(process.execPath, [tool], { cwd: root, maxBuffer: 32 * 1024 * 1024 });
@@ -130,5 +134,7 @@ test('read-only production verifier checks the committed package without rebuild
   assert.equal(report.ok, true);
   assert.match(report.sourceBaseline, /^[0-9a-f]{40}$/);
   assert.equal(report.sourceArchiveSha256.length, 64);
+  assert.equal(report.migrations, 46);
+  assert.equal(report.sourceBaseline, JSON.parse(await read('release/production/generated/manifest.json')).sourceBaseline);
 });
 

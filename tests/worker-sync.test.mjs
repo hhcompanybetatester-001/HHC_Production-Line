@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import worker from '../worker.mjs';
+import {syncHub} from '../sync-notifications.mjs';
 
 const origin = 'https://uat.example.test';
 const actor = '11111111-1111-4111-8111-111111111111';
@@ -139,8 +140,14 @@ test('logout only disconnects verified session; access changes close target user
 test('push room separates environment and fallback works without a binding', async t => {
   const s = setup(t);
   s.env.APP_ENV = 'PROD';
+  // A local session must not grant access when production Hub SSO is absent.
+  assert.equal((await s.send('/api/sync', 'GET', undefined, { upgrade: 'websocket' })).status, 503);
+  assert.equal(s.rooms.length, 0);
+  syncHub(s.env);
+  assert.equal(s.rooms.shift(), 'hamhang:PROD:project.example.test');
+  s.env.APP_ENV = 'UAT';
   await s.send('/api/sync', 'GET', undefined, { upgrade: 'websocket' });
-  assert.equal(s.rooms[0], 'hamhang:PROD:project.example.test');
+  assert.equal(s.rooms[0], 'hamhang:UAT:project.example.test');
   delete s.env.PLANNER_SYNC;
   assert.equal((await s.send('/api/sync', 'GET', undefined, { upgrade: 'websocket' })).status, 503);
   assert.equal((await s.send('/api/planner', 'PUT', { version: 1, tab: 'w', changes: {} })).status, 200);

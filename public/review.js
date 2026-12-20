@@ -70,10 +70,11 @@ function updatePlayback() {
   timeline.setAttribute('aria-valuemax', String(Math.max(0, frameForMilliseconds(duration, probe()))));
   timeline.setAttribute('aria-valuenow', String(frame));
   timeline.setAttribute('aria-valuetext', code);
-  stage.dataset.playing = String(!video.paused);
-  const symbol = video.paused ? '▶' : '❚❚';
+  const playing = !video.paused || waitingForCompare;
+  stage.dataset.playing = String(playing);
+  const symbol = playing ? '❚❚' : '▶';
   byId('review-play').textContent = symbol;
-  byId('review-play').setAttribute('aria-label', video.paused ? 'เล่นวิดีโอ' : 'หยุดวิดีโอ');
+  byId('review-play').setAttribute('aria-label', playing ? 'หยุดวิดีโอ' : 'เล่นวิดีโอ');
 }
 
 function seekFromTimeline(event) {
@@ -238,7 +239,7 @@ function renderDecision() {
   footer.hidden = !model?.capabilities?.decide || !model.decision;
   if (footer.hidden) return;
   const count = Number(model.decision.blocking_count ?? 0);
-  byId('review-blocking-count').textContent = count ? `เหลือ ${count} blocking comments` : 'ไม่มี blocking comment ค้าง';
+  byId('review-blocking-count').textContent = count ? `เหลือ ${count} จุดที่ต้องแก้ก่อนอนุมัติ` : 'ไม่มีจุดที่ต้องแก้ค้างอยู่';
   byId('review-approve').disabled = mutating || count > 0;
   const selected = byId('review-return-root').value;
   const options = [new Option('เลือกคอมเมนต์', ''), ...model.roots.filter(root => !root.deleted_at)
@@ -250,17 +251,184 @@ function renderDecision() {
 function render() {
   byId('review-title').textContent = model.scope.media.filename;
   byId('review-project').textContent = `Project ${model.scope.project_id.slice(0, 8)} · Stage ${model.scope.stage_id.slice(0, 8)}`;
-  byId('review-revision-select').innerHTML = `<option>ฉบับ ${model.scope.revision_number}</option>`;
+  if (!byId('review-revision-select').dataset.loaded) byId('review-revision-select').innerHTML = `<option>ฉบับ ${model.scope.revision_number}</option>`;
   byId('review-back').href = '/workflows.html?project=' + encodeURIComponent(model.scope.project_id);
   renderComments(); renderMarkers(); renderAnnotation(); renderFields(); updatePlayback();
 }
+
+async function loadRevisions(scope) {
+  const detail = await request('/workflows/' + encodeURIComponent(scope.project_id));
+  if (detail.id !== scope.project_id || model.scope.id !== scope.id) return;
+  const submissions = detail.runtime?.stages?.find(item => item.id === scope.stage_id)?.submissions;
+  if (!Array.isArray(submissions)) return;
+  const revisions = submissions.filter(item => uuid.test(item.id) && uuid.test(item.review_artifact_id) &&
+    item.artifact_ids?.includes(item.review_artifact_id) && Number.isSafeInteger(item.revision));
+  if (!revisions.some(item => item.id === scope.submission_id && item.review_artifact_id === scope.artifact_id) || revisions.length < 2) return;
+  const main = byId('review-revision-select');
+  const other = byId('review-compare-select');
+  main.replaceChildren();
+  other.replaceChildren(new Option('เลือกฉบับเพื่อเทียบ', ''));
+  for (const item of revisions.slice().reverse()) {
+    const url = new URL('/review.html', location.origin);
+    url.search = new URLSearchParams({project:scope.project_id, stage:scope.stage_id, submission:item.id, artifact:item.review_artifact_id});
+    const current = item.id === scope.submission_id;
+    const title = 'ฉบับที่ ' + item.revision;
+    main.add(new Option(title, url.href, current, current));
+    if (!current) other.add(new Option(title, url.href));
+  }
+  main.disabled = false;
+  main.dataset.loaded = 'true';
+  main.onchange = () => {
+    if (main.value) location.assign(main.value);
+  };
+  other.hidden = false;
+  const link = byId('review-compare-link');
+  link.closest('label').hidden = true;
+  byId('review-compare-form').querySelector('button[type=submit]').hidden = true;
+  other.onchange = () => {
+    if (!other.value) { byId('review-compare-close').click(); return; }
+    byId('review-compare-link').value = other.value;
+    byId('review-compare-form').requestSubmit();
+  };
+}
+
+let compareGeneration = 0;
+let compareTimer;
+let lastCompareSeek = null;
+let waitingForCompare = false;
+let compareLabel = '';
+const compareVideo = byId('review-compare-video');
+function cancelCompareWait() {
+  if (!waitingForCompare) return;
+  waitingForCompare = false;
+  byId('review-compare-status').textContent = compareLabel;
+  updatePlayback();
+}
+function togglePlayback() {
+  if (waitingForCompare) return cancelCompareWait();
+  if (video.paused) video.play().catch(error => {
+    if (error.name !== 'AbortError') showError(error);
+  });
+  else video.pause();
+}
+function closeCompare() {
+  cancelCompareWait();
+  const picker = byId('review-compare-select');
+  if (picker) picker.value = '';
+  compareGeneration++;
+  clearTimeout(compareTimer);
+  compareVideo.pause(); compareVideo.removeAttribute('src'); compareVideo.load(); compareVideo.hidden = true;
+}
+function syncCompare() {
+  if (compareVideo.hidden) return;
+  const duration = compareVideo.duration;
+  const atEnd = Number.isFinite(duration) && video.currentTime >= duration;
+  if (!video.paused && !video.seeking && video.readyState >= 3 && !atEnd && compareVideo.readyState < 3) {
+    waitingForCompare = true;
+    video.pause();
+    compareVideo.pause();
+    byId('review-compare-status').textContent = 'กำลังรอฉบับเปรียบเทียบ กดหยุดเพื่อยกเลิกการเล่นต่อ';
+  }
+  if (compareVideo.readyState < 1) { lastCompareSeek = null; return; }
+  const time = Number.isFinite(duration) ? Math.min(video.currentTime, duration) : video.currentTime;
+  const drift = time - compareVideo.currentTime;
+  const error = Math.abs(drift);
+  const buffering = video.readyState < 3 || video.seeking;
+  const seek = video.paused || buffering || error > 0.10;
+  // Browsers can snap a seek to frame zero. Retrying the same position
+  // on every canplay restarts seeking and prevents the pair from resuming.
+  if (!seek) lastCompareSeek = null;
+  if (seek && error > 0.001 && lastCompareSeek !== time) {
+    lastCompareSeek = time;
+    compareVideo.currentTime = time;
+  }
+  if (waitingForCompare && !video.seeking && (atEnd || (!compareVideo.seeking && compareVideo.readyState >= 3))) {
+    cancelCompareWait();
+    if (video.ended || video.error) return;
+    // Start both clocks together instead of waiting for a queued playing event.
+    if (video.paused) togglePlayback();
+    if (!video.paused && video.readyState >= 3 && !atEnd && compareVideo.paused) {
+      compareVideo.play().catch(() => {});
+    }
+    return;
+  }
+  // The muted player can correct small clock offsets without a visible keyframe jump.
+  const correction = !seek && error > 0.008 ? Math.max(-0.08, Math.min(0.08, drift * 2)) : 0;
+  const rate = video.playbackRate + correction;
+  if (compareVideo.playbackRate !== rate) compareVideo.playbackRate = rate;
+  if (video.paused || buffering || atEnd) compareVideo.pause();
+  else if (compareVideo.paused) compareVideo.play().catch(() => {});
+}
+async function openCompare(value, renew = false) {
+  if (!renew) {
+    closeCompare();
+    const picker = byId('review-compare-select');
+    if (picker) picker.value = value;
+  }
+  const generation = compareGeneration;
+  const link = new URL(value, location.href);
+  if (link.origin !== location.origin || link.pathname !== '/review.html') throw new Error('กรุณาใช้ลิงก์ตรวจวิดีโอจากระบบนี้');
+  const q = link.searchParams;
+  if (['project','submission','stage','artifact'].some(k => q.getAll(k).length !== 1 || !uuid.test(q.get(k) ?? '')) ||
+      q.get('project').toLowerCase() !== model.scope.project_id || q.get('stage').toLowerCase() !== model.scope.stage_id ||
+      q.get('submission').toLowerCase() === model.scope.submission_id) throw new Error('เลือกฉบับอื่นในโครงการและขั้นตอนเดียวกัน');
+  const params = new URLSearchParams({project:q.get('project'), submission:q.get('submission'), stage:q.get('stage'), artifact:q.get('artifact')});
+  const other = await request('/review/resolve?' + params);
+  if (generation !== compareGeneration) return;
+  if (other.scope?.project_id !== model.scope.project_id || other.scope?.stage_id !== model.scope.stage_id ||
+      other.scope?.submission_id !== q.get('submission').toLowerCase() || other.scope?.artifact_id !== q.get('artifact').toLowerCase()) throw new Error('ข้อมูลฉบับเปรียบเทียบไม่ตรงกับลิงก์');
+  const ticket = await request(`/review/scopes/${other.scope.id}/media-ticket`, 'POST', {action:'stream'});
+  if (generation !== compareGeneration) return;
+  if (ticket.artifact_id !== other.scope.artifact_id) throw new Error('ไฟล์ไม่ตรงกับฉบับที่เลือก');
+  const response = await fetch(`${ticket.agent_origin}/v1/media/${encodeURIComponent(ticket.artifact_id)}/session`, {
+    method:'POST', headers:{authorization:`Bearer ${ticket.ticket}`}, mode:'cors', cache:'no-store', redirect:'error'
+  });
+  if (!response.ok) throw new Error('เปิดวิดีโอเปรียบเทียบไม่ได้');
+  const session = await response.json();
+  if (generation !== compareGeneration) return;
+  if (typeof session.url !== 'string' || !session.url.startsWith(ticket.agent_origin + '/v1/playback/') ||
+      !Number.isSafeInteger(session.expires_at) || session.expires_at * 1000 <= Date.now()) throw new Error('สิทธิ์ดูวิดีโอไม่ถูกต้องหรือหมดอายุ');
+  const picker = byId('review-compare-select');
+  if (picker) picker.value = link.href;
+  video.preload = 'auto';
+  compareVideo.preload = 'auto';
+  lastCompareSeek = null;
+  compareVideo.src = session.url; compareVideo.hidden = false; compareVideo.load();
+  clearTimeout(compareTimer);
+  compareTimer = setTimeout(() => {
+    if (generation !== compareGeneration) return;
+    openCompare(value, true).catch(() => {
+      if (generation !== compareGeneration) return;
+      closeCompare();
+      byId('review-compare-status').textContent = 'ต่ออายุการดูไม่ได้ กรุณาเลือกฉบับอีกครั้ง';
+    });
+  }, Math.max(1000, session.expires_at * 1000 - Date.now() - 30_000));
+  compareLabel = 'กำลังเทียบกับฉบับที่ ' + other.scope.revision_number;
+  byId('review-compare-status').textContent = compareLabel;
+  syncCompare();
+}
+byId('review-compare-form').addEventListener('submit', event => {
+  event.preventDefault(); byId('review-compare-status').textContent='กำลังโหลดฉบับเปรียบเทียบ…';
+  const pending = openCompare(byId('review-compare-link').value);
+  const generation = compareGeneration;
+  pending.catch(() => { if (generation === compareGeneration) { closeCompare(); byId('review-compare-status').textContent='เปิดฉบับเปรียบเทียบไม่ได้ ตรวจสอบลิงก์และสิทธิ์ของคุณ'; } });
+});
+byId('review-compare-close').addEventListener('click', () => { closeCompare(); byId('review-compare-status').textContent='ปิดการเปรียบเทียบแล้ว'; });
+for (const event of ['timeupdate','play','pause','seeking','seeked','ratechange','ended']) video.addEventListener(event, syncCompare);
+video.addEventListener('waiting', () => compareVideo.pause());
+video.addEventListener('playing', syncCompare);
+compareVideo.addEventListener('loadedmetadata', syncCompare);
+compareVideo.addEventListener('waiting', syncCompare);
+compareVideo.addEventListener('canplay', syncCompare);
+compareVideo.addEventListener('error', () => { closeCompare(); byId('review-compare-status').textContent='โหลดวิดีโอไม่สำเร็จ ลองเปิดอีกครั้ง'; });
+window.addEventListener('pagehide', closeCompare);
 
 async function exchangeMedia(action) {
   const ticket = await request(`/review/scopes/${model.scope.id}/media-ticket`, 'POST', { action });
   const response = await fetch(`${ticket.agent_origin}/v1/media/${encodeURIComponent(ticket.artifact_id)}/session`, {
     method: 'POST', headers: { authorization: `Bearer ${ticket.ticket}` }, mode: 'cors', cache: 'no-store',
   });
-  if (!response.ok) throw new Error('LAN Media Agent ไม่พร้อมใช้งาน');
+  if (!response.ok) throw new Error('บริการวิดีโอไม่พร้อมใช้งาน');
   const session = await response.json();
   if (typeof session.url !== 'string' || !session.url.startsWith(ticket.agent_origin + '/v1/playback/') ||
       !Number.isSafeInteger(session.expires_at) || session.expires_at * 1000 <= Date.now()) throw new Error('Media session ไม่ถูกต้อง');
@@ -308,7 +476,7 @@ function renewMedia(preserve = true) {
   return mediaRenewal;
 }
 
-function handleMediaFailure(error = new Error('เปิดวิดีโอจาก LAN Media Agent ไม่สำเร็จ')) {
+function handleMediaFailure(error = new Error('เปิดวิดีโอไม่สำเร็จ')) {
   if (mediaFailureCount >= 3) { showError(error); return; }
   const delay = [0, 1000, 3000][mediaFailureCount++];
   clearTimeout(mediaRetryTimer);
@@ -388,6 +556,7 @@ function localVideoPoint(event) {
 
 function selectAnnotationTool(tool) {
   annotationTool = annotationTool === tool ? null : tool;
+  cancelCompareWait();
   video.pause();
   byId('review-annotation-layer').dataset.drawing = String(Boolean(annotationTool));
   for (const candidate of ['point','rect','freehand']) byId(`review-annotation-${candidate}`).setAttribute('aria-pressed', String(candidate === annotationTool));
@@ -467,13 +636,13 @@ async function submitDecision(decision) {
   if (mutating || !model.decision) return;
   const rootId = byId('review-return-root').value;
   const reason = byId('review-return-reason').value.trim();
-  if (decision === 'return' && (!rootId || !reason)) { byId('review-decision-feedback').textContent = 'เลือก root comment และใส่เหตุผลก่อน Return'; return; }
+  if (decision === 'return' && (!rootId || !reason)) { byId('review-decision-feedback').textContent = 'เลือกคอมเมนต์และระบุเหตุผลก่อนส่งกลับแก้ไข'; return; }
   const payload = { decision, reason, ...(decision === 'return' ? { root_id: rootId } : {}) };
   const requestId = mutationKeys.for('decision', payload);
   mutating = true; renderComments();
   try {
     await request(`/review/scopes/${model.scope.id}/decision`, 'POST', { ...payload, request_id: requestId });
-    mutationKeys.acknowledge('decision', payload); byId('review-decision-feedback').textContent = decision === 'approve' ? 'อนุมัติแล้ว' : 'ส่งกลับ Editor แล้ว';
+    mutationKeys.acknowledge('decision', payload); byId('review-decision-feedback').textContent = decision === 'approve' ? 'อนุมัติแล้ว' : 'ส่งกลับให้ผู้ตัดต่อแล้ว';
     await reloadSnapshot();
   } catch (error) {
     if (Number(error?.status) >= 400 && Number(error?.status) < 500) mutationKeys.acknowledge('decision', payload);
@@ -482,9 +651,8 @@ async function submitDecision(decision) {
 }
 
 function bind() {
-  const toggle = () => video.paused ? video.play().catch(showError) : video.pause();
-  byId('review-play').addEventListener('click', toggle);
-  byId('review-big-play').addEventListener('click', toggle);
+  byId('review-play').addEventListener('click', togglePlayback);
+  byId('review-big-play').addEventListener('click', togglePlayback);
   byId('review-frame-back').addEventListener('click', () => setFrame(currentFrame() - 1));
   byId('review-frame-next').addEventListener('click', () => setFrame(currentFrame() + 1));
   byId('review-volume').addEventListener('input', event => { video.volume = Number(event.target.value); });
@@ -584,7 +752,7 @@ function bind() {
   video.addEventListener('error', () => handleMediaFailure());
   document.addEventListener('keydown', event => {
     if (event.target.matches('input, textarea, select, button')) return;
-    if (event.code === 'Space') { event.preventDefault(); toggle(); }
+    if (event.code === 'Space') { event.preventDefault(); togglePlayback(); }
     else if (event.key === ',') setFrame(currentFrame() - 1);
     else if (event.key === '.') setFrame(currentFrame() + 1);
     else if (event.key === 'ArrowLeft') video.currentTime = Math.max(0, video.currentTime - 5);
@@ -634,6 +802,7 @@ async function boot() {
     refresh: refreshDelta,
     onError(error) { setConnection('ขาดการเชื่อมต่อ · กำลังลองใหม่', 'offline'); if (!navigator.onLine) return; console.warn(error); },
   });
+  loadRevisions(model.scope).catch(() => {});
   loadPoster().catch(() => {});
   renewMedia(false).catch(handleMediaFailure);
   window.addEventListener('pagehide', event => { if (posterUrl && !event.persisted) URL.revokeObjectURL(posterUrl); });

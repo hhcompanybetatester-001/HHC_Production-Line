@@ -28,13 +28,20 @@ test('Production Wrangler profile names the shared HHC_Admin target and defaults
     SUPABASE_URL: 'https://oxqbyzzojmkoytvkafsp.supabase.co',
     BRIEF_DRIVE_FOLDER_URL: 'https://drive.google.com/drive/folders/1hn6PfTfDfma8rE-5MYKCnSnRafjEgi06',
     WORKFLOWS_ENABLED: 'true',
-    REVIEW_ENABLED: 'false',
-    HUB_SOURCE_API_ENABLED: 'false',
+    REVIEW_ENABLED: 'true',
+    REVIEW_MEDIA_AGENT_ORIGIN: 'https://hhc-production-line.hhc-admin.workers.dev',
+    HUB_SOURCE_API_ENABLED: 'true',
+    HUB_ENTRY_API_ENABLED: 'true',
+    HUB_SSO_ENABLED: 'true',
+    HUB_SSO_SOURCE_ORIGIN: 'https://hhc-production-line.hhc-admin.workers.dev',
+    HUB_SSO_HUB_ORIGIN: 'https://hhc-hamhang-hub.hhc-admin.workers.dev',
+    HUB_SSO_CLIENT_ID: 'production',
     ACCESS_PROVISIONING_MANAGED: 'true',
     ACCOUNT_ACTIVATION_ENABLED: 'false',
   });
   assert.equal(JSON.stringify(config).includes('hhcompanybetatester'), false);
-  assert.equal(JSON.stringify(config).includes('SUPABASE_PUBLISHABLE_KEY'), false);
+  assert.deepEqual(config.secrets.required,['SUPABASE_PUBLISHABLE_KEY','HUB_SSO_CLIENT_SECRET','PL_WIF_PRIVATE','PL_MEDIA_COMMIT_KEY','REVIEW_MEDIA_TICKET_KEY']);
+  for(const key of config.secrets.required)assert.equal(key in config.vars,false);
 });
 
 test('Production setup-key bootstrap writes only its digest into an operator SQL file', async t => {

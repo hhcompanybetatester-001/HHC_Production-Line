@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { useReleaseHistory } from './release-fixture.mjs';
 import {
   loadFrozenAssetBundle,
   operatorLock,
@@ -11,6 +12,7 @@ import {
 } from '../tools/production-assets-operator.mjs';
 
 const execute=promisify(execFile);
+useReleaseHistory();
 const root=fileURLToPath(new URL('..',import.meta.url));
 
 test('operator lock pins the frozen package, target and reviewed upload module',async()=>{

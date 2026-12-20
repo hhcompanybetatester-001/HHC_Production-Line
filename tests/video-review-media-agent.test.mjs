@@ -333,3 +333,61 @@ test('a signed expired commit acknowledgement is deletion authority after a lost
   assert.equal((await agent.store.get(artifact)).state, 'deleted');
   await assert.rejects(readFile(join(directory, 'media', artifact + '.mp4')));
 });
+
+test('preview playback uses separate ranges, original download and scoped deletion', {
+  skip: spawnSync('ffmpeg',['-version'],{windowsHide:true}).status !== 0 && 'FFmpeg is required',
+},async t=>{
+  const {agent,directory}=await fixture(t,{fastPreview:true,probe:undefined});
+  const input=join(directory,'original.mp4');
+  execFileSync('ffmpeg',['-nostdin','-loglevel','error','-f','lavfi','-i','testsrc2=size=1280x720:rate=25:duration=2',
+    '-threads','2','-c:v','libx264','-preset','ultrafast','-crf','12','-pix_fmt','yuv420p',input],{windowsHide:true});
+  const body=await readFile(input);
+  const path='/v1/media/'+artifact;
+  const response=await agent.handle(request(path,{method:'PUT',token:await uploadTicket(body.length),body}));
+  assert.equal(response.status,201);
+  const record=await response.json();
+  const session=async (action,query='')=>{
+    const res=await agent.handle(request(path+'/session'+query,{method:'POST',token:await mediaTicket(action,record)}));
+    assert.equal(res.status,201);
+    return new URL((await res.json()).url).pathname;
+  };
+  const early=await session('stream','?quality=original');
+  await agent.previewsReady();
+  const lite=await session('stream');
+  const reduced=await readFile(agent.store.previewPath(artifact));
+  assert.ok(reduced.length < body.length);
+  assert.ok(reduced.indexOf('moov') > 0 && reduced.indexOf('moov')<reduced.indexOf('mdat'));
+  for(const [url,content] of [[early,body],[lite,reduced],[await session('download'),body]]){
+    const range=await agent.handle(request(url,{headers:{range:'bytes=502-610'}}));
+    assert.equal(range.status,206);
+    assert.equal(range.headers.get('content-range'),'bytes 502-610/'+content.length);
+    assert.deepEqual(Buffer.from(await range.arrayBuffer()),content.subarray(502,611));
+  }
+  assert.equal((await agent.handle(request(path,{method:'DELETE',token:await mediaTicket('delete',record)}))).status,204);
+  await assert.rejects(readFile(agent.store.previewPath(artifact)),{code:'ENOENT'});
+  assert.equal((await agent.handle(request(lite))).status,404);
+});
+
+test('Drive mirror verifies both versions, signed playback streams only allowed ranges',async t=>{
+ const objects=new Map();
+ const {agent,directory}=await fixture(t,{fastPreview:true,probe:undefined,driveReadThrough:true,drive:{
+  async save({path,kind,size}){const bytes=await readFile(path);assert.equal(bytes.length,size);objects.set(kind,bytes);return {kind,size};},
+  async read(ref,start,end){return objects.get(ref.kind).subarray(start,end+1);}
+ }});
+ const file=join(directory,'sample.mp4');
+ execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=960x540:rate=24:duration=2',
+  '-c:v','libx264','-threads','2','-preset','ultrafast','-crf','10',file],{windowsHide:true});
+ const body=await readFile(file);const path='/v1/media/'+artifact;
+ const res=await agent.handle(request(path,{method:'PUT',token:await uploadTicket(body.length),body}));
+ const record=await res.json();assert.equal(res.status,201);
+ await agent.previewsReady();await agent.retryPending();await agent.driveReady();
+ assert.equal(objects.size,2);
+ for(const [action,kind] of [['download','source'],['stream','preview']]){
+  const session=await agent.handle(request(path+'/session',{method:'POST',token:await mediaTicket(action,record)}));
+  const play=new URL((await session.json()).url);
+  const response=await agent.handle(request(play.pathname,{headers:{range:'bytes=100-350'}}));
+  assert.equal(response.status,206);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()),objects.get(kind).subarray(100,351));
+ }
+ assert.equal((await agent.handle(request(path,{method:'DELETE',token:await mediaTicket('delete',record)}))).status,409);
+});

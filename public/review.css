@@ -31,7 +31,7 @@
 .review-connection[data-state="live"]::before { background: var(--review-success); }
 .review-connection[data-state="offline"]::before { background: var(--review-danger); }
 .review-workbench { height: calc(100dvh - 58px); display: grid; grid-template-columns: minmax(0, 1fr) 370px; background: var(--review-black); }
-.review-media-column { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto auto; position: relative; }
+.review-media-column { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; position: relative; }
 .review-stage { min-height: 0; position: relative; display: grid; place-items: center; overflow: hidden; background: var(--review-media); isolation: isolate; }
 .review-stage video { display: block; width: 100%; height: 100%; object-fit: contain; background: var(--review-media); }
 .review-annotation-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: var(--review-marker); stroke-width: .7; vector-effect: non-scaling-stroke; }
@@ -121,4 +121,27 @@
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}
+
+.review-comparison { display: flex; gap: 8px; min-height: 0; align-items: stretch; }
+.review-comparison .review-stage { flex: 1; min-width: 0; grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.review-comparison .review-stage video { min-width:0; min-height:0; }
+#review-compare-video { flex: 1; min-width: 0; min-height: 0; background: black; object-fit: contain; align-self: stretch; }
+.review-compare-form { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; align-items:center; font-size: 13px; }
+.review-compare-form input { max-width: 32vw; }
+.review-compare-form label { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.review-compare-form select, .review-compare-form button, .review-compare-form input { border:1px solid var(--review-line); background:var(--review-surface); color:inherit; border-radius:6px; padding:6px 9px; }
+@media (max-width: 700px) { .review-comparison { flex-direction: column; } #review-compare-video { flex: 1; min-height: 0; width: 100%; } .review-compare-form input { max-width: 60vw; } }
+
+.review-compare-form select { max-width:100%; color-scheme:dark; }
+.review-compare-form input { min-width:0; }
+
+@media screen {
+  .review-page button, .review-page select, .review-page input, .review-page textarea { border-radius: 10px; }
+  .review-header { padding-inline: 16px; gap: 16px; }
+  .review-page :focus-visible { outline: 3px solid var(--review-focus); outline-offset: 3px; }
+  @media (max-width: 768px) {
+    .review-page button, .review-page select, .review-page input { min-height: 44px; }
+    .review-back { min-width: 44px; min-height: 44px; }
+  }
 }

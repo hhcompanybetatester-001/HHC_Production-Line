@@ -40,6 +40,11 @@ test('refresh runs on a 15 second schedule, never before the first interval', as
   await f.tick(15000);assert.equal(calls,2);
   control.stop();await f.tick(60000);assert.equal(calls,2);
 });
+test('Hub sessions use the guarded sync channel',async()=>{
+  const f=await fixture();f.document.documentElement={dataset:{sessionMode:'hub'}};
+  const control=f.start({areas:['tasks'],refresh:async()=>{}});
+  assert.equal(f.sockets.length,1);f.sockets[0].open();assert.deepEqual(f.sockets[0].sent,['ping']);control.stop();
+});
 test('hidden and offline tabs pause then refresh on return',async()=>{
   const f=await fixture();let calls=0;
   f.start({refresh:async()=>{calls++;}});

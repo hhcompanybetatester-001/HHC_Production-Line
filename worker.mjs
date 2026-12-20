@@ -11,6 +11,55 @@ import { readNativeEntry, NativeEntryError } from './production-entry-native.mjs
 import { syntheticLocalContext, syntheticLocalMarker } from './synthetic-local-context.mjs';
 
 // The verified bearer stays in this request's server-side context only.
+import {productionMedia} from './review-prod-proxy.mjs';
+async function hhcReadOnce(name, send) {
+  const first = await send();
+  if (first.status !== 500 || !['uat_tasks_completed','uat_profile','uat_workflow_list','hhc_hr_final_employees','hhc_cash_session_identity','hhc_inventory_verify_subject','hhc_hub_sso_current_identity'].includes(name)) return first;
+  let timeout = /\berror="?57014\b/.test(first.headers.get('proxy-status') || '');
+  if (!timeout) {
+    try { timeout = (await first.clone().json()).code === '57014'; } catch {}
+  }
+  if (!timeout) return first;
+  await first.body?.cancel().catch(()=>{});
+  await new Promise(resolve=>setTimeout(resolve, 180 + Math.floor(Math.random()*220)));
+  return send();
+}
+function guardHubSocket(upstream, verify) {
+  const remote = upstream.webSocket;
+  if (!remote) throw Error("sync_unavailable");
+  const [client, local] = Object.values(new WebSocketPair());
+  let closed=false, busy=false, pending=[], timer;
+  const stop=()=>{
+    if(closed)return;
+    closed=true;clearInterval(timer);pending=[];
+    for(const ws of [local,remote])try{ws.close(1008,"Session ended")}catch{}
+  };
+  const drain=async()=>{
+    if(closed||busy)return;
+    busy=true;
+    try {
+      await verify();
+      if(closed)return;
+      for(const data of pending.splice(0)) local.send(data);
+    } catch {stop()} finally {busy=false}
+  };
+  for(const ws of [local,remote]){
+    ws.addEventListener("close",stop);
+    ws.addEventListener("error",stop);
+  }
+  local.addEventListener("message",({data})=>{
+    if(data!=="ping"||closed)return stop();
+    try{remote.send("ping")}catch{stop()}
+  });
+  remote.addEventListener("message",({data})=>{
+    if(closed)return;
+    if(typeof data!=="string"||data.length>1024||pending.length>=32)return stop();
+    pending.push(data);void drain();
+  });
+  local.accept();remote.accept();
+  timer=setInterval(drain,45000);
+  return new Response(null,{status:101,webSocket:client});
+}
 const hubSsoSessions = new WeakMap();
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -227,7 +276,7 @@ function supabase(env, path, { token, method = 'POST', payload, contentType = 'a
 }
 
 async function rpc(env, token, name, payload = {}) {
-  const upstream = await supabase(env, '/rest/v1/rpc/uat_' + name, { token, payload });
+  const upstream = await hhcReadOnce('uat_'+name,()=>supabase(env, '/rest/v1/rpc/uat_' + name, { token, payload }));
   const result = await upstream.json().catch(() => null);
   if (upstream.ok) return result;
   const code = result?.message;
@@ -982,7 +1031,8 @@ const baseWorker = {
       (request.headers.get('cookie') || '').split(';').some(part => part.trim().split('=', 1)[0] === '__Host-pl_sso');
     const sourceService = isAccessProvisioningApi(url.pathname) || isHubSourceApi(url.pathname) ||
       ['/api/internal/review-media/commit', '/api/internal/task-sheet'].includes(url.pathname);
-    const needsSso = ssoPath || ssoLogin || launchPath || adminDocument || (hubOnly && rootDocument) ||
+    const mediaPath = url.pathname.startsWith('/v1/');
+    const needsSso = mediaPath || ssoPath || ssoLogin || launchPath || adminDocument || (hubOnly && rootDocument) ||
       (url.pathname.startsWith('/api/') && url.pathname !== '/api/health' && !url.pathname.startsWith('/api/login') && !sourceService);
     let sso, clearReauth = false;
     if (hubOnly && env.HUB_SSO_ENABLED !== 'true' && (needsSso || loginPath)) {
@@ -1026,13 +1076,15 @@ const baseWorker = {
           let current;
           try { current = await sso.current(request); }
           catch (error) {
-            if (hubOnly && rootDocument && error instanceof HubSsoError && error.status === 401) return await retryHubSso(request, url, sso);
-            if (hubOnly && adminDocument && error instanceof HubSsoError && error.status === 401) return hubLaunchRedirect(url, '/');
+            if (hubOnly && (rootDocument || adminDocument) && error instanceof HubSsoError && error.status === 401) {
+              const response = hubLaunchRedirect(url, '/auth/sso/return');
+              response.headers.append('set-cookie', '__Host-pl_sso=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
+              response.headers.append('set-cookie', reauthCookie(0));
+              return response;
+            }
             if (!(hubOnly && launchPath && error instanceof HubSsoError && error.status === 401)) throw error;
           }
-          // A long-lived socket cannot recheck the Hub family on each message.
-          // Keep the existing HTTP polling path until revoke propagation exists.
-          if (url.pathname === '/api/sync') return json({ error: 'sso_sync_unavailable' }, 503, { 'cache-control': 'no-store' });
+          if (url.pathname === '/api/sync' && typeof WebSocketPair !== 'function') return json({error:'sso_sync_unavailable'},503);
           if (current) {
             hubSsoSessions.set(request, current.token);
             if (hubOnly && (rootDocument || launchPath)) clearReauth = reauthAttempted(request);
@@ -1043,6 +1095,7 @@ const baseWorker = {
         return json({ error: status === 401 ? 'sign_in_required' : status === 403 ? 'forbidden' : 'sso_unavailable', ...profileMode }, status, { 'cache-control': 'no-store' });
       }
     }
+    if (mediaPath) return productionMedia(request,env,hubSsoSessions.get(request));
     if (launchPath) {
       const response = await redeemHubLaunch(request, env, url, sso, local);
       if (clearReauth) response.headers.append('set-cookie', reauthCookie(0));
@@ -1058,6 +1111,19 @@ const baseWorker = {
       if (notice) syncInputs.set(request, notice);
       try {
         const response = await api(request, env, url, ctx, local);
+        if (url.pathname === "/api/sync" && response.status === 101 && hubSsoSessions.has(request)) {
+          const original = verifiedSyncIdentity(session(request));
+          return guardHubSocket(response, async () => {
+            const fresh = await sso.current(request);
+            const identity = verifiedSyncIdentity(fresh.token, fresh.subjectId);
+            if (!original || !identity || original.sessionId !== identity.sessionId || original.userId !== identity.userId) throw Error("expired");
+            if (url.searchParams.get("area") === "review") {
+              const scope = url.searchParams.get("scope").toLowerCase();
+              const snapshot = await rpc(env,fresh.token,"review_snapshot",{target_scope:scope,root_after:0,root_limit:1,reply_limit:0});
+              if (snapshot?.scope?.id !== scope) throw Error("denied");
+            }
+          });
+        }
         if (response.ok && ((request.method === 'PUT' && url.pathname === '/api/planner') ||
           (request.method === 'POST' && url.pathname === '/api/planner/restore') ||
           (request.method === 'PUT' && ['/api/admin/users', '/api/admin/users/bulk'].includes(url.pathname)))) {
@@ -1097,7 +1163,7 @@ const baseWorker = {
     headers.set('referrer-policy', 'no-referrer');
     headers.set('x-frame-options', 'DENY');
     const socketOrigin = (url.protocol === 'https:' ? 'wss://' : 'ws://') + url.host;
-    const reviewDocument = url.pathname === '/review.html';
+    const reviewDocument = ['/review','/review.html','/review/'].includes(url.pathname);
     const uploadDocument = reviewDeployment(env) && ['/', '/workflows.html'].includes(url.pathname);
     const mediaOrigin = reviewDocument || uploadDocument ? reviewMediaOrigin(env) : '';
     const mediaSource = mediaOrigin ? ' ' + mediaOrigin : '';

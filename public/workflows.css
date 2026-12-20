@@ -84,3 +84,12 @@
   .workflow-page .wf-stage-list { padding-inline-start: 1rem; }
   .workflow-page button, .wf-inbox button { min-height: 40px; }
 }
+
+@media screen {
+  .workflow-page .workspace-main { max-width: 1280px; }
+  .wf-stack, .wf-editor { gap: 16px; }
+  .wf-panel, .wf-stage, .wf-revision { padding: clamp(16px, 2vw, 24px); border-radius: 14px; }
+  .wf-table :is(th, td) { padding: 12px; }
+  .wf-table th { background: var(--soft); }
+  @media (max-width: 768px) { .workflow-page :is(button, select, input:not([type="checkbox"]):not([type="radio"])) { min-height: 44px; } }
+}

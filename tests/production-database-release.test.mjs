@@ -4,10 +4,11 @@ import { after, before, test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
-const migrations = new URL('../release/production/generated/HHC_SQL-Database/supabase/migrations/', import.meta.url);
+import { buildDatabaseFixture } from './release-fixture.mjs';
 let db;
 
 before(async () => {
+  const migrations = new URL('HHC_SQL-Database/supabase/migrations/', await buildDatabaseFixture());
   db = new PGlite({ extensions: { pgcrypto } });
   await db.exec(`
     create schema auth;

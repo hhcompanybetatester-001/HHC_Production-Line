@@ -1,3 +1,15 @@
+async function hhcReadOnce(name, send) {
+  const first = await send();
+  if (first.status !== 500 || !['uat_tasks_completed','uat_profile','uat_workflow_list','hhc_hr_final_employees','hhc_cash_session_identity','hhc_inventory_verify_subject','hhc_hub_sso_current_identity'].includes(name)) return first;
+  let timeout = /\berror="?57014\b/.test(first.headers.get('proxy-status') || '');
+  if (!timeout) {
+    try { timeout = (await first.clone().json()).code === '57014'; } catch {}
+  }
+  if (!timeout) return first;
+  await first.body?.cancel().catch(()=>{});
+  await new Promise(resolve=>setTimeout(resolve, 180 + Math.floor(Math.random()*220)));
+  return send();
+}
 const prefix = '/api/workflows';
 const bucket = 'uat-workflow-artifacts';
 const jsonLimit = 512 * 1024;
@@ -160,9 +172,11 @@ function broker(env, token) {
   return {
     call,
     async rpc(name, body = {}, extra = {}) {
-      const response = await call('/rest/v1/rpc/uat_workflow_' + name, {
+      const lab = env.APP_ENV === 'UAT' && env.PL_CENTRAL_REVIEW === true;
+      if (lab && name === 'list') body = {after_project:null, page_size:25, ...body};
+      const response = await hhcReadOnce('uat_workflow_'+name,()=>call('/rest/v1/rpc/' + (lab ? 'hhc_pl_lab_' : '') + 'uat_workflow_' + name, {
         method: 'POST', headers: { 'content-type': 'application/json', ...extra }, body: JSON.stringify(body)
-      }, 20_000);
+      }, 20_000));
       const limit = response.ok ? rpcResponseLimit : upstreamErrorLimit;
       const code = response.ok ? 'workflow_invalid_response' : 'workflow_unavailable';
       const payload = await boundedBody(response, limit, new WorkflowError(502, code));

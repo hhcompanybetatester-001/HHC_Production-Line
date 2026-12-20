@@ -58,6 +58,20 @@ test('SSO session reaches workflow with native actor and is rechecked on every r
   h.revoke();assert.equal((await call()).status,401);
 });
 
+test('revoked document session with retry guard returns to Hub and clears stale cookies while API stays 401',async t=>{
+  const h=harness(t),s=await enter(h);h.revoke();
+  const headers={cookie:s.session+'; __Host-pl_reauth=1'};
+  const response=await h.call('/',{headers});
+  assert.equal(response.status,303);
+  assert.equal(new URL(response.headers.get('location')).pathname,'/auth/sso/return');
+  const cookies=response.headers.getSetCookie().join(' ');
+  assert.match(cookies,/__Host-pl_sso=;[^,]*Max-Age=0/);
+  assert.match(cookies,/__Host-pl_reauth=;[^,]*Max-Age=0/);
+  assert.equal((await h.call('/api/workflows/context',{headers})).status,401);
+  const onward=await h.call('/auth/sso/return');
+  assert.equal(onward.headers.get('location'),hub+'/');
+});
+
 test('wrong identity, revoked source access and broker outage fail closed',async t=>{
   const h=harness(t),s=await enter(h),call=()=>h.call('/api/workflows/context',{headers:{cookie:s.session}});
   h.mismatch();assert.equal((await call()).status,401);

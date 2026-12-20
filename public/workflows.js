@@ -222,19 +222,38 @@ export function reviewVideoKey(projectId, stageId, file, attemptKey = '') {
   return ['hamhang-review-video', projectId, stageId, attemptKey, file.name, file.size, file.lastModified].join(':');
 }
 
-function xhrMediaTransfer({ url, token, body, onProgress = () => {} }) {
+async function xhrMediaTransfer({ url, token, body, onProgress = () => {}, renew }) {
+  if (new URL(url).origin !== 'https://hhc-production-line.hhc-admin.workers.dev') {
+    return mediaPart({url, token, body, onProgress});
+  }
+  const block = 16 * 1024 * 1024;
+  let renewedAt=Date.now();
+  for (let offset=0;offset<body.size;offset+=block) {
+    if (Date.now()-renewedAt>420000) {
+      token=await renew();
+      renewedAt=Date.now();
+    }
+    const part=body.slice(offset,offset+block,'video/mp4');
+    const result=await mediaPart({url,token,body:part,offset,onProgress:loaded=>onProgress(offset+loaded,body.size)});
+    if (offset+part.size===body.size) return result;
+    if (result?.state!=='partial') throw new Error('อัปโหลดวิดีโอไม่ครบ กรุณาลองอีกครั้ง');
+  }
+}
+
+function mediaPart({url,token,body,onProgress,offset}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url);
     xhr.responseType = 'json';
     xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+    if (offset!==undefined) xhr.setRequestHeader('X-PL-Offset', String(offset));
     xhr.setRequestHeader('Content-Type', 'video/mp4');
     xhr.upload.addEventListener('progress', event => onProgress(event.loaded, event.lengthComputable ? event.total : body.size));
     xhr.addEventListener('load', () => {
       if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response ?? {});
-      else reject(Object.assign(new Error('Media Agent ปฏิเสธไฟล์วิดีโอ'), { status: xhr.status }));
+      else reject(Object.assign(new Error('ส่งไฟล์วิดีโอไม่สำเร็จ'), { status: xhr.status }));
     });
-    xhr.addEventListener('error', () => reject(new Error('เชื่อมต่อ LAN Media Agent ไม่สำเร็จ')));
+    xhr.addEventListener('error', () => reject(new Error('เชื่อมต่อบริการวิดีโอไม่สำเร็จ')));
     xhr.addEventListener('abort', () => reject(new Error('ยกเลิกการอัปโหลดวิดีโอแล้ว')));
     xhr.send(body);
   });
@@ -271,18 +290,26 @@ export async function uploadReviewVideo(request, uploads, projectId, stageId, fi
   }
   if (reserved.artifact?.id !== upload.id || reserved.artifact?.media_state !== 'reserved' ||
       typeof reserved.agent_origin !== 'string' || typeof reserved.ticket !== 'string') {
-    throw new Error('Media Agent reservation ไม่ถูกต้อง');
+    throw new Error('ยืนยันสิทธิ์ส่งไฟล์ไม่ได้');
   }
   const result = await transfer({
     url: reserved.agent_origin + '/v1/media/' + encodeURIComponent(upload.id), token: reserved.ticket,
     body: file, onProgress,
+    renew: async () => {
+      const next=await request('/review/media/reservations','POST',{
+        id:upload.id,project_id:projectId,stage_id:stageId,filename:file.name,byte_size:file.size,
+      });
+      if(next.agent_origin!==reserved.agent_origin||next.artifact?.id!==upload.id||!next.ticket)
+        throw new Error('สิทธิ์ส่งวิดีโอหมดอายุ กรุณาตรวจสถานะงานอีกครั้ง');
+      return next.ticket;
+    },
   });
   if (['deleted', 'expired'].includes(result?.state)) {
     uploads.delete(key);
     try { persistence?.removeItem(key); } catch {}
     throw new Error('Media Agent ยกเลิก reservation นี้แล้ว กรุณาลองส่งอีกครั้งเพื่อสร้างรายการใหม่');
   }
-  if (result?.state !== 'committed') throw new Error('วิดีโอกำลังรอ Media Agent ยืนยัน กรุณาลองส่งอีกครั้ง');
+  if (result?.state !== 'committed') throw new Error('กำลังรอยืนยันไฟล์วิดีโอ กรุณาลองส่งอีกครั้ง');
   return upload.id;
 }
 
@@ -1799,17 +1826,17 @@ function initialize() {
         if (reviewFile) {
           const progress = byId('wf-video-progress');
           const label = byId('wf-video-progress-label');
-          setFeedback('กำลังส่งวิดีโอไปยัง LAN Media Agent…', false, dialogFeedback);
+          setFeedback('กำลังอัปโหลดวิดีโอ…', false, dialogFeedback);
           reviewArtifactId = await uploadReviewVideo(request, videoUploads, projectId, stageId, reviewFile, {
             persistence: window.sessionStorage,
             attemptKey: String(live.submissions?.length ?? 0),
             onProgress(loaded, total) {
               if (progress) { progress.max = total || 1; progress.value = loaded; }
-              if (label) label.textContent = 'อัปโหลด ' + Math.floor(loaded / (total || 1) * 100) + '%';
+              if (label) label.textContent = loaded === total ? 'ส่งไฟล์ครบแล้ว กำลังตรวจและเตรียมวิดีโอ…' : 'อัปโหลด ' + Math.floor(loaded / (total || 1) * 100) + '%';
             },
           });
           artifactIds.push(reviewArtifactId);
-          if (label) label.textContent = 'Media Agent ตรวจและยืนยันแล้ว';
+          if (label) label.textContent = 'ตรวจไฟล์และบันทึกวิดีโอแล้ว';
         }
         if (selected.length) setFeedback('กำลังเก็บไฟล์หลักฐาน…', false, dialogFeedback);
         for (const file of selected) artifactIds.push(await uploadArtifact(request, uploads, projectId, stageId, file));

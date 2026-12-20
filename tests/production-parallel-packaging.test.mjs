@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +18,9 @@ const run = (cwd, command, args, options = {}) => execFileSync(command, args, {
   cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options,
 });
 
-test('parallel release appends transactional receipts while preserving the installed SQL prefix', async () => {
+test('parallel release appends transactional receipts while preserving the installed SQL prefix', async t => {
   const tmp = await mkdtemp(join(tmpdir(), 'pl-release-packaging-'));
+  t.after(() => rm(tmp, { recursive: true, force: true, maxRetries: 3 }));
   const clone = join(tmp, 'repo');
   run(tmp, 'git', ['clone', '--no-hardlinks', root, clone]);
   const generated = join(clone, 'release/production/generated');
@@ -57,7 +58,9 @@ test('parallel release appends transactional receipts while preserving the insta
     await writeFile(join(clone, runbook), 'Synthetic recovery instructions.\n');
   }
   run(clone, 'git', ['add', '--', 'tools/build-production-release.mjs', 'tools/verify-production-release.mjs', ...paths, rollback, runbook]);
-  run(clone, 'git', ['-c', 'user.name=Packaging test', '-c', 'user.email=packaging-test@invalid', 'commit', '-m', 'Synthetic packaging inputs']);
+  if (run(clone, 'git', ['diff', '--cached', '--name-only']).trim()) {
+    run(clone, 'git', ['-c', 'user.name=Packaging test', '-c', 'user.email=packaging-test@invalid', 'commit', '-m', 'Synthetic packaging inputs', '-m', 'Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>']);
+  }
   const env = { ...process.env, HHC_SQL_DATABASE_ROOT: ownerRoot };
   run(clone, process.execPath, ['tools/build-production-release.mjs'], { env });
   run(clone, process.execPath, ['tools/verify-production-release.mjs'], { env });
@@ -97,4 +100,14 @@ test('parallel release appends transactional receipts while preserving the insta
   assert.deepEqual(await readFile(join(generated, manifest.databaseRecoveryRunbook.target)), await readFile(join(clone, runbook)));
   await writeFile(join(generated, manifest.databaseRollback.target), 'tampered');
   assert.throws(() => run(clone, process.execPath, ['tools/verify-production-release.mjs'], { env }), /recovery_artifact_mismatch/);
+});
+
+test('the current verifier refuses local changes to deployment inputs', async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'pl-release-dirty-'));
+  t.after(() => rm(tmp, { recursive: true, force: true, maxRetries: 3 }));
+  run(tmp, 'git', ['clone', '--shared', root, 'repo']);
+  const clone = join(tmp, 'repo');
+  await writeFile(join(clone, 'public/review.js'), '// modified test input');
+  assert.throws(() => run(clone, process.execPath, ['tools/verify-production-release.mjs'],
+    { stdio: 'pipe' }), /production_release_inputs_dirty/);
 });

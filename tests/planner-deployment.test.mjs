@@ -9,6 +9,9 @@ import { promisify } from 'node:util';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 
 const execute = promisify(execFile);
+// These are the allowlisted origin labels. Requests stay in Miniflare.
+const sourceOrigin = 'https://hhc-production-line.hhc-admin.workers.dev';
+const hubOrigin = 'https://hhc-hamhang-hub.hhc-admin.workers.dev';
 
 test('the deployment bundle renders production and UAT pages and omits cash assets', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'hamhang-planner-bundle-'));
@@ -16,17 +19,25 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
   const bundler = fileURLToPath(new URL('../tools/bundle-planner-deployment.mjs', import.meta.url));
   await execute(process.execPath, [bundler, directory]);
 
-  const runtime = new Miniflare(convertV4MiniflareOptions({ workers: ['PROD', 'UAT', 'PROD_WORKFLOWS'].map(environment => ({
+  const runtime = new Miniflare(convertV4MiniflareOptions({ workers: ['PROD', 'UAT', 'PROD_WORKFLOWS', 'MISSING_HUB'].map(environment => ({
     name: environment,
+    outboundService: () => new Response('offline', {status: 503}),
     modulesRoot: directory,
     modules: ['worker.mjs', 'hub-sso.mjs', 'production-entry-native.mjs', 'calendar-feed.mjs', 'sync-notifications.mjs', 'sync-hub.mjs', 'google-calendar-sync.mjs', 'workflow-api.mjs',
-      'review-api.mjs', 'review-media-protocol.mjs', 'hub-source-api.mjs', 'access-provisioning-api.mjs',
+      'review-api.mjs', 'review-media-protocol.mjs', 'review-prod-proxy.mjs', 'synthetic-local-context.mjs',
+      'hub-source-api.mjs', 'access-provisioning-api.mjs',
       'admin-document.mjs'].map(file => ({ type: 'ESModule', path: join(directory, file) })),
     durableObjects: { PLANNER_SYNC: { className: 'PlannerSyncHub', useSQLite: true } },
     compatibilityDate: '2026-11-15',
     bindings: {
-      APP_ENV: environment === 'PROD_WORKFLOWS' ? 'PROD' : environment,
+      APP_ENV: environment === 'UAT' ? 'UAT' : 'PROD',
       APP_MODULES: 'planner',
+      ...(environment.startsWith('PROD') ? {
+        HUB_SSO_ENABLED: 'true', HUB_SSO_SOURCE_ORIGIN: sourceOrigin,
+        HUB_SSO_HUB_ORIGIN: hubOrigin, HUB_SSO_CLIENT_ID: 'production',
+        HUB_SSO_CLIENT_SECRET: 's'.repeat(48), SUPABASE_URL: 'https://db.example.test',
+        SUPABASE_PUBLISHABLE_KEY: 'synthetic'
+      } : {}),
       ...(environment === 'PROD_WORKFLOWS' ? { WORKFLOWS_ENABLED: 'true', REVIEW_ENABLED: 'false' } : {})
     }
   })) }));
@@ -34,9 +45,21 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
     const production = await runtime.getWorker('PROD');
     const uat = await runtime.getWorker('UAT');
     const productionWorkflows = await runtime.getWorker('PROD_WORKFLOWS');
-    const fetchPage = (worker, path, init) => worker.fetch('https://planner.example.test' + path, init);
+    const fetchPage = (worker, path, init) => worker.fetch(sourceOrigin + path, {redirect:'manual', ...init});
 
-    const prodHomeResponse = await fetchPage(production, '/');
+    await t.test('the local UAT bundle serves the current review player and a missing Hub configuration fails closed', async () => {
+      const player = await fetchPage(uat, '/review.js');
+      assert.equal(player.status, 200);
+      assert.equal(await player.text(), await readFile(new URL('../public/review.js', import.meta.url), 'utf8'));
+      const blocked = await fetchPage(await runtime.getWorker('MISSING_HUB'), '/');
+      assert.equal(blocked.status, 503);
+      assert.equal((await blocked.json()).error, 'sso_unavailable');
+    });
+
+    const entry = await fetchPage(production, '/', {redirect:'manual'});
+    assert.equal(entry.status, 303);
+    assert.equal(new URL(entry.headers.get('location')).origin, hubOrigin);
+    const prodHomeResponse = await fetchPage(production, '/index.html');
     const prodHome = await prodHomeResponse.text();
     assert.match(prodHome, /<title[^>]*>Hamhang<\/title>/);
     assert.match(prodHome, /<html[^>]*data-app-env="PROD"/);
@@ -60,7 +83,7 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
     assert.match(uatHome, /Hamhang – แพลนลงคลิป \(UAT\)<\/b>/);
 
     for (const worker of [uat, production]) {
-      const home = await (await fetchPage(worker, '/')).text();
+      const home = await (await fetchPage(worker, '/index.html')).text();
       assert.ok(/rel="icon"[^>]*href="\/favicon-48\.png\?v=20261123"/.test(home), 'homepage favicon link');
       for (const file of ['favicon.ico', 'favicon-48.png', 'favicon-192.png', 'apple-touch-icon.png']) {
         const response = await fetchPage(worker, '/' + file);
@@ -80,8 +103,12 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
       assert.match(await (await fetchPage(uat, path)).text(), />UAT<\/span>/);
     }
 
-    for (const path of ['/cash', '/cash.html', '/cash.js', '/api/cash', '/api/cash/123/receipt']) {
+    for (const path of ['/cash', '/cash.html', '/cash.js']) {
       assert.equal((await fetchPage(production, path)).status, 404, path);
+    }
+    for (const path of ['/api/cash', '/api/cash/123/receipt']) {
+      assert.equal((await fetchPage(production, path)).status, 401, path);
+      assert.equal((await fetchPage(uat, path)).status, 404, path);
     }
     for (const file of ['workflows.html', 'workflows.css', 'workflows.js', 'workflow-inbox.js','planner-parallel-launch.js']) {
       const response = await fetchPage(uat, '/' + file);
@@ -97,7 +124,7 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
     }
     assert.equal((await fetchPage(production, '/api/workflows/context')).status, 404);
     assert.equal((await fetchPage(productionWorkflows, '/api/workflows/context')).status, 401);
-    const workflowHome = await (await fetchPage(productionWorkflows, '/')).text();
+    const workflowHome = await (await fetchPage(productionWorkflows, '/index.html')).text();
     assert.match(workflowHome, /id="workflow-inbox"/);
     assert.match(workflowHome, /src="\/workflow-inbox\.js"/);
     assert.doesNotMatch(workflowHome, />UAT<|\(UAT\)/);
@@ -108,7 +135,7 @@ test('the deployment bundle renders production and UAT pages and omits cash asse
     for (const path of ['/admin', '/admin.html', '/admin/', '/admin/index', '/admin/index.html']) {
       const response = await fetchPage(production, path, { redirect: 'manual' });
       assert.equal(response.status, 303, path);
-      assert.equal(response.headers.get('location'), 'https://planner.example.test/', path);
+      assert.equal(response.headers.get('location'), sourceOrigin + '/', path);
       assert.equal(response.headers.get('cache-control'), 'no-store', path);
     }
   } finally {

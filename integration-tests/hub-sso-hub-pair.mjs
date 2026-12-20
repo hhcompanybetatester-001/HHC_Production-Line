@@ -10,8 +10,8 @@ import {createHubSso} from '../hub-sso.mjs';
 const hubSource=process.env.PL_HUB_TEST_SOURCE;
 if (!hubSource) throw Error('PL_HUB_TEST_SOURCE must point to the pinned Hub source checkout');
 for (const [file, expected] of Object.entries({
-  'src/hosted-sso-broker.ts': 'de92a7398621fce70a7f29319206631b95d3ce6fcb9f836915994039294ba3b4',
-  'src/hosted-sso-http.ts': '16a3e4a70c94a8dcf7b1a2400e71b242108b6c273f5aeee79a9b420b591a7165',
+  'src/hosted-sso-broker.ts': '3d694b2fa8be9ac4749f4b18c56b200a36f3c0bb9117d9344173fc8cada9bdf8',
+  'src/hosted-sso-http.ts': 'f62a733552f058134fe2b8bf0e5508575162bf945af406bdf24e3c5ab30210b3',
   'src/hosted-sso-request.ts': 'f7166f24f3f9895a5d40e5a3616bcbb9043d5559b8d185dbaa4b33d5f994eec8',
   'src/sso-request-core.ts': 'f39c028ae2f399ca7e73323a06834252ad89ffa3f835be2cc23b4cf7f3a21399',
 })) {

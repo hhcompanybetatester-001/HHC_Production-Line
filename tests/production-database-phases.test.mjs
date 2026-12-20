@@ -4,9 +4,8 @@ import { after, before, test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
-const migrationsUrl = new URL('../release/production/generated/HHC_SQL-Database/supabase/migrations/', import.meta.url);
-const manifestUrl = new URL('../release/production/generated/manifest.json', import.meta.url);
-const deploymentLedgerUrl = new URL('../release/production/generated/deployment-ledger.template.json', import.meta.url);
+import { buildDatabaseFixture } from './release-fixture.mjs';
+let migrationsUrl, manifestUrl, deploymentLedgerUrl;
 const ownerId = '10000000-0000-4000-8000-000000000001';
 const employeeId = '20000000-0000-4000-8000-000000000001';
 const ownerSession = '10000000-0000-4000-8000-000000000011';
@@ -161,6 +160,10 @@ let files;
 let db;
 
 before(async () => {
+  const generated = await buildDatabaseFixture();
+  migrationsUrl = new URL('HHC_SQL-Database/supabase/migrations/', generated);
+  manifestUrl = new URL('manifest.json', generated);
+  deploymentLedgerUrl = new URL('deployment-ledger.template.json', generated);
   files = (await readdir(migrationsUrl)).filter(name => name.endsWith('.sql')).sort();
   db = await createDatabase();
 });

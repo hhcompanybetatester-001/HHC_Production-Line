@@ -10,7 +10,7 @@
   "preview_urls": false,
   "services": [{ "binding": "HUB_SSO_SERVICE", "service": "hhc-hamhang-hub" }],
   "secrets": {
-    "required": ["SUPABASE_PUBLISHABLE_KEY", "HUB_SSO_CLIENT_SECRET"]
+    "required": ["SUPABASE_PUBLISHABLE_KEY", "HUB_SSO_CLIENT_SECRET", "PL_WIF_PRIVATE", "PL_MEDIA_COMMIT_KEY", "REVIEW_MEDIA_TICKET_KEY"]
   },
   "triggers": { "crons": ["* * * * *"] },
   "durable_objects": {
@@ -38,7 +38,8 @@
     "SUPABASE_URL": "https://oxqbyzzojmkoytvkafsp.supabase.co",
     "BRIEF_DRIVE_FOLDER_URL": "https://drive.google.com/drive/folders/1hn6PfTfDfma8rE-5MYKCnSnRafjEgi06",
     "WORKFLOWS_ENABLED": "true",
-    "REVIEW_ENABLED": "false",
+    "REVIEW_ENABLED": "true",
+    "REVIEW_MEDIA_AGENT_ORIGIN": "https://hhc-production-line.hhc-admin.workers.dev",
     "HUB_SOURCE_API_ENABLED": "true",
     "HUB_ENTRY_API_ENABLED": "true",
     "HUB_SSO_ENABLED": "true",

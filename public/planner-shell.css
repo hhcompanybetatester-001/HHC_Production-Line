@@ -400,3 +400,19 @@ label.bulk-account-choice { cursor: pointer; }
   }
 }
 
+
+@media screen {
+  .planner-shell { --paper: light-dark(#f4f7fb, #0e1017); --surface: light-dark(#fff, #171a24); --soft: light-dark(#f7f9fc, #1e2230); --ink: light-dark(#15263d, #e9ebf3); --muted: light-dark(#475569, #b1b8ca); --line: light-dark(#d9e2ed, #394153); }
+  .planner-shell .workspace-main { width: min(1440px, calc(100% - 48px)); margin-block: 24px 48px; }
+  .planner-shell .workspace-nav { gap: 8px; padding: 8px; border-radius: 14px; }
+  .planner-shell .workspace-nav a { border-radius: 10px; }
+  .planner-shell .panel { border-radius: 14px; }
+  .planner-shell button.primary { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+  @media (max-width: 768px) {
+    .planner-shell .workspace-main { width: calc(100% - 32px); margin-block: 16px 32px; }
+    .planner-shell .workspace-nav a { min-height: 44px; display: inline-flex; align-items: center; }
+  }
+}
+
+/* UI32 staff layer */
+@media screen { .planner-shell button.primary { border:1px solid white } }

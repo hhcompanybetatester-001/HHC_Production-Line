@@ -19,7 +19,7 @@
       <p id="review-project">Hamhang Production Line</p>
       <h1 id="review-title">กำลังเปิดวิดีโอ…</h1>
     </div>
-    <label class="review-revision">ฉบับ
+    <label class="review-revision">
       <select id="review-revision-select" aria-label="เลือกฉบับวิดีโอ" disabled>
         <option>—</option>
       </select>
@@ -32,12 +32,17 @@
   <main id="review-app" class="review-workbench" data-review-only aria-busy="true">
     <section class="review-media-column" aria-label="เครื่องเล่นวิดีโอสำหรับตรวจงาน">
       <div id="review-alert" class="review-alert" role="alert" hidden></div>
-      <div id="review-stage" class="review-stage">
+      <form id="review-compare-form" class="review-compare-form">
+        <select id="review-compare-select" aria-label="เลือกฉบับเพื่อเปรียบเทียบ" hidden></select>
+        <label>ลิงก์ตรวจวิดีโอฉบับอื่น <input id="review-compare-link" type="url" required></label><button type="submit">เปรียบเทียบ</button><button id="review-compare-close" type="button">ปิดการเปรียบเทียบ</button><span id="review-compare-status" role="status"></span></form>
+      <div class="review-comparison"><div id="review-stage" class="review-stage">
         <video id="review-video" playsinline preload="metadata" crossorigin="anonymous" aria-label="วิดีโอฉบับที่กำลังตรวจ"></video>
         <svg id="review-annotation-layer" class="review-annotation-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
         <button id="review-big-play" class="review-big-play" type="button" aria-label="เล่นวิดีโอ">▶</button>
-        <div id="review-media-state" class="review-media-state" role="status">กำลังขอสิทธิ์สตรีมจาก Media Agent…</div>
+        <div id="review-media-state" class="review-media-state" role="status">กำลังตรวจสิทธิ์ดูวิดีโอ…</div>
       </div>
+
+      <video id="review-compare-video" crossorigin="anonymous" playsinline preload="metadata" muted hidden aria-label="วิดีโอฉบับเปรียบเทียบ"></video></div>
 
       <div class="review-controls" aria-label="ปุ่มควบคุมวิดีโอ">
         <button id="review-play" type="button" aria-label="เล่นวิดีโอ">▶</button>
@@ -66,8 +71,8 @@
 
     <aside id="review-inspector" class="review-inspector" aria-label="ความคิดเห็นตามเฟรม">
       <div class="review-tabs" role="tablist" aria-label="แผง Review">
-        <button id="review-comments-tab" type="button" role="tab" aria-selected="true" aria-controls="review-comments-panel">Comments</button>
-        <button id="review-fields-tab" type="button" role="tab" aria-selected="false" aria-controls="review-fields-panel">Fields</button>
+        <button id="review-comments-tab" type="button" role="tab" aria-selected="true" aria-controls="review-comments-panel">คอมเมนต์</button>
+        <button id="review-fields-tab" type="button" role="tab" aria-selected="false" aria-controls="review-fields-panel">รายละเอียด</button>
       </div>
       <section id="review-comments-panel" class="review-panel" role="tabpanel" aria-labelledby="review-comments-tab">
         <div class="review-toolbar">
@@ -107,9 +112,9 @@
         </form>
         <form id="review-decision-footer" class="review-decision-footer" hidden>
           <strong>ผลตรวจฉบับนี้</strong><span id="review-blocking-count"></span>
-          <label>Root ที่ต้องแก้<select id="review-return-root"><option value="">เลือกคอมเมนต์</option></select></label>
+          <label>คอมเมนต์ที่ต้องแก้<select id="review-return-root"><option value="">เลือกคอมเมนต์</option></select></label>
           <label>เหตุผล<textarea id="review-return-reason" rows="2" maxlength="8000"></textarea></label>
-          <div><button id="review-approve" type="button" class="primary">Approve</button><button id="review-return" type="button">Return</button></div>
+          <div><button id="review-approve" type="button" class="primary">อนุมัติ</button><button id="review-return" type="button">ส่งกลับแก้ไข</button></div>
           <span id="review-decision-feedback" role="status" aria-live="polite"></span>
         </form>
       </section>
@@ -120,7 +125,7 @@
           <label>Campaign<input name="campaign" maxlength="1000"></label>
           <label>Channel<input name="channel" maxlength="1000"></label>
           <label>Owner<input name="owner" maxlength="1000"></label>
-          <button type="submit" class="primary">บันทึก Fields</button><span id="review-fields-feedback" role="status"></span>
+          <button type="submit" class="primary">บันทึกรายละเอียด</button><span id="review-fields-feedback" role="status"></span>
         </form>
       </section>
     </aside>

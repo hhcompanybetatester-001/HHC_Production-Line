@@ -49,6 +49,7 @@ export async function createMediaAgentStore(dataDirectory) {
     mediaDirectory,
     temporaryDirectory,
     mediaPath: artifactId => join(mediaDirectory, artifactId + '.mp4'),
+    previewPath: artifactId => join(mediaDirectory, artifactId + '.preview.mp4'),
     posterPath: artifactId => join(mediaDirectory, artifactId + '.jpg'),
     temporaryPath: artifactId => join(temporaryDirectory, artifactId + '.part'),
     get: async artifactId => copy(records.get(artifactId)),
@@ -63,7 +64,7 @@ export async function createMediaAgentStore(dataDirectory) {
       return persist({ ...current, ...copy(patch), artifact_id: artifactId, version: current.version + 1 });
     },
     removeBytes: async artifactId => {
-      await Promise.all(['.mp4', '.jpg'].map(extension => rm(join(mediaDirectory, artifactId + extension), { force: true })));
+      await Promise.all(['.mp4', '.jpg', '.preview.mp4'].map(extension => rm(join(mediaDirectory, artifactId + extension), { force: true })));
     },
     removeTemporary: async artifactId => {
       for (const name of await readdir(temporaryDirectory)) {
