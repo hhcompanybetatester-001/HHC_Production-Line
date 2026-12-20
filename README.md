@@ -116,14 +116,14 @@ docker run --rm --mount type=volume,source=supabase_storage_hamhang-uat,target=/
 
 ชื่อ volume มาจาก `project_id = "hamhang-uat"` ใน `supabase/config.toml`; ยืนยันชื่อจริงด้วย `docker volume inspect supabase_storage_hamhang-uat` ก่อนรัน หลังสำรองให้เปิด Supabase ใหม่ด้วยคำสั่งในหัวข้อเปิด UAT ทดสอบ restore SQL ทั้งสองไฟล์และ archive ของ volume ในสภาพแวดล้อมว่างก่อนอัปเดตจริง แล้วเทียบจำนวน `review_scope`, `review_comment`, `review_event`, `review_receipt`, `review_attachment`, metadata ใน `storage.objects` และเปิดไฟล์ attachment ตัวอย่างจากทุกชนิดให้ได้จริง
 
-ถ้า Worker รุ่นใหม่มีปัญหา ให้ rollback เฉพาะ Worker (`npx.cmd wrangler rollback --config wrangler.planner-uat.jsonc`) และเปิด Agent binary/script รุ่นเดิมกับ `REVIEW_MEDIA_DATA_DIR` เดิม ห้าม drop ตาราง `review_*`, bucket `uat-review-attachments` หรือลบ media directory เพราะเป็นหลักฐาน audit; migration ฐานข้อมูลใช้ forward-fix หลัง backup เท่านั้น
+พักการย้อนรุ่นผ่านไฟล์ตั้งค่า UAT ที่ยังใช้ชื่อซ้ำกับ Prod จนกว่าจะยืนยันบัญชีและปลายทางแยกก่อน ห้าม drop ตาราง `review_*`, bucket `uat-review-attachments` หรือลบ media directory เพราะเป็นหลักฐาน audit; migration ฐานข้อมูลใช้ forward-fix หลัง backup เท่านั้น
 
 ## รีวิววิดีโอ Standalone ในเครื่อง (prototype เดิม)
 
 ใช้ Node.js 24.2 ขึ้นไป พร้อม npm บน Windows และไฟล์พร็อกซีที่อ่านได้ เปิด PowerShell ในโฟลเดอร์โปรเจกต์แล้วรัน
 
 ~~~powershell
-npm.cmd run dev:review -- "C:\Users\natta\Downloads\My Cloud ดราฟ 1.mp4"
+npm.cmd run dev:review -- "$env:USERPROFILE\Downloads\My Cloud ดราฟ 1.mp4"
 ~~~
 
 เปิด [หน้ารีวิววิดีโอในเครื่อง](http://127.0.0.1:8788/) เลื่อนไปยังจุดที่ต้องการ ใส่ชื่อและคอมเมนต์ แล้วกด **Post at current time** บนจอเล็กกด **Review** เพื่อเปิดคอมเมนต์และข้อมูลไฟล์ ไทม์โค้ดแสดงที่ 60 เฟรมต่อวินาทีตามพร็อกซีนี้
@@ -134,13 +134,14 @@ npm.cmd run dev:review -- "C:\Users\natta\Downloads\My Cloud ดราฟ 1.mp4"
 
 หากต้องการล้างรีวิว **ทุกไฟล์** ให้หยุดเซิร์ฟเวอร์ด้วย Ctrl+C ก่อน แล้วลบเฉพาะ `.wrangler/review-uat/comments.sqlite` และเปิดบริการอีกครั้ง ระบบจะสร้างฐานข้อมูลและคอมเมนต์ตัวอย่างใหม่
 
-## เปิด UAT บนบัญชีบริษัท
+## ตรวจการแยก UAT ก่อนติดตั้ง
 
-1. ยืนยันว่า `HHC_Production-Line` เป็น Supabase โปรเจกต์ UAT ของบริษัท สำหรับโปรเจกต์แพลนใหม่ ให้ติดตั้ง `supabase/clip-planner-uat.sql` และเตรียมบัญชีผู้ดูแลแพลนใน Auth และ `uat_members` จากนั้นใช้ migration ตั้งแต่ `uat_planner_clip_recovery` ถึง `uat_bulk_planner_access` ตามลำดับชื่อไฟล์ และเผยแพร่ Edge Function `uat-accounts` ตามค่าที่ระบุใน `supabase/config.toml` ก่อนเผยแพร่ Worker
-2. ล็อกอิน Wrangler ด้วยบัญชี Cloudflare ของบริษัท ตรวจชื่อบัญชีและ Account ID แล้วตั้ง `CLOUDFLARE_ACCOUNT_ID` สำหรับคำสั่ง deploy ตั้งค่า `SUPABASE_URL` และ `SUPABASE_PUBLISHABLE_KEY` ให้ชี้ไปโปรเจกต์ UAT
-3. `npm.cmd run deploy:uat` ใช้ `wrangler.planner-uat.jsonc` เพื่อเผยแพร่หน้า My Task หน้าควบคุมผู้ใช้ และแพลนลงคลิปที่ Worker `hhc-production-line` ทดสอบการเข้าสู่ระบบด้วย Username และอีเมล แล้วตรวจสิทธิ์ผู้ดูแลและทีมงาน การเปิด Prod เป็นการติดตั้งอีกชุดหลังผู้ใช้ยืนยันผล UAT
+สาขาพัฒนานี้พักการเผยแพร่ PL ผ่าน `npm.cmd run deploy:uat` คำสั่งจะตรวจในเครื่องและหยุดเสมอ แม้ไฟล์ตัวอย่างจะผ่าน อย่าใช้ Wrangler โดยตรง อัปโหลดชุดที่รวมไฟล์เอง หรือย้อนรุ่นด้วยชื่อบริการที่ซ้ำกัน ตัวตรวจนี้ควบคุมเฉพาะคำสั่งของโครงการ
 
-อีกทางหนึ่ง `node tools/bundle-planner-deployment.mjs` จะรวม Worker และไฟล์หน้าแพลนสำหรับอัปโหลดผ่าน Cloudflare API เป็นโมดูลเดียวใน `.wrangler/connector-deploy/worker.mjs` ใช้ค่า `APP_ENV=UAT` และ `APP_MODULES=planner` พร้อม URL และ publishable key ของโปรเจกต์บริษัท
+- เรียก `npm.cmd run check:uat` เพื่อตรวจไฟล์ตั้งค่าเทียบกับ Prod โดยไม่ติดต่อบริการและไม่อ่านค่าลับ เรียก `node --test tests/pl-isolation/*.test.mjs` เพื่อทดสอบตัวตรวจเท่านั้น
+- ชุดตรวจรองรับ JSON แบบเคร่งครัดในไฟล์ .jsonc ตรวจชื่อ บัญชี ฐานข้อมูล ปลายทางสื่อและปฏิทิน พื้นที่จำกัดคำขอ ไฟล์หน้าเว็บ และ PlannerSyncHub ของ Worker เดียวเท่านั้น ปิด URL สาธารณะและงานตามเวลา ปฏิเสธบริการภายนอก ค่าลับ เส้นทาง และช่องตั้งค่าอื่นที่ยังไม่ได้ตรวจ
+- `approval.example.json` เป็นตัวอย่างปิดใช้งาน ห้ามใส่ข้อมูลจริง การผ่านตัวอย่างไม่อนุญาตให้เผยแพร่ ก่อนเปิดขั้นติดตั้งต้องรับรองชื่อกับบัญชี UAT, ฐานและบริการแยก, ขอบเขตสิทธิ์ Hub, Access และแหล่งค่าลับของ UAT แยกจาก Prod ให้ผู้มีสิทธิ์ตรวจและอนุมัติรุ่นนั้นโดยเฉพาะ
+- ใช้ทะเบียนบัญชี UAT เดิม เก็บบทบาทไว้เมื่อจบการทดสอบ การอนุมัติของผู้ทดสอบและการเปิดระบบจริงเป็นคนละขั้น
 
 การตั้งรหัสผ่านครั้งแรกใช้ `SETUP_WORKER_KEY` เป็น Cloudflare Worker secret ขนาด 32 ไบต์แบบเลขฐานสิบหกตัวเล็ก ใช้ค่าคนละชุดในแต่ละสภาพแวดล้อม และบันทึกเฉพาะ SHA-256 ของข้อความนั้นใน `uat_private.account_setup_worker.key_digest` ของโปรเจกต์ที่ตรงกัน สำหรับทดสอบในเครื่องใส่ secret ใน `.dev.vars` และตั้ง digest ในฐานข้อมูลท้องถิ่น
 

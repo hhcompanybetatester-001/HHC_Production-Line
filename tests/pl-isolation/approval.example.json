@@ -1,1 +1,7 @@
-{"enabled":false,"name":"EXAMPLE-NOT-APPROVED","account_id":"EXAMPLE-NOT-APPROVED","destinations":{},"bindings":{}}
+{
+  "enabled": false,
+  "name": "EXAMPLE-NOT-APPROVED",
+  "account_id": "EXAMPLE-NOT-APPROVED",
+  "destinations": {},
+  "rate_namespaces": {}
+}

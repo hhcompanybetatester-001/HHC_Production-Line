@@ -24,7 +24,8 @@
     "release:production:export-worker": "node tools/export-production-worker.mjs",
     "release:production:dry-run": "node tools/verify-production-release.mjs && node tools/export-production-worker.mjs && wrangler deploy --dry-run --config .release-build/production-source/wrangler.production.jsonc --outdir .release-build/production-worker",
     "release:production:types": "node tools/verify-production-release.mjs && node tools/export-production-worker.mjs && wrangler types --config .release-build/production-source/wrangler.production.jsonc --env-interface ProductionEnv .release-build/production-env.d.ts",
-    "deploy:uat": "wrangler deploy --config wrangler.planner-uat.jsonc"
+    "check:uat": "node tests/pl-isolation/guard.mjs",
+    "deploy:uat": "node tests/pl-isolation/guard.mjs --install"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.16",
