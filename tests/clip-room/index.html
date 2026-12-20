@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>แผนลงคลิป · HHC Production Line</title>
+<link rel="stylesheet" href="/room.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header><div class="wrap mast">
+  <div class="brand"><span class="mark" aria-hidden="true">▶</span> HHC <span>Production Line</span></div>
+  <button id="end" disabled>จบการซ้อม</button>
+</div></header>
+<main class="wrap">
+  <div class="top"><div><div class="tag">ห้องซ้อมในเครื่อง · ใช้ข้อมูลจำลอง</div><h1>แผนลงคลิป</h1></div>
+  <p>ปิดอัตโนมัติใน 15 นาทีหลังเปิดห้อง<br> ใช้ข้อความแทนไฟล์วิดีโอ ไม่มีการโพสต์จริง</p></div>
+  <div id="notice" role="status">กำลังเตรียมงานตัวอย่าง…</div>
+  <div id="studio" hidden>
+    <div class="layout">
+      <section class="sheet">
+        <h2 id="calendar">เลือกวันลงคลิป</h2>
+        <p id="range"></p>
+        <div id="days" role="group" aria-labelledby="calendar"></div>
+        <div class="date" id="date"></div>
+        <div class="clip">
+          <svg viewBox="0 0 96 116" aria-hidden="true">
+            <rect width="96" height="116" fill="#183e40"/>
+            <circle cx="67" cy="38" r="22" fill="#f5c37f"/>
+            <path d="M0 99L43 32 77 116H0Z" fill="#5bad98"/>
+            <path d="M12 116L73 60 96 78V116Z" fill="#b1dcc5"/>
+            <path d="M39 43L63 58 39 73Z" fill="white"/>
+          </svg>
+          <div><span class="eyebrow">วิดีโอสั้น &nbsp; / &nbsp; 01</span><h3 id="title"></h3><span id="clipState"></span></div>
+        </div>
+        <dl>
+          <div><dt>บทและภาพ</dt><dd>ทีมถ่ายทำ</dd></div>
+          <div><dt>ตัดต่อ</dt><dd>ผู้ตัดต่อ</dd></div>
+          <div><dt>ตรวจร่างและคลิป</dt><dd>หัวหน้าทีม</dd></div>
+        </dl>
+      </section>
+      <section class="sheet tasks">
+        <div class="row"><h2>งานของฉัน</h2><span id="count"></span></div>
+        <label for="role">สลับบทบาทจำลอง</label>
+        <select id="role"></select>
+        <div id="job" aria-live="polite">
+          <span id="phase"></span><h3 id="goal"></h3>
+          <p id="hint"></p><div id="buttons"></div>
+        </div>
+      </section>
+    </div>
+    <section class="sheet log"><h2>ประวัติคลิป</h2><ol id="history"></ol></section>
+  </div>
+</main>
+<dialog aria-labelledby="confirmEnd" aria-describedby="consequence" id="confirm">
+  <h2 id="confirmEnd">จบการซ้อมและล้างตัวอย่างหรือไม่</h2>
+  <p id="consequence">การซ้อมจะสิ้นสุดในทุกแท็บ ข้อมูลตัวอย่างในรอบนี้จะหายไป เมื่อเปิดใหม่จะเริ่มที่การเลือกวัน</p>
+  <div><button id="cancel" autofocus>ซ้อมต่อ</button> <button id="clear">จบและล้างตัวอย่าง</button></div>
+</dialog>
+</body>
+</html>

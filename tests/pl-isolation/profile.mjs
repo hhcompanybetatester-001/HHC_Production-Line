@@ -76,7 +76,8 @@ export function inspectPlanner(u, p, approval) {
     deny('unsupported_var_or_module');
   for (const key of destinations) {
     const v = u.vars?.[key];
-    if (v === undefined && key !== 'SUPABASE_URL' && approval.destinations?.[key] === undefined) continue;
+    // A missing value on both sides cannot confirm an isolated destination.
+    // A match checks configuration only. It never authorizes external sync.
     const h = host(v);
     if (!h || h !== host(approval.destinations?.[key]) || v !== approval.destinations?.[key] ||
         reference.includes(h) || h.startsWith(p.name + '.') || h.startsWith(p.services?.[0]?.service + '.'))

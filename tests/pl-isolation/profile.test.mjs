@@ -80,3 +80,21 @@ test('the actual development package blocks its UAT command before any tool can 
   for (const value of [p.account_id, p.vars.SUPABASE_URL, local.vars.GOOGLE_CALENDAR_ORIGIN])
     assert.ok(!result.stderr.includes(value));
 });
+
+test('require a complete destination list even when both sides omit the same origin', async () => {
+  const keys = ['SUPABASE_URL', 'REVIEW_MEDIA_AGENT_ORIGIN', 'GOOGLE_CALENDAR_ORIGIN'];
+  for (const missing of [...keys.map(k => [k]), keys.slice(1), keys]) {
+    const vars = {...u.vars};
+    const destinations = {...approval.destinations};
+    for (const k of missing) { delete vars[k]; delete destinations[k]; }
+    const a = {...approval,destinations};
+    const errors = missing.map(k => 'destination_unapproved:' + k);
+    assert.deepEqual(inspect({vars}, a), errors);
+    assert.deepEqual(inspect({}, a), errors);
+    assert.deepEqual(inspect({vars}), errors);
+    const load = async url => JSON.stringify(url.pathname.endsWith('approval.example.json') ? a :
+      url.pathname.endsWith('production.jsonc') ? p : {...u,vars});
+    assert.deepEqual(await preflight(['--install'], load), [...errors,'release_not_authorized']);
+  }
+  assert.deepEqual(inspect(), []);
+});
