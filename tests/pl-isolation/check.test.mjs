@@ -1,0 +1,7 @@
+import {test} from 'node:test'; import assert from 'node:assert/strict'; import {readFile} from 'node:fs/promises'; import {check} from './check.mjs';
+const prod={name:'prod-example',ratelimits:[{namespace_id:'1'}],vars:{API_URL:'https://prod.example'}};
+const uat={name:'uat-example',account_id:'test-account',workers_dev:false,preview_urls:false,vars:{APP_ENV:'UAT',API_URL:'https://uat.example'},ratelimits:[{namespace_id:'2'}]};
+const approved={enabled:true,name:uat.name,account_id:uat.account_id,destinations:{API_URL:uat.vars.API_URL},rate_namespaces:['2']};
+test('safe closed example',()=>assert.deepEqual(check(uat,prod,approved),[]));
+test('unsupported or unsafe rejected',()=>{for(const c of [{...uat,name:prod.name},{...uat,workers_dev:true},{...uat,vars:{...uat.vars,API_URL:prod.vars.API_URL}},{...uat,vars:{...uat.vars,UNKNOWN:'false'}},{...uat,env:{}},{...uat,services:[]},{...uat,triggers:{crons:[]}},{...uat,ratelimits:prod.ratelimits},{...uat,ratelimits:[{namespace_id:'2',other:1}]}]) assert.notEqual(check(c,prod,approved).length,0);assert.notEqual(check(uat,prod,{}).length,0)});
+test('actual local PL configs have name collision',async()=>{const root=new URL('../../',import.meta.url); const [u,p]=await Promise.all(['wrangler.planner-uat.jsonc','wrangler.production.jsonc'].map(async f=>JSON.parse(await readFile(new URL(f,root),'utf8'))));assert.ok(check(u,p,approved).includes('worker_name_collision'));});
